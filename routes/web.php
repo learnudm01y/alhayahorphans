@@ -153,6 +153,9 @@ Route::get('/users/generalRegistration/save-progress/{token}', [ShowGeneralRegis
     ->withoutMiddleware([
         \Illuminate\Session\Middleware\StartSession::class,
         \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        // بلا جلسة لا يمكن لـ VerifyCsrfToken قراءة توكن حتى على طلب GET،
+        // فيرمي SessionNotAvailableException (500) لكل استطلاع تقدّم.
+        \App\Http\Middleware\VerifyCsrfToken::class,
     ])
     ->name('user.generalRegistration.saveProgress');
 
@@ -176,6 +179,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/dashboard', [UserController::class, 'dashboard'])->name('dashboard');
         Route::get('/general-registration', [ShowGeneralRegisrationController::class, 'index'])->name('generalRegistration.index');
         Route::post('/general-registration/update', [ShowGeneralRegisrationController::class, 'updateSponsorshipData'])->name('update-sponsorship-data');
+        Route::post('/general-registration/upload-chunk', [ShowGeneralRegisrationController::class, 'uploadAttachmentChunk'])->name('generalRegistration.uploadChunk');
         Route::post('/general-registration/search-civil-registry', [ShowGeneralRegisrationController::class, 'searchDeadPersonInCivilRegistry'])->name('search-civil-registry');
         Route::get('/general-registration/search-civil-registry', [ShowGeneralRegisrationController::class, 'searchCivilRegistryAjax'])->name('generalRegistration.searchCivilRegistry');
         Route::get('/general-registration/attachment/{attachmentId}', [ShowGeneralRegisrationController::class, 'serveRcloneAttachment'])->name('generalRegistration.serveAttachment');
@@ -235,11 +239,17 @@ Route::prefix('api/face')->as('face.')->group(function () {
         ->middleware('throttle:8,1')->name('restore');
 
     Route::post('verify', [\App\Http\Controllers\Users\FaceVerifyController::class, 'verify'])
-        ->middleware('throttle:20,1')->name('verify');
+        // صفحة تحديث البيانات ترفض الصورة عند تعذّر الفحص، فحدّ 20 كان يحوّل
+        // الازدحام العابر إلى رفض للمستخدم. Node يبقى محميّاً بقفل الطلب الواحد.
+        ->middleware('throttle:40,1')->name('verify');
 
     Route::post('report', [\App\Http\Controllers\Users\FaceVerifyController::class, 'report'])
         ->middleware('throttle:60,1')->name('report');
 });
+
+// ═══ تشخيص يرسله المتصفح عند فشل قص/رفع حتى لا يبقى «لا نعرف السبب» ═══
+Route::post('/api/client-log', [\App\Http\Controllers\Users\ClientLogController::class, 'log'])
+    ->middleware('throttle:60,1')->name('client.log');
 
 
 // Reserved Codes Management Routes (Admin Only)

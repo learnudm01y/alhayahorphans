@@ -486,7 +486,7 @@
                         document.getElementById('content-area').innerHTML = html;
 
                         // نقل المودال إلى body لو احتاج
-                        const modal = document.getElementById('cropperModal');
+                        const modal = document.getElementById('avatarCropperModal');
                         if (modal && !document.body.contains(modal)) {
                             document.body.appendChild(modal);
                         }

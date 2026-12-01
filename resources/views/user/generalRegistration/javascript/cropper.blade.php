@@ -47,6 +47,12 @@ const FACE_CFG = {
   // نجاح الفحص على الصورة المرمَّمة (من الذكاء الاصطناعي) يُقبل دليلاً على وجود وجه،
   // لكن الصورة المؤرشفة تبقى دائماً الأصلَ بدون أي توليد أو تعديل.
   restoreAsProof: true,
+  // بوابة التسجيل تُدخل الصورة للمراجعة عند تعذّر المحرك، أما صفحة تحديث البيانات
+  // فتضع window.FACE_CHECK_FAIL_OPEN = false لترفض (قرار المالك 2026-11-30).
+  failOpen: window.FACE_CHECK_FAIL_OPEN !== false,
+  // صفحة التحديث تدير قوائم رفعها بنفسها: تُستدعى callback عند الرفض بدل
+  // إعادة فتح حوار اختيار صورة من داخل المحرّك.
+  returnOnReject: window.FACE_CHECK_RETURN_ON_REJECT === true,
   serverVerify: { url: @json(route('face.verify')) },
   serverRestore: { url: @json(route('face.restore')) },
   report: { url: @json(route('face.report')) }
@@ -460,12 +466,8 @@ async function canvasToJpegBlob(canvas, quality) {
   });
 }
 
-/** رأي الخادم النهائي: محرك Node مطابق للعتبات، غير متأثر بضعف GPU */
-async function verifyFaceOnServer(canvas, fileType, clientCode) {
+async function requestFaceVerify(blob, fileType, clientCode) {
   try {
-    const blob = await canvasToJpegBlob(canvas, 0.92);
-    if (!blob) return { ok: false, code: 'engine-error' };
-
     const form = new FormData();
     form.append('image', blob, 'face_verify.jpg');
     form.append('file_type', String(fileType || ''));
@@ -477,7 +479,10 @@ async function verifyFaceOnServer(canvas, fileType, clientCode) {
     const response = await fetch(FACE_CFG.serverVerify.url, { method: 'POST', body: form, signal: controller.signal, headers: { 'Accept': 'application/json' } });
     clearTimeout(timer);
 
-    if (!response.ok) return { ok: false, code: 'http-' + response.status };
+    if (!response.ok) {
+      const code = 'http-' + response.status;
+      return { ok: false, code: code, transient: response.status === 429 || response.status === 503 };
+    }
 
     const data = await response.json();
     return {
@@ -488,17 +493,48 @@ async function verifyFaceOnServer(canvas, fileType, clientCode) {
       score: data.score,
       rotated: data.rotated || 0,
       ms: data.ms || 0,
-      busy: data.code === 'busy'
+      busy: data.code === 'busy',
+      transient: data.code === 'busy' || data.code === 'timeout'
     };
   } catch (e) {
     console.warn('[FaceVerify] فشل:', e && (e.name === 'AbortError' ? 'timeout' : e.message));
-    return { ok: false, code: e && e.name === 'AbortError' ? 'timeout' : 'engine-error' };
+    const abort = e && e.name === 'AbortError';
+    return { ok: false, code: abort ? 'timeout' : 'engine-error', transient: true };
   }
+}
+
+/** رأي الخادم النهائي: محرك Node مطابق للعتبات، غير متأثر بضعف GPU */
+async function verifyFaceOnServer(canvas, fileType, clientCode) {
+  const blob = await canvasToJpegBlob(canvas, 0.92);
+  if (!blob) return { ok: false, code: 'engine-error' };
+
+  let result = await requestFaceVerify(blob, fileType, clientCode);
+
+  // انشغال Node أو المهلة حالة عابرة، ومرة واحدة إضافية ترفعها قبل الاعتماد عليها
+  if (result.transient) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const retry = await requestFaceVerify(blob, fileType, clientCode);
+    if (!retry.transient || retry.ok) {
+      result = retry;
+    }
+  }
+
+  return result;
+}
+
+// صفحة التسجيل تعرّف isHeicFile في documentUpload، وصفحة التحديث لا تحمّل ذلك
+// الملف؛ بلا هذا البديل يقع ReferenceError وترفض كل صورة حتى قبل القص.
+function isHeicFileSafe(file) {
+  if (!file) return false;
+  if (typeof isHeicFile === 'function') return isHeicFile(file);
+  const name = String(file.name || '').toLowerCase();
+  return file.type === 'image/heic' || file.type === 'image/heif'
+    || name.endsWith('.heic') || name.endsWith('.heif');
 }
 
 // دالة تحويل HEIC إلى JPEG
 async function convertHeicToJpeg(file) {
-  if (!isHeicFile(file)) return file;
+  if (!isHeicFileSafe(file)) return file;
 
   console.log('[convertHeicToJpeg] تحويل ملف HEIC إلى JPEG:', file.name);
 
@@ -554,8 +590,11 @@ window.showCropperModal = async function(file, callback) {
     return;
   }
 
-  // فحص: هل الملف صورة (بما فيها HEIC)?
-  const isImage = isImageAttachmentFile(file);
+  // فحص: هل الملف صورة (بما فيها HEIC)? الدالة تُعرَّف في documentUpload الخاصة
+  // ببوابة التسجيل، وصفحة التحديث تستخدم المحرّك بدونها — فالبديل المحلي لازم.
+  const isImage = typeof isImageAttachmentFile === 'function'
+    ? isImageAttachmentFile(file)
+    : (String(file.type || '').startsWith('image/') || /\.(heic|heif)$/i.test(String(file.name || '')));
 
   if (!isImage) {
     console.error('[showCropperModal] الملف ليس صورة:', file.type);
@@ -652,11 +691,44 @@ window.showCropperModal = async function(file, callback) {
     });
   }
 
+  // منطقة القياس هي .crop-area داخل الحوار، وهي 0×0 ما لم يكن الحوار معروضاً.
+  function cropperAreaReady() {
+    const area = elements.modal.querySelector('.crop-area');
+    return !!(elements.modal.classList.contains('show') && area && area.clientWidth > 0);
+  }
+
+  // السباق المثبت قياسياً: onload للصورة يسبق انتهاء انتقال Bootstrap، فتُقاس الحاوية
+  // صفةً ويُثبَّت الصندوق الاحتياطي 200×100. الترجئة حتى الرؤية تحسم الترتيب بدل
+  // المراهنة عليه، واقتصاص المهلة يعيد السلوك القديم إن لم يصل حدث العرض أبداً.
+  let areaWaitTimer = null;
+  function stopCropperAreaWait() {
+    if (areaWaitTimer) {
+      clearInterval(areaWaitTimer);
+      areaWaitTimer = null;
+    }
+  }
+  function initializeCropperWhenVisible() {
+    stopCropperAreaWait();
+    if (cropperAreaReady()) {
+      initializeCropper();
+      return;
+    }
+    let ticks = 40;
+    areaWaitTimer = setInterval(function () {
+      if (!cropperAreaReady() && --ticks > 0) {
+        return;
+      }
+      stopCropperAreaWait();
+      initializeCropper();
+    }, 100);
+  }
+
   function cleanup() {
     if (cropper) {
       cropper.destroy();
       cropper = null;
     }
+    stopCropperAreaWait();
     elements.cropBtn.onclick = null;
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
@@ -673,8 +745,9 @@ window.showCropperModal = async function(file, callback) {
   if (cancelBtn) {
     cancelBtn.onclick = function() {
       cleanup();
-      handleAttachmentCancelAndCleanup(file);
-      callback(null);
+      if (typeof window.handleAttachmentCancelAndCleanup === 'function') { handleAttachmentCancelAndCleanup(file); }
+      // '__cancel__': الإلغاء قرار مستخدم لا رفض فحص، فلا يُعدّ «ملفاً غير مقبول»
+      callback(null, '__cancel__');
       bootstrap.Modal.getInstance(elements.modal)?.hide();
     };
   }
@@ -691,17 +764,18 @@ window.showCropperModal = async function(file, callback) {
       title: 'انتهى الوقت',
       text: 'لم يتم استكمال قص الصورة خلال الوقت المحدد'
     });
-     handleAttachmentCancelAndCleanup(file);
+     if (typeof window.handleAttachmentCancelAndCleanup === 'function') { handleAttachmentCancelAndCleanup(file); }
     callback(null);
   }, 300000);
 
   // إنشاء Object URL مباشرة (أسرع وأخف من FileReader + data URL)
+  let imageDecoded = false;
   try {
     objectUrl = URL.createObjectURL(file);
   } catch (urlError) {
     console.error('[showCropperModal] خطأ في إنشاء URL للملف:', urlError);
     cleanup();
-    handleAttachmentCancelAndCleanup(file);
+    if (typeof window.handleAttachmentCancelAndCleanup === 'function') { handleAttachmentCancelAndCleanup(file); }
     callback(null, 'خطأ في قراءة الملف');
     return;
   }
@@ -717,14 +791,22 @@ window.showCropperModal = async function(file, callback) {
     elements.image.style.maxWidth = '95%';
     elements.image.style.maxHeight = '95%';
 
+    imageDecoded = true;
     console.log('[showCropperModal] تم تحميل الصورة بنجاح');
-    initializeCropper();
+    initializeCropperWhenVisible();
   };
 
   elements.image.onerror = () => {
+    // بعد القص يُخفى المودال فـ cleanup يلغي الـ Object URL، وقد يعيد المتصفح
+    // فك ترميز الصورة (خاصة progressive JPEG) فيرمي خطأ تحميل وهمي. الصورة
+    // المُحمَّلة أصلاً لا تعني فشلاً، وإلا يُستدعى الـ callback بسبب خاطئ.
+    if (imageDecoded) {
+      console.warn('[showCropperModal] تجاهل خطأ تحميل لصورة مُحمَّلة سابقاً');
+      return;
+    }
     console.error('[showCropperModal] خطأ في تحميل الصورة');
     cleanup();
-    handleAttachmentCancelAndCleanup(file);
+    if (typeof window.handleAttachmentCancelAndCleanup === 'function') { handleAttachmentCancelAndCleanup(file); }
     callback(null, 'خطأ في تحميل الصورة');
   };
 
@@ -914,7 +996,20 @@ window.showCropperModal = async function(file, callback) {
       showConfirmButton: false
     });
 
-    bootstrap.Modal.getInstance(elements.modal).hide();
+    // يُؤخذ القص قبل إخفاء المودال: إخفاءه يشغّل hidden.bs.modal فـ cleanup الذي
+    // يدمّر أداة القص، وإذا سبق التدميرُ القراءةَ رجعت null ورفضت الصورة السليمة.
+    let canvas = null;
+    try {
+      canvas = cropper ? cropper.getCroppedCanvas({
+        imageSmoothingQuality: 'high',
+        fillColor: '#ffffff'
+      }) : null;
+    } catch (e) {
+      console.warn('[CropButton] محاولة القص الأولى فشلت:', e.message);
+      canvas = null;
+    }
+
+    bootstrap.Modal.getInstance(elements.modal)?.hide();
 
     try {
       // تحديث شريط التقدم - بدء القص
@@ -926,11 +1021,6 @@ window.showCropperModal = async function(file, callback) {
         progressBar.textContent = '30%';
         statusText.innerHTML = '<small>جاري قص الصورة...</small>';
       }
-
-      let canvas = cropper.getCroppedCanvas({
-        imageSmoothingQuality: 'high',
-        fillColor: '#ffffff'
-      });
 
       if (!canvas) {
         throw new Error('فشل في قص الصورة');
@@ -991,7 +1081,7 @@ window.showCropperModal = async function(file, callback) {
           } else if (server.ok && !server.pass) {
             // رفض حقيقي من المحرك الأدق
             verdict = { valid: false, code: server.code, detail: FACE_REASONS[server.code] || server.detail, score: server.score || 0, via: 'server' };
-          } else if (client.engineError) {
+          } else if (client.engineError && FACE_CFG.failOpen) {
             // المحركان معاً غير متاحين → لا نوقف تسجيل يتيم بسبب عطل قياس
             verdict = { valid: true, code: 'fail-open', detail: 'تعذّر الفحص الآلي، تم القبول للمراجعة' };
             console.warn('[FaceCheck] ⚠️ fail-open: المتصفح والخادم غير متاحين');
@@ -1020,10 +1110,19 @@ window.showCropperModal = async function(file, callback) {
 
         if (!verdict.valid) {
           Swal.close();
+          const rejectDetail = verdict.detail || FACE_REASONS['no-face'];
+
+          // صفحة التحديث: أبلغ المستدعي بالسبب وأغلق، فهي تعرض القائمة وتطلب صورة أخرى
+          if (FACE_CFG.returnOnReject) {
+            cleanup();
+            callback(null, rejectDetail);
+            return;
+          }
+
           Swal.fire({
             icon: 'warning',
             title: 'صورة غير مقبولة',
-            text: verdict.detail || FACE_REASONS['no-face'],
+            text: rejectDetail,
             confirmButtonText: 'اختر صورة أخرى',
             allowOutsideClick: false
           }).then(() => {
@@ -1180,7 +1279,7 @@ window.showCropperModal = async function(file, callback) {
         text: 'فشل في معالجة الصورة: ' + error.message
       });
       cleanup();
-      handleAttachmentCancelAndCleanup(file);
+      if (typeof window.handleAttachmentCancelAndCleanup === 'function') { handleAttachmentCancelAndCleanup(file); }
       callback(null);
     }
   };
@@ -1198,11 +1297,32 @@ window.showCropperModal = async function(file, callback) {
 
     setTimeout(() => {
       if (elements.image.naturalWidth > 0) {
-        if (cropper) {
-          cropper.destroy();
-          cropper = null;
+        // إعادة التهيئة هنا كانت تدمّر أداة قائمة سليمة إذا نقر المستخدم القص
+        // خلال الـ 200ms، فيقع getCroppedCanvas على أداة ميتة. لا نُعيد إلا إذا
+        // كانت الأداة غائبة أو حاويتها بلا قياس (الحالة التي خُصّص لها هذا الكود).
+        let needsReinit = !cropper;
+        try {
+          if (needsReinit === false) {
+            const box = cropper.getContainerData();
+            // الصفر ليس مظهر الخلل الوحيد: القياس أثناء إخفاء الحوار يُثبّت 200×100،
+            // فالقياس يُقارن بعرض المنطقة الحيّ لا بكونه غير صفري.
+            const areaWidth = (elements.modal.querySelector('.crop-area') || {}).clientWidth || 0;
+            needsReinit = areaWidth > 0 && (!box || Math.abs(box.width - areaWidth) > 4);
+          }
+        } catch (e) {
+          needsReinit = true;
         }
-        initializeCropper();
+        // إن كان الحوار أُغلق (نقر المستخدم «قص» في هذه الأثناء) فلا مبرر للمس الأداة.
+        if (needsReinit && !elements.modal.classList.contains('show')) {
+          needsReinit = false;
+        }
+        if (needsReinit) {
+          if (cropper) {
+            try { cropper.destroy(); } catch (e) {}
+            cropper = null;
+          }
+          initializeCropper();
+        }
       } else {
         console.warn('[showCropperModal] الصورة لم تحمل بعد، إعادة محاولة...');
         setTimeout(() => {
@@ -1476,6 +1596,79 @@ document.addEventListener('DOMContentLoaded', function() {
 
   // ...existing code...
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// حوار واحد للقص: الأداة تعتمد عناصر DOM مشتركة (#cropperModal،
+// #cropperCropBtn)، وكانت تُربط بـ onclick، فاستدعاءٌ ثانٍ أثناء أول كان
+// يستبدل معالجاته ولا يعود الـcallback أبداً: awaiting يبقى معلّقاً والصورة
+// تضيع بلا رسالة (أُثبت حيّاً: resolves=1، seq1 done=null).
+// ═══════════════════════════════════════════════════════════════════
+(function () {
+  if (typeof window.showCropperModal !== 'function') return;
+  const openCropper = window.showCropperModal;
+  const WATCHDOG_MS = 320000; // أعلى من مهلة الأداة نفسها (300 ثانية)
+
+  let tail = Promise.resolve();
+
+  window.showCropperModal = function (file, callback) {
+    const deliver = typeof callback === 'function' ? callback : function () {};
+
+    tail = tail.then(function () {
+      return new Promise(function (release) {
+        const modal = document.getElementById('cropperModal');
+        if (!modal) {
+          openCropper(file, deliver);
+          release();
+          return;
+        }
+
+        let done = false;
+        let cropping = false;
+        let everShown = false;
+        let poller = null;
+        let watchdog = null;
+        const cropBtn = document.getElementById('cropperCropBtn');
+        const markCropping = function () { cropping = true; };
+
+        const finish = function (processed, reason) {
+          if (done) return;
+          done = true;
+          if (poller) clearInterval(poller);
+          if (watchdog) clearTimeout(watchdog);
+          if (cropBtn) cropBtn.removeEventListener('click', markCropping);
+          release();
+          deliver(processed, reason);
+        };
+
+        if (cropBtn) cropBtn.addEventListener('click', markCropping, { once: true });
+
+        watchdog = setTimeout(function () {
+          console.warn('[showCropperModal] أُطلق الطابور بعد مهلة المراقبة');
+          finish(null, 'انتهى وقت القص');
+        }, WATCHDOG_MS);
+
+        // إغلاق المودال بالـX أو ESC لا ينادي الـcallback؛ بلا هذا الرصد
+        // يتجمّد الطابور وتتعطل كل الصور التالية.
+        // تحويل HEIC قد يؤخّر فتح المودال، فلا يُعقل إخلاؤه قبل أن يظهر مرة.
+        poller = setInterval(function () {
+          if (done || cropping) return;
+          if (!everShown) {
+            if (modal.classList.contains('show')) everShown = true;
+            return;
+          }
+          if (!modal.classList.contains('show')) {
+            finish(null, '__cancel__');
+          }
+        }, 1000);
+
+        openCropper(file, finish);
+      });
+    }).catch(function (err) {
+      console.error('[showCropperModal] فشل في حوار القص:', err);
+      return null;
+    });
+  };
+})();
 </script>
 
 

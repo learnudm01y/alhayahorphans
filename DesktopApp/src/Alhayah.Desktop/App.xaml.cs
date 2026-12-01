@@ -1,4 +1,5 @@
 using System.Windows;
+using Alhayah.Desktop.Repositories;
 using Alhayah.Desktop.Services;
 using Alhayah.Desktop.Services.Interfaces;
 using Alhayah.Desktop.Utilities;
@@ -42,7 +43,11 @@ public partial class App : Application
         services.AddSingleton<IBackupClient, BackupClient>();
         services.AddSingleton<IRestoreClient, RestoreClient>();
         services.AddSingleton<IConflictReviewClient, ConflictReviewClient>();
+        services.AddSingleton<IAuditService, AuditService>();
+        services.AddSingleton<RegistrationRepository>();
+        services.AddSingleton<IRegistrationService, RegistrationService>();
         services.AddSingleton<ConflictReviewViewModel>();
+        services.AddSingleton<RegistrationViewModel>();
         services.AddTransient<ConnectionSettingsViewModel>();
         services.AddTransient<MainViewModel>();
         services.AddTransient<MainWindow>();

@@ -1,8 +1,8 @@
 <script>
     document.addEventListener('DOMContentLoaded', () => {
-      const modalEl     = document.getElementById('cropperModal');
-      const imageEl     = document.getElementById('cropperImage');
-      const saveBtn     = document.getElementById('cropperSaveBtn');
+      const modalEl     = document.getElementById('avatarCropperModal');
+      const imageEl     = document.getElementById('avatarCropperImage');
+      const saveBtn     = document.getElementById('avatarCropperSaveBtn');
       let   cropper     = null;
 
       if (!modalEl || !imageEl || !saveBtn) {

@@ -571,7 +571,7 @@ return [
         'field_father_first_name' => [
             'id' => 75,
             'db_column' => 'field_father_first_name',
-            'display_name' => 'الاسم الأول للأب المتوفى',
+            'display_name' => 'بيانات الأب المتوفى',
             'category' => 'معلومات الوالدين المتوفين',
             'category_id' => 14,
             'order' => 75,
@@ -607,7 +607,7 @@ return [
         'field_mother_first_name' => [
             'id' => 79,
             'db_column' => 'field_mother_first_name',
-            'display_name' => 'الاسم الأول للأم',
+            'display_name' => 'بيانات الأم المتوفية',
             'category' => 'معلومات الوالدين المتوفين',
             'category_id' => 14,
             'order' => 79,

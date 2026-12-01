@@ -16,7 +16,13 @@ public enum AppLogEvent
     ConflictReviewOpened,
     ConflictNotificationReceived,
     ConflictDecisionPending,
-    ConflictDecisionConfirmed
+    ConflictDecisionConfirmed,
+    RegistrationSearchPerformed,
+    RegistrationRecordSaved,
+    RegistrationRecordRejected,
+    RegistrationRecordDeleted,
+    RegistrationAttachmentStaged,
+    RegistrationStateRefreshed
 }
 
 public interface IAppLogger

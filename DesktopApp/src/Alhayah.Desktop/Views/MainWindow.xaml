@@ -61,6 +61,21 @@
                     </StackPanel>
                 </Button>
 
+                <Button Command="{Binding NavigateToRegistrationCommand}"
+                        Style="{StaticResource NavigationButtonStyle}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="20"
+                              Height="20"
+                              Margin="0,0,10,0"
+                              Data="{StaticResource RegistrationIcon}"
+                              Stroke="{StaticResource SecondaryBrush}"
+                              StrokeThickness="1.7"
+                              StrokeLineCap="Round"
+                              Stretch="Uniform" />
+                        <TextBlock VerticalAlignment="Center" Text="تسجيل الأسر والمكفولين" />
+                    </StackPanel>
+                </Button>
+
                 <Button Command="{Binding NavigateToConflictsCommand}"
                         Style="{StaticResource NavigationButtonStyle}">
                     <StackPanel Orientation="Horizontal">
@@ -123,6 +138,11 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
+                </Grid>
+
+                <Grid x:Name="RegistrationPanel"
+                      Visibility="{Binding IsRegistrationSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ContentControl x:Name="RegistrationHost" />
                 </Grid>
 
                 <Grid x:Name="ConflictReviewPanel"

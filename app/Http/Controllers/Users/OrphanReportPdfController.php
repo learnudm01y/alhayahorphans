@@ -179,6 +179,35 @@ class OrphanReportPdfController extends Controller
         $portalValues = $this->getPortalFieldValues($sponsorship);
         $data = array_merge($data, $portalValues);
 
+        // استخدام المستوى التعليمي الخاص بالشخص المكفول، مع تفضيل بيانات re_people ثم data ثم البوابة
+        $sponsoredPerson = RePeople::with('academicDegree')
+            ->where('person_id', $sponsorship->identity_number)
+            ->first();
+
+        $sponsoredAcademicDegree = null;
+        if ($sponsoredPerson && !empty($sponsoredPerson->person_academic_degree)) {
+            $sponsoredAcademicDegree = $sponsoredPerson->academicDegree?->description
+                ?? $this->getAcademicQualification($sponsoredPerson->person_academic_degree);
+        }
+
+        if (!$sponsoredAcademicDegree && $dataRecord && !empty($dataRecord->data_academic_qualification)) {
+            $sponsoredAcademicDegree = $this->getAcademicQualification($dataRecord->data_academic_qualification);
+        }
+
+        if (!$sponsoredAcademicDegree) {
+            $portalSponsoredDegree = PortalGeneralRegistrationFieldValue::where(function ($query) use ($sponsorship) {
+                $query->where('sponsorship_id', $sponsorship->id)
+                    ->orWhere('identity_number', $sponsorship->identity_number)
+                    ->orWhere('file_id_number', $sponsorship->internal_file_number);
+            })
+                ->where('field_key', 'field_sponsored_academic_degree')
+                ->orderByDesc('updated_at')
+                ->value('field_value');
+            $sponsoredAcademicDegree = $portalSponsoredDegree;
+        }
+
+        $data['sponsored_academic_degree'] = $sponsoredAcademicDegree ?: $na;
+
         // استخدام relation_id_number للبحث في dead_people و re_people
         $relationIdNumber = $sponsorship->relation_id_number ?? $sponsorship->internal_file_number;
 
@@ -339,7 +368,8 @@ class OrphanReportPdfController extends Controller
      */
     private function getFamilyMembers($fileIdNumber, $excludeIdentity = null)
     {
-        $members = RePeople::where('registration_id', $fileIdNumber)
+        $members = RePeople::with('academicDegree')
+            ->where('registration_id', $fileIdNumber)
             ->when($excludeIdentity, function($q) use ($excludeIdentity) {
                 $q->where('person_id', '!=', $excludeIdentity);
             })
@@ -351,6 +381,7 @@ class OrphanReportPdfController extends Controller
         foreach ($members as $index => $member) {
             $result[] = [
                 'index' => $index + 1,
+                'person_id' => $member->person_id ?: $na,
                 'full_name' => $this->formatFullName(
                     $member->first_name,
                     $member->second_name,
@@ -358,7 +389,7 @@ class OrphanReportPdfController extends Controller
                     $member->last_name
                 ) ?: $na,
                 'birth_date' => $member->person_birth_date ? date('d/m/Y', strtotime($member->person_birth_date)) : $na,
-                'academic_degree' => $member->acadimic_degree ?? $na,
+                'academic_degree' => $member->academicDegree?->description ?? $this->getAcademicQualification($member->person_academic_degree) ?? $na,
                 'health_status' => $this->getHealthStatus($member->person_health_status) ?? $na,
             ];
         }

@@ -29,6 +29,7 @@
             fill(card, 'input[name="' + prefix + '[person_birth_date]"]', member.person_birth_date);
             fill(card, 'select[name="' + prefix + '[person_gender]"]', member.person_gender);
             fill(card, 'select[name="' + prefix + '[person_health_status]"]', member.person_health_status);
+            fill(card, 'select[name="' + prefix + '[person_academic_degree]"]', member.person_academic_degree);
             fill(card, 'textarea[name="' + prefix + '[person_note]"]', member.person_note);
         }
 

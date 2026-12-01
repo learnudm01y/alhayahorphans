@@ -7,7 +7,8 @@ public enum AppSection
 {
     Dashboard,
     ConnectionSettings,
-    ConflictReview
+    ConflictReview,
+    Registration
 }
 
 public sealed class MainViewModel : ViewModelBase
@@ -20,11 +21,13 @@ public sealed class MainViewModel : ViewModelBase
     public MainViewModel(
         IDesktopIpcClient ipcClient,
         ConnectionSettingsViewModel connectionSettings,
-        ConflictReviewViewModel conflictReview)
+        ConflictReviewViewModel conflictReview,
+        RegistrationViewModel registration)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         ConnectionSettings = connectionSettings ?? throw new ArgumentNullException(nameof(connectionSettings));
         ConflictReview = conflictReview ?? throw new ArgumentNullException(nameof(conflictReview));
+        Registration = registration ?? throw new ArgumentNullException(nameof(registration));
         conflictReview.ConflictDetected += (_, _) =>
         {
             SelectedSection = AppSection.ConflictReview;
@@ -33,6 +36,7 @@ public sealed class MainViewModel : ViewModelBase
         NavigateToDashboardCommand = new RelayCommand(() => SelectedSection = AppSection.Dashboard);
         NavigateToSettingsCommand = new AsyncRelayCommand(NavigateToSettingsAsync);
         NavigateToConflictsCommand = new AsyncRelayCommand(NavigateToConflictsAsync);
+        NavigateToRegistrationCommand = new AsyncRelayCommand(NavigateToRegistrationAsync);
         SaveSettingsCommand = new AsyncRelayCommand(SaveSettingsAsync);
     }
 
@@ -49,6 +53,7 @@ public sealed class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsDashboardSelected));
             OnPropertyChanged(nameof(IsSettingsSelected));
             OnPropertyChanged(nameof(IsConflictReviewSelected));
+            OnPropertyChanged(nameof(IsRegistrationSelected));
         }
     }
 
@@ -60,7 +65,11 @@ public sealed class MainViewModel : ViewModelBase
 
     public ConflictReviewViewModel ConflictReview { get; }
 
+    public RegistrationViewModel Registration { get; }
+
     public bool IsConflictReviewSelected => SelectedSection == AppSection.ConflictReview;
+
+    public bool IsRegistrationSelected => SelectedSection == AppSection.Registration;
 
     public string ConnectionName
     {
@@ -80,7 +89,15 @@ public sealed class MainViewModel : ViewModelBase
 
     public AsyncRelayCommand NavigateToConflictsCommand { get; }
 
+    public AsyncRelayCommand NavigateToRegistrationCommand { get; }
+
     public AsyncRelayCommand SaveSettingsCommand { get; }
+
+    private async Task NavigateToRegistrationAsync()
+    {
+        SelectedSection = AppSection.Registration;
+        await Registration.LoadAsync();
+    }
 
     private async Task NavigateToSettingsAsync()
     {

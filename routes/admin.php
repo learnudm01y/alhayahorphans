@@ -526,9 +526,15 @@ Route::prefix('admin')->group(function () {
     Route::post('attachment-audit/duplicate-persons/delete', [AttachmentAuditController::class, 'deleteDuplicatePerson'])->name('attachment-audit.duplicate-persons.delete');
     Route::get('attachment-audit/deceased-members', [AttachmentAuditController::class, 'findDeceasedMembers'])->name('attachment-audit.deceased-members');
     Route::post('attachment-audit/deceased-members/delete', [AttachmentAuditController::class, 'deleteDeceasedMembers'])->name('attachment-audit.deceased-members.delete');
-    Route::get('attachment-audit/missing-guardians', [AttachmentAuditController::class, 'findMissingGuardians'])->name('attachment-audit.missing-guardians');
-    Route::post('attachment-audit/missing-guardians/fix', [AttachmentAuditController::class, 'fixGuardian'])->name('attachment-audit.missing-guardians.fix');
-    Route::post('attachment-audit/missing-guardians/fix-all', [AttachmentAuditController::class, 'fixAllGuardians'])->name('attachment-audit.missing-guardians.fix-all');
+    Route::get('attachment-audit/missing-guardians', [AttachmentAuditController::class, 'findMissingGuardians'])
+        ->middleware(['auth', 'permission:عرض قسم إدارة الملفات|إدارة الملفات المكررة'])
+        ->name('attachment-audit.missing-guardians');
+    Route::post('attachment-audit/missing-guardians/fix', [AttachmentAuditController::class, 'fixGuardian'])
+        ->middleware(['auth', 'permission:عرض قسم إدارة الملفات|إدارة الملفات المكررة'])
+        ->name('attachment-audit.missing-guardians.fix');
+    Route::post('attachment-audit/missing-guardians/fix-all', [AttachmentAuditController::class, 'fixAllGuardians'])
+        ->middleware(['auth', 'permission:عرض قسم إدارة الملفات|إدارة الملفات المكررة'])
+        ->name('attachment-audit.missing-guardians.fix-all');
 });
 
 // Admin Routes Group - Additional Testing Routes

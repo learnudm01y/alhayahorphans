@@ -82,6 +82,41 @@ public sealed class MergeTests
     }
 
     [Fact]
+    public void Merge_WithConflictAfterMergeableField_ReturnsOriginalPayloadAndAllComparisons()
+    {
+        SafeMergeResult result = new SafeMergeService().Merge(
+            "{\"note\":\"base-note\",\"amount\":\"10\"}",
+            "{\"note\":\"local-note\",\"amount\":\"20\"}",
+            "{\"note\":\"remote-note\",\"amount\":\"30\"}",
+            [
+                Patch("note", "base-note", "local-note"),
+                Patch("amount", "10", "20")
+            ]);
+
+        Assert.True(result.ShouldHold);
+        Assert.Equal(ConflictClass.CriticalField, result.Classification);
+        Assert.Equal("local-note", Read(result.PayloadJson, "note"));
+        Assert.Equal(2, result.Patches.Count);
+        Assert.Equal("remote-note", Assert.Single(result.Patches, patch => patch.FieldName == "note").RemoteValue?.GetString());
+    }
+
+    [Fact]
+    public void Merge_WithLocalDeleteAndRemoteUpdate_HoldsDeleteAgainstUpdateWithPayloadComparisons()
+    {
+        SafeMergeResult result = new SafeMergeService().Merge(
+            Payload("note", "base"), Payload("note", "local"), Payload("note", "remote"), [],
+            localDeleted: true);
+
+        Assert.True(result.ShouldHold);
+        Assert.Equal(ConflictClass.DeleteAgainstUpdate, result.Classification);
+        Assert.Equal("local", Read(result.PayloadJson, "note"));
+        FieldPatch comparison = Assert.Single(result.Patches);
+        Assert.Equal("base", comparison.BaseValue?.GetString());
+        Assert.Equal("local", comparison.LocalValue?.GetString());
+        Assert.Equal("remote", comparison.RemoteValue?.GetString());
+    }
+
+    [Fact]
     public void Merge_WithEquivalentChanges_DoesNotCreateAConflict()
     {
         SafeMergeResult result = new SafeMergeService().Merge(

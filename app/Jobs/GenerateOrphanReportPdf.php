@@ -737,7 +737,7 @@ class GenerateOrphanReportPdf implements ShouldQueue
         $data['family_members'] = $this->getFamilyMembers($familyFileIdNumber, $sponsorship->identity_number);
 
         // 5. إذا كان اليتيم نفسه في re_people، جلب بياناته
-        $orphanInRePeople = RePeople::where('person_id', $sponsorship->identity_number)->first();
+        $orphanInRePeople = RePeople::with(['academicDegree'])->where('person_id', $sponsorship->identity_number)->first();
         if ($orphanInRePeople) {
             Log::info('ORPHAN_FOUND_IN_RE_PEOPLE', ['person_id' => $orphanInRePeople->person_id]);
 
@@ -774,6 +774,7 @@ class GenerateOrphanReportPdf implements ShouldQueue
 
         // باقي الوثائق (بدون الصور الشخصية)
         $data['attachments'] = $otherAttachments;
+        $data['attachment_sections'] = $this->groupAttachmentsByReportSection($otherAttachments);
 
         // تطبيق إعدادات الحقول وتنظيف القيم الفارغة/الافتراضية
         $fieldSettings = $this->getSponsorFieldSettings($sponsorship);
@@ -799,7 +800,8 @@ class GenerateOrphanReportPdf implements ShouldQueue
             'exclude_identity' => $excludeIdentity
         ]);
 
-        $members = RePeople::where('registration_id', $fileIdNumber)
+        $members = RePeople::with('academicDegree')
+            ->where('registration_id', $fileIdNumber)
             ->when($excludeIdentity, function($q) use ($excludeIdentity) {
                 $q->where('person_id', '!=', $excludeIdentity);
             })
@@ -830,7 +832,8 @@ class GenerateOrphanReportPdf implements ShouldQueue
                 'gender' => $member->person_gender == 1 ? 'ذكر' : ($member->person_gender == 2 ? 'أنثى' : ''),
                 'birth_date' => $member->person_birth_date ? date('d/m/Y', strtotime($member->person_birth_date)) : $na,
                 'page_birth_date' => $member->person_birth_date,
-                'academic_degree' => $member->acadimic_degree ?? $na,
+                'academic_degree' => $member->academicDegree?->description
+                    ?? $this->getAcademicQualification($member->person_academic_degree) ?? $na,
                 'health_status' => $this->getHealthStatus($member->person_health_status) ?? $na,
                 'notes' => $member->person_note,
             ];
@@ -1535,6 +1538,30 @@ class GenerateOrphanReportPdf implements ShouldQueue
             ]);
 
             // تنظيم الوثائق حسب الشخص ونوع الوثيقة
+            // 🆕 تمييز الأب المتوفى والأم المتوفية ليُجمّع التقرير مرفقاتهما
+            //    داخل «معلومات الوالدين المتوفين» كما في صفحة تحديث البيانات.
+            $deadPeople = null;
+            try {
+                $deadPeople = $sponsorship->relationData?->deadPepole
+                    ?: DeadPepole::where('re_file_id', $relationIdNumber)->first();
+            } catch (\Throwable $ignored) {
+                $deadPeople = null;
+            }
+            $fatherIdentity = trim((string) ($deadPeople->father_id ?? ''));
+            $motherIdentity = trim((string) ($deadPeople->mother_id ?? ''));
+            $fatherName = $deadPeople ? $this->formatFullName(
+                $deadPeople->father_first_name ?? null,
+                $deadPeople->father_second_name ?? null,
+                $deadPeople->father_third_name ?? null,
+                $deadPeople->father_last_name ?? null
+            ) : '';
+            $motherName = $deadPeople ? $this->formatFullName(
+                $deadPeople->mother_first_name ?? null,
+                $deadPeople->mother_second_name ?? null,
+                $deadPeople->mother_third_name ?? null,
+                $deadPeople->mother_last_name ?? null
+            ) : '';
+
             foreach ($dbAttachments as $attachment) {
                 // تحديد اسم الشخص
                 $personName = $this->getPersonNameByIdentity($attachment->person_identity_number, $sponsorship, $familyMembers);
@@ -1542,14 +1569,26 @@ class GenerateOrphanReportPdf implements ShouldQueue
                 // تحديد نوع الوثيقة
                 $documentType = $this->getDocumentTypeName($attachment->file_type);
 
-                // تحديد نوع الشخص (يتيم، معيل، فرد من الأسرة)
-                $personType = 'آخر';
-                if ($attachment->person_identity_number == $sponsorship->identity_number) {
+                // تحديد نوع الشخص (يتيم، معيل، متوفى، فرد من الأسرة)
+                $attachmentIdentity = trim((string) $attachment->person_identity_number);
+                $personType = 'فرد من الأسرة';
+                if ($attachmentIdentity === trim((string) $sponsorship->identity_number)) {
                     $personType = 'المكفول';
-                } elseif ($attachment->person_identity_number == $sponsorship->guardian_identity_number) {
+                } elseif ($attachmentIdentity === trim((string) $sponsorship->guardian_identity_number)) {
                     $personType = 'المعيل';
-                } else {
-                    $personType = 'فرد من الأسرة';
+                } elseif ($fatherIdentity !== '' && $attachmentIdentity === $fatherIdentity) {
+                    $personType = 'الأب المتوفى';
+                } elseif ($motherIdentity !== '' && $attachmentIdentity === $motherIdentity) {
+                    $personType = 'الأم المتوفية';
+                }
+
+                // المتوفون ليسوا في re_people ولا في data، فالاسم من dead_people
+                if ($personName === 'غير معروف' || $personName === '') {
+                    if ($personType === 'الأب المتوفى') {
+                        $personName = $fatherName ?: 'الأب المتوفى';
+                    } elseif ($personType === 'الأم المتوفية') {
+                        $personName = $motherName ?: 'الأم المتوفية';
+                    }
                 }
 
                 // إعداد مسار الملف
@@ -1788,6 +1827,50 @@ class GenerateOrphanReportPdf implements ShouldQueue
     /**
      * الحصول على اسم الشخص من رقم الهوية
      */
+    /**
+     * 🆕 تجميع وثائق التقرير بنفس أقسام صفحة تحديث البيانات:
+     * المكفول ← معلومات المكفول الأساسية، المعيل ← معلومات المعيل التفصيلية،
+     * الأب والأم المتوفيان ← معلومات الوالدين المتوفين، البقية ← أفراد الأسرة.
+     */
+    private function groupAttachmentsByReportSection(array $attachments): array
+    {
+        $sections = [
+            'معلومات المكفول الأساسية' => [],
+            'معلومات المعيل التفصيلية' => [],
+            'معلومات الوالدين المتوفين' => [],
+            'أفراد الأسرة' => [],
+        ];
+
+        foreach ($attachments as $attachment) {
+            $title = match ($attachment['person_type'] ?? '') {
+                'المكفول' => 'معلومات المكفول الأساسية',
+                'المعيل' => 'معلومات المعيل التفصيلية',
+                'الأب المتوفى', 'الأم المتوفية' => 'معلومات الوالدين المتوفين',
+                default => 'أفراد الأسرة',
+            };
+
+            $createdAt = $attachment['created_at'] ?? null;
+            $attachment['created_at'] = $createdAt instanceof \DateTimeInterface
+                ? $createdAt->format('Y-m-d H:i')
+                : (string) $createdAt;
+
+            $sections[$title][] = $attachment;
+        }
+
+        return collect($sections)
+            ->filter(fn ($items) => count($items) > 0)
+            ->map(function ($items, $title) {
+                usort($items, function ($left, $right) {
+                    return [$left['document_type'], $left['person_name']]
+                        <=> [$right['document_type'], $right['person_name']];
+                });
+
+                return ['title' => $title, 'items' => $items];
+            })
+            ->values()
+            ->all();
+    }
+
     private function getPersonNameByIdentity($identityNumber, $sponsorship, $familyMembers)
     {
         // تحقق من اليتيم

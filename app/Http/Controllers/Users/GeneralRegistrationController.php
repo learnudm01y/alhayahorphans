@@ -34,10 +34,13 @@ use Illuminate\Support\Facades\Log;
 use App\Models\GuardianBankAccount;
 use App\Services\BankAccountValidationService;
 use App\Services\GuardianFileService;
+use App\Support\AttachmentIngest;
 use App\Support\PortalErrorMessages;
 
 class GeneralRegistrationController extends Controller
 {
+    use AttachmentIngest;
+
     /**
      * تحويل بيانات النموذج إلى مصفوفة بيانات المعيل
      */
@@ -631,6 +634,7 @@ class GeneralRegistrationController extends Controller
             'data_phone_number' => ['required', 'string', 'regex:/^05[0-9]{8}$/'],
             'data_alt_phone_number' => ['nullable', 'string', 'regex:/^05[0-9]{8}$/'],
             'data_marital_status' => 'required|integer|exists:ci_personal_cd,id',
+            'data_academic_qualification' => 'nullable|integer|exists:academic_degrees,id',
             'data_displacement_status' => 'required|integer|exists:displacement_statuses,id',
             'data_current_address' => 'required|string|max:30',
             'data_address_before_displacement' => 'nullable|string|max:30',
@@ -650,6 +654,7 @@ class GeneralRegistrationController extends Controller
             'family_members.*.person_birth_date' => 'required|date_format:Y-m-d|before_or_equal:today',
             'family_members.*.person_gender' => 'required|in:1,2',
             'family_members.*.person_health_status' => 'nullable|integer|exists:health_statuses,id',
+            'family_members.*.person_academic_degree' => 'nullable|integer|exists:academic_degrees,id',
             'family_members.*.person_note' => 'nullable|string',
             'additional_deceased' => ['nullable', 'array', $numericRows],
             'additional_deceased.*' => 'required|array',
@@ -1748,6 +1753,7 @@ class GeneralRegistrationController extends Controller
                         'person_age' => $member['person_age'] ?? null,
                         'person_gender' => $member['person_gender'] ?? null,
                         'person_health_status' => $member['person_health_status'] ?? null,
+                        'person_academic_degree' => $member['person_academic_degree'] ?? null,
                         'person_type_of_guarantee' => $member['person_type_of_guarantee'] ?? null,
                         'person_note' => $member['person_note'] ?? null,
                     ];
@@ -2405,6 +2411,10 @@ class GeneralRegistrationController extends Controller
                 return response()->json(['success' => false, 'error' => 'اسم الملف غير صالح'], 422);
             }
 
+            // معرّف الرفعة يجعل الاسم المؤقت فريداً لكل عنصر، لأن الواجهة تُطلق
+            // رفعات متعددة في نفس الميلي ثانية فيسبق بعضها بعضاً على نفس المسار.
+            $safeFileName = $this->buildUniqueTempFileName($safeFileName, $request->input('upload_uid'));
+
             $tempDir = storage_path('app/public/temp_uploads/' . $fileId);
             if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
                 return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
@@ -2505,31 +2515,6 @@ class GeneralRegistrationController extends Controller
         return response()->json(['exists' => $exists]);
     }
 
-    /**
-     * مسارات الرفع المؤقت المسموحة: رفع البوابة المجزأ ورفع واتساب.
-     * ملف واحد فقط تحت مجلد معروف، بلا شرطات مائلة داخل الاسم.
-     */
-    private const TEMP_ATTACHMENT_PATH_PATTERN = '#^temp_uploads/(?:(?:\d{6}|TEMP-[A-Z0-9]{6})|whatsapp/\d{6,20})/[^/\\\\]+$#';
-
-    /** أنواع المحتوى المسموحة للمرفقات، مشتقة من فحص finfo الحقيقي فقط. */
-    private const ATTACHMENT_MIME_EXTENSIONS = [
-        'image/jpeg' => 'jpg',
-        'image/pjpeg' => 'jpg',
-        'image/png' => 'png',
-        'image/webp' => 'webp',
-        'image/gif' => 'gif',
-        'image/bmp' => 'bmp',
-        'image/x-bmp' => 'bmp',
-        'image/x-ms-bmp' => 'bmp',
-        'image/avif' => 'avif',
-        'image/heic' => 'heic',
-        'image/heif' => 'heic',
-        'image/tiff' => 'tif',
-        'image/x-icon' => 'ico',
-        'image/vnd.microsoft.icon' => 'ico',
-        'application/pdf' => 'pdf',
-    ];
-
     /** امتدادات الصور فقط — تُستخدم لفرض «صور فقط» على صفحة التسجيل العامة. */
     private const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'tif', 'ico'];
 
@@ -2538,57 +2523,6 @@ class GeneralRegistrationController extends Controller
 
     /** الحد الأقصى لحجم المرفق بعد التحويل (5 ميغابايت). */
     private const MAX_ATTACHMENT_BYTES = 5242880;
-
-    /**
-     * نوع المحتوى الحقيقي للملف عبر finfo (وليس امتداد الاسم).
-     */
-    private function detectUploadMime(string $absolutePath): ?string
-    {
-        try {
-            $finfo = new \finfo(FILEINFO_MIME_TYPE);
-            $mime = $finfo->file($absolutePath);
-            if (!is_string($mime) || $mime === '') {
-                return null;
-            }
-
-            return strtolower(trim(explode(';', $mime)[0]));
-        } catch (\Throwable $exception) {
-            return null;
-        }
-    }
-
-    /**
-     * يعيد الامتداد المسموح المقابل للنوع الحقيقي، أو null إذا كان النوع مرفوضاً.
-     */
-    private function resolveAttachmentExtension(?string $mime, string $absolutePath): ?string
-    {
-        if ($mime !== null && isset(self::ATTACHMENT_MIME_EXTENSIONS[$mime])) {
-            return self::ATTACHMENT_MIME_EXTENSIONS[$mime];
-        }
-
-        // بعض إصدارات libmagic تُرجع application/octet-stream لصور HEIC — نتحقق من ترويسة ftyp
-        if (($mime === null || $mime === 'application/octet-stream') && $this->looksLikeHeic($absolutePath)) {
-            return 'heic';
-        }
-
-        return null;
-    }
-
-    private function looksLikeHeic(string $absolutePath): bool
-    {
-        $handle = @fopen($absolutePath, 'rb');
-        if ($handle === false) {
-            return false;
-        }
-        $header = fread($handle, 12);
-        fclose($handle);
-
-        if (!is_string($header) || strlen($header) < 12 || substr($header, 4, 4) !== 'ftyp') {
-            return false;
-        }
-
-        return in_array(substr($header, 8, 4), ['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'], true);
-    }
 
     /**
      * يحوّل أي صورة مدعومة إلى JPEG على خلفية بيضاء ويُعيد مساراً مؤقتاً، أو null عند الفشل.
@@ -2698,72 +2632,6 @@ class GeneralRegistrationController extends Controller
             && is_file($destination)
             && filesize($destination) > 0
             && filesize($destination) <= self::MAX_ATTACHMENT_BYTES;
-    }
-
-    /**
-     * حذف الملف المؤقت (بعد التحويل) ومجلده إن أصبح فارغاً.
-     */
-    private function deleteTempUploadIfEmpty(string $tempPath): void
-    {
-        try {
-            $disk = \Storage::disk('public');
-            $disk->delete($tempPath);
-
-            $dir = dirname($tempPath);
-            if ($dir === 'temp_uploads' || $dir === '.') {
-                return;
-            }
-
-            if ($disk->exists($dir) && empty($disk->allFiles($dir))) {
-                $disk->deleteDirectory($dir);
-            }
-        } catch (\Throwable $exception) {
-            // التنظيف ليس حرجاً — الكنس الدوري يتكفل بالبقايا
-        }
-    }
-
-    /**
-     * مسار الرفع المؤقت يجب أن يطابق temp_uploads/{ملف}/اسم وأن يبقى فعلياً داخل temp_uploads.
-     */
-    private function isAllowedTempPath(string $tempPath): bool
-    {
-        return $this->tempPathRejection($tempPath) === null;
-    }
-
-    /**
-     * سبب رفض مسار الرفع المؤقت (null = مقبول):
-     *  pattern_mismatch | temp_root_missing | file_not_found | not_a_file | outside_temp_root
-     *
-     * لا حاجة لفحص «..» نصياً: الصيغة تمنع الشرطات في اسم الملف، وأي مسار يخرج من المجلد
-     * يُرفض بفحص realpath والاحتواء. (اسم مثل «scan..jpg» آمن ولا يُرفض.)
-     */
-    private function tempPathRejection(string $tempPath): ?string
-    {
-        if (!preg_match(self::TEMP_ATTACHMENT_PATH_PATTERN, $tempPath)) {
-            return 'pattern_mismatch';
-        }
-
-        $tempRoot = realpath(storage_path('app/public/temp_uploads'));
-        if ($tempRoot === false) {
-            return 'temp_root_missing';
-        }
-
-        // ذاكرة realpath تبقى بين الطلبات في php-fpm؛ نمسحها لئلا يُرفض ملف أُنشئ للتوّ
-        $absolute = storage_path('app/public/' . $tempPath);
-        clearstatcache(true, $absolute);
-        $resolved = realpath($absolute);
-
-        if ($resolved === false) {
-            return 'file_not_found';
-        }
-        if (!is_file($resolved)) {
-            return 'not_a_file';
-        }
-        if (strpos($resolved, $tempRoot . DIRECTORY_SEPARATOR) !== 0) {
-            return 'outside_temp_root';
-        }
-
-        return null;
     }
 
     private function preparePublicAttachmentStores(array $pendingStores, array &$preparedFiles): int

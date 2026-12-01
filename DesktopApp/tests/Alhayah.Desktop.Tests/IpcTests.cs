@@ -445,6 +445,10 @@ internal sealed class FakeSyncServiceHost
         RepositoryCommands.Query => Alhayah.Contracts.Ipc.LocalPermissions.Query,
         RepositoryCommands.Backup => Alhayah.Contracts.Ipc.LocalPermissions.Backup,
         RepositoryCommands.Restore => Alhayah.Contracts.Ipc.LocalPermissions.Restore,
+        RepositoryCommands.StageAttachment => Alhayah.Contracts.Ipc.LocalPermissions.Save,
+        RepositoryCommands.ListAttachments or RepositoryCommands.OpenAttachment or
+            RepositoryCommands.ReleaseAttachment or RepositoryCommands.EntityState =>
+            Alhayah.Contracts.Ipc.LocalPermissions.Read,
         SyncServiceCommands.GetSettings or SyncServiceCommands.SaveSettings or SyncServiceCommands.CheckConnection =>
             Alhayah.Contracts.Ipc.LocalPermissions.ManageSettings,
         SyncServiceCommands.SynchronizeNow => Alhayah.Contracts.Ipc.LocalPermissions.Synchronize,

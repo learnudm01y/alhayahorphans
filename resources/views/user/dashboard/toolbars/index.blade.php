@@ -24,12 +24,12 @@
         .select2-container--bootstrap-5 .select2-selection__rendered {
             padding-right: 0;
         }
-        #cropperModal .modal-body {
+        #avatarCropperModal .modal-body {
             padding: 0;
             max-height: 60vh;
             overflow: hidden;
         }
-        #cropperImage {
+        #avatarCropperImage {
             display: block;
             width: 80%;
             height: auto;

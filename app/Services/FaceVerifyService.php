@@ -36,7 +36,9 @@ class FaceVerifyService
 
         try {
             $process = new Process([
-                'node',
+                // خدمة فحص الوجوه تُشغَّل بنفس مفتاح التهيئة المستخدم في التضمين،
+                // فعملية الويب قد لا يرى مسارها أمر node العامي.
+                (string) config('face_matching.node_binary', 'node'),
                 base_path('scripts/face-verify.js'),
                 '--in', $absPath,
                 '--json',

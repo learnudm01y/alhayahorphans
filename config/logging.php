@@ -82,6 +82,16 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // تشخيص يرسله المتصفح (فشل قص/رفع): حجمه أكبر من سجلات الأعمال،
+        // لذا يُبقي أسبوعين فقط.
+        'client_errors' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/client_errors.log'),
+            'level' => env('CLIENT_LOG_LEVEL', 'debug'),
+            'days' => 14,
+            'replace_placeholders' => true,
+        ],
+
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),

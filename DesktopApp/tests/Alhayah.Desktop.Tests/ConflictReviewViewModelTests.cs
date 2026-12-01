@@ -19,8 +19,8 @@ public sealed class ConflictReviewViewModelTests
         ConflictReviewData conflict = Assert.Single(viewModel.Conflicts);
         Assert.Equal("PendingReview", conflict.Status);
         Assert.Equal(2, viewModel.ComparisonFields.Count);
-        Assert.Equal("local-status", viewModel.ComparisonFields[0].LocalValue?.GetString());
-        Assert.Equal("remote-status", viewModel.ComparisonFields[0].RemoteValue?.GetString());
+        Assert.Equal("local-status", viewModel.ComparisonFields[0].LocalValue);
+        Assert.Equal("remote-status", viewModel.ComparisonFields[0].RemoteValue);
         Assert.True(viewModel.CanResolveConflicts);
     }
 
@@ -36,6 +36,18 @@ public sealed class ConflictReviewViewModelTests
         Assert.False(viewModel.CanResolveConflicts);
         Assert.Contains("المدير", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.DoesNotContain(SyncServiceCommands.ListConflicts, fixture.Host.Commands);
+        await viewModel.ResolveLocalCommand.ExecuteAsync(null);
+        ConflictResolutionRequest denied = new()
+        {
+            ConflictId = Guid.NewGuid(),
+            Decision = "local",
+            ExpectedRowVersion = "synthetic-row-version",
+            ExpectedConflictVersion = 1,
+            SelectedFields = [],
+            ResolutionOperationId = Guid.NewGuid()
+        };
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.ReviewClient.ResolveConflictAsync(denied));
+        Assert.DoesNotContain(SyncServiceCommands.ResolveConflict, fixture.Host.Commands);
     }
 
     [Fact]
@@ -83,6 +95,22 @@ public sealed class ConflictReviewViewModelTests
 
         Assert.Equal("PendingReview", Assert.Single(viewModel.Conflicts).Status);
         Assert.Contains("تغير", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RejectAsync_WithLocalRejection_ReportsLocalOutcomeWithoutClaimingServerConfirmation()
+    {
+        ConflictReviewIpcFixture fixture = await ConflictReviewIpcFixture.CreateAsync(isManager: true);
+        fixture.ResolutionStatus = "Rejected";
+        ConflictReviewViewModel viewModel = new(fixture.ReviewClient);
+        await viewModel.LoadCommand.ExecuteAsync(null);
+
+        await viewModel.RejectCommand.ExecuteAsync(null);
+
+        Assert.Equal("Rejected", Assert.Single(viewModel.Conflicts).Status);
+        Assert.Equal("rejected", Assert.Single(fixture.Resolutions).Decision);
+        Assert.Contains("محلياً", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("رفض الخادم", viewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]

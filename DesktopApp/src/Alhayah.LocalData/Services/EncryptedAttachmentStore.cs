@@ -40,8 +40,14 @@ public sealed class EncryptedAttachmentStore
         ILocalStoreKeyProvider keyProvider,
         string processName) => new(storage, keyProvider, processName);
 
+    public Task<EncryptedAttachmentMetadata> SaveAsync(
+        Stream content,
+        CancellationToken cancellationToken = default) =>
+        SaveAsync(content, storageName: null, cancellationToken);
+
     public async Task<EncryptedAttachmentMetadata> SaveAsync(
         Stream content,
+        string? storageName,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(content);
@@ -50,6 +56,7 @@ public sealed class EncryptedAttachmentStore
             throw new ArgumentException("The attachment stream must be readable.", nameof(content));
         }
 
+        string name = storageName is null ? $"{Guid.NewGuid():N}.bin" : ValidateStorageName(storageName);
         using MemoryStream plaintextBuffer = new();
         await content.CopyToAsync(plaintextBuffer, cancellationToken).ConfigureAwait(false);
         byte[] plaintext = plaintextBuffer.ToArray();
@@ -58,9 +65,9 @@ public sealed class EncryptedAttachmentStore
         byte[] nonce = RandomNumberGenerator.GetBytes(NonceSize);
         byte[] tag = new byte[TagSize];
         byte[] ciphertext = new byte[plaintext.Length];
-        string storageName = $"{Guid.NewGuid():N}.bin";
-        string storagePath = Path.Combine(_attachmentDirectory, storageName);
-        byte[] associatedData = CreateAssociatedData(storageName);
+        string storagePath = Path.Combine(_attachmentDirectory, name);
+        string writePath = storagePath + ".tmp";
+        byte[] associatedData = CreateAssociatedData(name);
 
         try
         {
@@ -72,8 +79,8 @@ public sealed class EncryptedAttachmentStore
             try
             {
                 await using FileStream output = new(
-                    storagePath,
-                    FileMode.CreateNew,
+                    writePath,
+                    FileMode.Create,
                     FileAccess.Write,
                     FileShare.None,
                     4096,
@@ -83,19 +90,20 @@ public sealed class EncryptedAttachmentStore
                 await output.WriteAsync(tag, cancellationToken).ConfigureAwait(false);
                 await output.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                File.Move(writePath, storagePath, overwrite: true);
             }
             catch
             {
-                if (File.Exists(storagePath))
+                if (File.Exists(writePath))
                 {
-                    File.Delete(storagePath);
+                    File.Delete(writePath);
                 }
 
                 throw;
             }
 
             return new EncryptedAttachmentMetadata(
-                storageName,
+                name,
                 plaintext.LongLength,
                 Convert.ToHexString(SHA256.HashData(plaintext)));
         }
@@ -107,17 +115,32 @@ public sealed class EncryptedAttachmentStore
         }
     }
 
+    public bool Exists(string storageName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(storageName);
+        return File.Exists(Path.Combine(_attachmentDirectory, ValidateStorageName(storageName)));
+    }
+
+    private static string ValidateStorageName(string storageName)
+    {
+        if (!string.Equals(Path.GetFileName(storageName), storageName, StringComparison.Ordinal) ||
+            storageName.Length != 36 ||
+            !storageName.EndsWith(".bin", StringComparison.Ordinal) ||
+            !storageName[..32].All(Uri.IsHexDigit))
+        {
+            throw new ArgumentException("An attachment storage name must be a 32-hex-digit GUID followed by .bin.", nameof(storageName));
+        }
+
+        return storageName.ToLowerInvariant();
+    }
+
     public async Task<Stream> OpenReadAsync(
         string storageName,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storageName);
-        if (!string.Equals(Path.GetFileName(storageName), storageName, StringComparison.Ordinal))
-        {
-            throw new ArgumentException("Only an attachment storage name is allowed.", nameof(storageName));
-        }
-
-        string storagePath = Path.Combine(_attachmentDirectory, storageName);
+        string name = ValidateStorageName(storageName);
+        string storagePath = Path.Combine(_attachmentDirectory, name);
         byte[] payload = await File.ReadAllBytesAsync(storagePath, cancellationToken).ConfigureAwait(false);
         int headerLength = 1 + NonceSize + TagSize;
         if (payload.Length < headerLength || payload[0] != FormatVersion)

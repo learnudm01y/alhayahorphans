@@ -10,6 +10,13 @@ public enum EntityReferenceKind
     Attachment
 }
 
+public static class EntityTypes
+{
+    public const string Family = "laravel.data";
+    public const string Orphan = "laravel.re_people";
+    public const string Attachment = "laravel.attachments";
+}
+
 public sealed record EntityDescriptor
 {
     [JsonPropertyName("entityType")]

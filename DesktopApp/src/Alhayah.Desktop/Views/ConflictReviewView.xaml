@@ -12,6 +12,22 @@
             <Setter Property="Padding" Value="20" />
             <Setter Property="Margin" Value="0,0,0,16" />
         </Style>
+        <Style x:Key="ManagerOnlyCardStyle" TargetType="Border" BasedOn="{StaticResource ConflictCardStyle}">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanResolveConflicts}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ManagerOnlyMessageStyle" TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanResolveConflicts}" Value="False">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="ConflictTitleStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="18" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -34,8 +50,11 @@
             <TextBlock Margin="0,8,0,20"
                        Foreground="{StaticResource TextMutedBrush}"
                        Text="تُعرض القيم من الذاكرة المحلية فقط. حفظ القرار لا ينتظر الشبكة، ويظل معلقاً حتى تأكيد الخادم." />
+            <TextBlock Style="{StaticResource ManagerOnlyMessageStyle}"
+                       Margin="0,8,0,20"
+                       Text="هذه الصفحة متاحة للمدير فقط." />
 
-            <Border Style="{StaticResource ConflictCardStyle}">
+            <Border Style="{StaticResource ManagerOnlyCardStyle}">
                 <StackPanel>
                     <Grid>
                         <TextBlock Style="{StaticResource ConflictTitleStyle}" Text="التعارضات المحفوظة" />
@@ -47,8 +66,6 @@
                     <TextBlock Margin="0,6,0,12"
                                Foreground="{StaticResource TextMutedBrush}"
                                Text="{Binding StatusMessage}" />
-                    <TextBlock Visibility="{Binding CanResolveConflicts, Converter={StaticResource BooleanToVisibilityConverter}}"
-                               Text="هذه الصفحة متاحة للمدير فقط." />
                     <ListBox x:Name="ConflictsList"
                              MaxHeight="220"
                              ItemsSource="{Binding Conflicts}"
@@ -66,7 +83,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource ConflictCardStyle}">
+            <Border Style="{StaticResource ManagerOnlyCardStyle}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource ConflictTitleStyle}" Text="مقارنة القيم واتخاذ القرار" />
                     <TextBlock Margin="0,6,0,12"

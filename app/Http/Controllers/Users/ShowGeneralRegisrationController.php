@@ -6,6 +6,8 @@ namespace App\Http\Controllers\Users;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Database\QueryException;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use App\Models\Data;
@@ -15,6 +17,9 @@ use App\Models\GuardianBankAccount;
 use App\Models\RePeople;
 use App\Models\DeadPepole;
 use App\Models\Attachment;
+use App\Models\GoogleDriveUpload;
+use App\Jobs\ProcessRcloneUploadJob;
+use App\Services\AttachmentFilenameGenerator;
 use App\Models\PortalGeneralRegistrationFieldValue;
 use App\Services\GoogleDriveService;
 use App\Services\RcloneGoogleDriveService;
@@ -22,11 +27,14 @@ use App\Services\GuardianFileService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use App\Support\AttachmentIngest;
 use App\Support\PortalSaveProgress;
 
 
 class ShowGeneralRegisrationController extends Controller
 {
+    use AttachmentIngest;
+
     /**
      * رابط الدخول المختصر
      * الرابط: /s/رقم_الهوية-رقم_الملف
@@ -218,11 +226,392 @@ class ShowGeneralRegisrationController extends Controller
     }
 
     /**
-     * 🆕 التحقق من المرفقات الإجبارية
-     * يتحقق من أن كل وثيقة مفعلة في البوابة يغطيها ملف واحد على الأقل
-     * (ملف رُفع في هذه الجلسة، أو ملف موجود مسبقاً في قاعدة البيانات)
+     * نطاق الوثائق لكل دور:
+     *   المكفول  → كل وثائق admin/sponsors/fields-management المفعّلة للجمعية
+     *              ما عدا وثائق المتوفين (مكانها بطاقات الأب/الأم)
+     *   المعيل   → أعمدة التوزيع في admin/DocumentType_name (البيانات الأساسية)
+     *   المتوفين → عمود المتوفين
+     *   أفراد الأسرة → عمود أفراد الأسرة
      */
-    private function validateRequiredAttachments($sponsorship, array $validAttachments): array
+    private function updateAttachmentScopeForRole(string $role): string
+    {
+        return [
+            'sponsored' => 'sponsored',
+            'guardian' => 'basic',
+            'deceased' => 'deceased',
+            'family' => 'family',
+        ][$role] ?? 'family';
+    }
+
+    /**
+     * هل تنتمي الوثيقة لهذا النطاق؟ مصدر واحد تستخدمه الواجهة ومسار الحفظ
+     * والتحقق من الإلزام، حتى لا تُطالب الصفحة بوثيقة لا خانة لها فيها.
+     */
+    private function documentTypeMatchesScope($documentType, string $scope): bool
+    {
+        if ($scope === 'sponsored') {
+            return !(bool) $documentType->deceased_enabled;
+        }
+
+        return (bool) $documentType->{$scope . '_enabled'};
+    }
+
+    /**
+     * هل المرفق إجباري في نطاق هذه البطاقة؟ المرجع أعمدة الإلزام في
+     * admin/DocumentType_name (*_required)، وبطاقات المكفول إجبارية دائماً
+     * لعدم وجود عمود خاص بها.
+     */
+    private function documentTypeRequiredForScope($documentType, string $scope): bool
+    {
+        if ($scope === 'sponsored') {
+            return true;
+        }
+
+        // قاعدة الإنتاج تتأخر عن الترحيل أحياناً: بلا أعمدة إلزام تبقى البطاقة
+        // الظاهرة إجبارية، فلا يتحوّل الإلزام إلى اختياري بصمت.
+        if (!static::documentTypeHasRequiredColumns()) {
+            return true;
+        }
+
+        return (bool) $documentType->{$scope . '_required'};
+    }
+
+    /** @var bool|null */
+    private static $documentTypeRequiredColumns = null;
+
+    private static function documentTypeHasRequiredColumns(): bool
+    {
+        if (self::$documentTypeRequiredColumns === null) {
+            self::$documentTypeRequiredColumns = Schema::hasColumn('document_types', 'basic_required')
+                && Schema::hasColumn('document_types', 'deceased_required')
+                && Schema::hasColumn('document_types', 'family_required');
+        }
+
+        return self::$documentTypeRequiredColumns;
+    }
+
+    /**
+     * ما تحتاجه بطاقة الواجهة لكل نطاق: المعرّف والاسم والاختصار، وطبيعة الملف
+     * (مستند/صورة) لتعرف أداة القص هل تفحص وجهاً أم تقص وثيقة، وعلم الإلزام.
+     */
+    public function updateAttachmentDocTypesPayload(array $attachmentDocTypes): array
+    {
+        $payload = [];
+
+        foreach ($attachmentDocTypes as $scope => $scopeDocuments) {
+            $payload[$scope] = collect($scopeDocuments)->map(function ($documentType) use ($scope) {
+                return [
+                    'id' => (int) $documentType->id,
+                    'description' => (string) $documentType->description,
+                    'pref' => (string) $documentType->pref,
+                    'fileType' => (string) ($documentType->file_type ?: 'document'),
+                    'required' => $this->documentTypeRequiredForScope($documentType, (string) $scope),
+                ];
+            })->values()->all();
+        }
+
+        return $payload;
+    }
+
+    /**
+     * مصدر بطاقات الأقسام الثلاثة: أعمدة التوزيع في admin/DocumentType_name وحدها.
+     * قائمة مستندات الجمعية ومفاتيح إظهار الأقسام لم تعودا تحجبان شيئاً هنا،
+     * فبطاقات المعيل/الوفيات/أفراد الأسرة تظهر لكل جمعية حسب تصنيف الوثيقة.
+     */
+    /**
+     * بطاقات نطاق في صفحة التحديث: الإجباري فقط. الوثيقة غير الإجبارية لا بطاقة
+     * لها هنا إطلاقاً، فتبقى متاحة في بوابة التسجيل وفي شاشة إنشاء السجل.
+     * شرط الظهور (*_enabled) يُبقى عليه: إخفاء الأدمن للوثيقة قرارٌ مالكه.
+     */
+    private function updateAttachmentScopeDocumentTypes(string $scope)
+    {
+        $query = \App\Models\DocumentType::query()
+            ->where('description', '!=', 'Unknown')
+            ->where($scope . '_enabled', 1);
+
+        // قاعدة الإنتاج قد تتأخر عن أعمدة الإلزام: بلا الأعمدة يعود السلوك السابق
+        // (كل بطاقة ظاهرة إجبارية) بدل خطأ SQL يقتل الصفحة.
+        if (static::documentTypeHasRequiredColumns()) {
+            $query->where($scope . '_required', 1);
+        }
+
+        return $query->orderBy('id')->get();
+    }
+
+    private function buildUpdateAttachmentPeople($sponsorship, ?Request $request = null, $familyMembers = null, array $context = []): array
+    {
+        $people = [];
+        $fileIdNumber = (string) ($sponsorship->relationData?->file_id_number
+            ?: $sponsorship->relation_id_number
+            ?: $sponsorship->internal_file_number
+            ?: '');
+
+        $addPerson = function (string $key, string $role, string $label, ?string $name, ?string $identity, bool $driveEligible) use (&$people): void {
+            $identity = trim((string) $identity);
+            if ($identity === '' || isset($people[$key])) {
+                return;
+            }
+
+            $people[$key] = [
+                'key' => $key,
+                'role' => $role,
+                'label' => $label,
+                'name' => trim((string) $name) ?: $label,
+                'identity' => $identity,
+                'scope' => $this->updateAttachmentScopeForRole($role),
+                'drive_eligible' => $driveEligible,
+            ];
+        };
+
+        $addPerson(
+            'sponsored',
+            'sponsored',
+            'الشخص المكفول',
+            $sponsorship->orphan_name,
+            $sponsorship->identity_number,
+            true
+        );
+
+        $addPerson(
+            'guardian',
+            'guardian',
+            'المعيل',
+            $sponsorship->guardian_name,
+            $sponsorship->guardian_identity_number,
+            true
+        );
+
+        $deadPeople = $sponsorship->relationData?->deadPepole;
+        if (!$deadPeople && $fileIdNumber !== '') {
+            $deadPeople = DeadPepole::where('re_file_id', $fileIdNumber)->first();
+        }
+
+        // الأم الحية لا تُطلب لها شهادة وفاة: العلم يأتي من extractFieldValues()
+        // (المعيل هو الأم، أو field_mother_status == 'حية')، ويُلغي البطاقة من
+        // المسارين معاً — صف dead_people القديم والمفتاح الاشتقاقي البديل.
+        $motherDeathAllowed = (bool) ($context['show_mother_death_fields'] ?? true);
+
+        if ($deadPeople) {
+            $fatherName = trim(implode(' ', array_filter([
+                $deadPeople->father_first_name,
+                $deadPeople->father_second_name,
+                $deadPeople->father_third_name,
+                $deadPeople->father_last_name,
+            ])));
+
+            $motherName = trim(implode(' ', array_filter([
+                $deadPeople->mother_first_name,
+                $deadPeople->mother_second_name,
+                $deadPeople->mother_third_name,
+                $deadPeople->mother_last_name,
+            ])));
+
+            $addPerson(
+                'deceased_father',
+                'deceased',
+                'الأب المتوفى',
+                $fatherName,
+                $this->resolveDeceasedParentIdentity($deadPeople->father_id, $fileIdNumber, $fatherName, '90'),
+                true
+            );
+            $addPerson(
+                'deceased_mother',
+                'deceased',
+                'الأم المتوفاة',
+                $motherName,
+                $motherDeathAllowed
+                    ? $this->resolveDeceasedParentIdentity($deadPeople->mother_id, $fileIdNumber, $motherName, '91')
+                    : null,
+                true
+            );
+        }
+
+        $submittedMembers = $request?->input('family_members', []);
+        if ($familyMembers === null && is_array($submittedMembers)) {
+            $familyMembers = collect($submittedMembers);
+        }
+        if ($familyMembers === null && $fileIdNumber !== '') {
+            $familyMembers = DB::table('re_people')
+                ->where('registration_id', $fileIdNumber)
+                ->where('person_id', '!=', $sponsorship->identity_number)
+                ->get();
+        }
+
+        foreach (($familyMembers ?: collect()) as $index => $member) {
+            $member = is_array($member) ? (object) $member : $member;
+            $submitted = is_array($submittedMembers) && isset($submittedMembers[$index])
+                ? $submittedMembers[$index]
+                : [];
+            $identity = $submitted['person_id']
+                ?? $submitted['identity_number']
+                ?? $member->person_id
+                ?? null;
+            $name = trim(implode(' ', array_filter([
+                $submitted['first_name'] ?? $member->first_name ?? null,
+                $submitted['second_name'] ?? $member->second_name ?? null,
+                $submitted['third_name'] ?? $member->third_name ?? null,
+                $submitted['last_name'] ?? $member->last_name ?? null,
+            ])));
+
+            $addPerson('family_' . $index, 'family', 'فرد الأسرة ' . ((int) $index + 1), $name, $identity, false);
+        }
+
+        // الأب/الأم اللذان لا صف لهما في dead_people (أو الصف بلا هوية واسم)
+        // يبقى لهما بطاقة بمفتاح الملف البديل، وإلا يستحيل رفع شهادة الوفاة
+        // قبل حفظ الاسم. المفتاح اشتقاقي من رقم الملف فقط، فيبقى نفسه بين
+        // العرض والحفظ. حُسِب بعد أفراد الأسرة حتى لا يُنسب مرفق لهوية مستخدمة.
+        if (($context['deceased_doc_count'] ?? 0) > 0) {
+            $takenIdentities = array_filter(array_column($people, 'identity'));
+
+            foreach ([
+                'deceased_father' => ['label' => 'الأب المتوفى', 'slot' => '90', 'allowed' => true],
+                'deceased_mother' => [
+                    'label' => 'الأم المتوفية',
+                    'slot' => '91',
+                    'allowed' => $motherDeathAllowed,
+                ],
+            ] as $personKey => $deceasedSlot) {
+                if (isset($people[$personKey]) || !$deceasedSlot['allowed']) {
+                    continue;
+                }
+
+                $fallbackIdentity = $this->resolveDeceasedParentIdentity(
+                    null,
+                    $fileIdNumber,
+                    $deceasedSlot['label'],
+                    $deceasedSlot['slot']
+                );
+
+                if ($fallbackIdentity === null || in_array($fallbackIdentity, $takenIdentities, true)) {
+                    continue;
+                }
+
+                $addPerson($personKey, 'deceased', $deceasedSlot['label'], $deceasedSlot['label'], $fallbackIdentity, true);
+            }
+        }
+
+        return $people;
+    }
+
+    /**
+     * هوية الأب/الأم المتوفى عند وجود اسم مسجَّل وغياب رقم الهوية.
+     *
+     * بدون هذا البديل يتوقف $addPerson() مبكراً (identity فارغ) فلا يُنشأ
+     * $attachmentPeople['deceased_*'] إطلاقاً، وبالتالي لا يوجد هدف
+     * update-attachment-target تستقبله الواجهة ولا تظهر بطاقة المرفقات.
+     *
+     * المفتاح البديل: 9 + رقم الملف (6) + رقم الفرد (2) — نفس الصيغة التي
+     * يعتمدها userCanAccessAttachment() للسماح بعرض مرفقات من لا يملك رقم هوية.
+     *
+     * لا يُنشأ مفتاح بديل إلا إذا:
+     *   - كان لدى المتوفى اسم مسجَّل (يمنع بطاقة فارغة)، و
+     *   - كان رقم الملف من 6 أرقام أو أقل (لكي يبقى المفتاح 9 أرقام)، و
+     *   - لم يكن المفتاح مستخدماً فعلاً كهوية أخرى في الملف.
+     *
+     * @param  string|null $identity رقم الهوية الحقيقي إن وُجد
+     * @param  string      $fileNumber رقم ملف الأسرة
+     * @param  string      $name الاسم المبني من أعمدة dead_people
+     * @param  string      $slot مقطع تسلسلي ثابت ('90' للأب، '91' للأم)
+     * @return string|null
+     */
+    private function resolveDeceasedParentIdentity($identity, string $fileNumber, string $name, string $slot): ?string
+    {
+        $identity = trim((string) $identity);
+
+        // أصفار بحقل dead_people (189 من 467 سجل أم، و82 سجل أب) هوية غير صالحة:
+        // المرفق المحفوظ تحتها يرفض userCanAccessAttachment() عرضها، فتبدو ضائعة.
+        if (trim(preg_replace('/\D+/', '', $identity), '0') !== '') {
+            return $identity;
+        }
+
+        if (trim($name) === '') {
+            return null;
+        }
+
+        $digits = preg_replace('/\D+/', '', $fileNumber);
+
+        if ($digits === '' || strlen($digits) > 6) {
+            return null;
+        }
+
+        return '9' . str_pad($digits, 6, '0', STR_PAD_LEFT) . $slot;
+    }
+
+    /**
+     * هل تُطالَب بشهادة وفاة الأم؟ نفس قاعدة العرض في extractFieldValues():
+     * إن كانت صلة قرابة المعيل «أم» فهى حية، وتُخفى بطاقتها فلا تُطالَب.
+     * الصلة تُقرأ من صف الملف (relationData) ثم من هوية المعيل كما في العرض.
+     */
+    private function motherDeathFieldsAllowed($sponsorship, ?Request $request = null): bool
+    {
+        $relationship = $sponsorship->relationData?->data_relationship ?? null;
+
+        if ($relationship === null) {
+            $guardianIdentity = trim((string) $sponsorship->guardian_identity_number);
+            if ($guardianIdentity !== '') {
+                $relationship = DB::table('data')->where('data_id_number', $guardianIdentity)->value('data_relationship');
+            }
+        }
+
+        if ($relationship === null || $relationship === '') {
+            return true;
+        }
+
+        if ((int) $relationship === 2) {
+            return false;
+        }
+
+        $relationText = trim((string) DB::table('category_of_relations')->where('id', $relationship)->value('attribute'));
+
+        return !in_array($relationText, ['أم', 'الأم'], true);
+    }
+
+    /**
+     * هل الأم حية؟ مرجع واحد للتصيير والحفظ: كان المسارون يختلفان، فتُطلب شهادة
+     * وفاة لأم حية أو تُخفى البطاقة وهي متوفية. الأولوية للإرسال الحالي، ثم قيمة
+     * الحقل المحفوظة (نفس مصدر شاشة الإدارة وتقارير الـPDF)، ثم dead_people،
+     * ثم حالة «المعيل هي الأم» كما كان.
+     */
+    private function motherIsAlive($sponsorship, ?Request $request = null): bool
+    {
+        $fileIdNumber = trim((string) ($sponsorship->relationData?->file_id_number
+            ?: $sponsorship->relation_id_number
+            ?: $sponsorship->internal_file_number
+            ?: ''));
+
+        $status = trim((string) $request?->input('field_mother_status', ''));
+
+        if ($status === '' && $fileIdNumber !== '' && Schema::hasTable('portal_general_registration_field_values')) {
+            $status = trim((string) \App\Models\PortalGeneralRegistrationFieldValue::query()
+                ->where('file_id_number', $fileIdNumber)
+                ->where('field_key', 'field_mother_status')
+                ->orderByDesc('updated_at')
+                ->value('field_value'));
+        }
+
+        if ($status === 'حية') {
+            return true;
+        }
+        if ($status === 'متوفية') {
+            return false;
+        }
+
+        // بلا قيمة للحقل: المسجَّلة بين المتوفين متوفية، ولا دليل تبقى النتيجة كما اليوم.
+        if ($fileIdNumber !== '' && DeadPepole::where('re_file_id', $fileIdNumber)->whereNotNull('mother_id')->exists()) {
+            return false;
+        }
+
+        return !$this->motherDeathFieldsAllowed($sponsorship, $request);
+    }
+
+    /**
+     * البطاقات الإجبارية فقط تتطلب ملفاً جديداً في هذا الإرسال، وحسب أعمدة
+     * admin/DocumentType_name (المكفول إجباري دائماً). الأشخاص من نفس مصدر
+     * الواجهة (buildUpdateAttachmentPeople بعلم «الأم حية») والوثائق من نفس
+     * توزيع groupDocumentTypesByScope، ولا يُحتسب أي مرفق محفوظ مسبقاً لأن
+     * الصفحة لم تعد تعرضه.
+     */
+    private function validateRequiredAttachments($sponsorship, array $validAttachments, ?Request $request = null): array
     {
         $missingDocs = [];
 
@@ -230,72 +619,74 @@ class ShowGeneralRegisrationController extends Controller
             return $missingDocs;
         }
 
-        // جلب إعدادات الحقول للجمعية
+        // إعدادات الجمعية اختيارية الآن: أقسام المعيل/الوفيات/الأسرة تُقرأ من
+        // admin/DocumentType_name، فغياب الصف لا يُسقط المطالبة بالإجباري.
         $fieldSettings = \App\Models\SponsorFieldSetting::where('sponsor_id', $sponsorship->sponsor_id)->first();
-        if (!$fieldSettings) {
+
+        $buckets = $this->groupDocumentTypesByScope(
+            $this->getEnabledDocumentTypes($sponsorship->sponsor_id)
+        );
+        $visibleDocuments = array_reduce($buckets, function ($count, $scopeDocuments) {
+            return $count + count($scopeDocuments);
+        }, 0);
+
+        // نفس بوابات العرض: قسم المرفقات مطفأ، أو لا وثيقة ظاهرة = لا مطالبة
+        if ($visibleDocuments === 0
+            || (isset($fieldSettings->field_attachments_section) && !$fieldSettings->field_attachments_section)) {
             return $missingDocs;
         }
 
-        // جلب الوثائق المفعلة للجمعية
-        $enabledDocumentIds = $fieldSettings->enabled_documents ?? [];
-        if (empty($enabledDocumentIds) || !is_array($enabledDocumentIds)) {
-            return $missingDocs;
+        // ما رُفع في هذه الجلسة فقط، مفهرساً بشخص + نوع وثيقة
+        $covered = [];
+        foreach ((array) ($request?->input('attachment_uploads', [])) as $stagedUpload) {
+            if (!is_array($stagedUpload) || empty($stagedUpload['doc_type_id'])) {
+                continue;
+            }
+            $covered[(string) ($stagedUpload['person_key'] ?? '')][(string) $stagedUpload['doc_type_id']] = true;
+        }
+        // نموذج أقدم يرسل files[] بلا شخص: تُحسب لبطاقة المكفول كما في السابق
+        foreach (array_keys($validAttachments) as $docTypeId) {
+            $covered['sponsored'][(string) $docTypeId] = true;
         }
 
-        $documentTypes = \App\Models\DocumentType::whereIn('id', $enabledDocumentIds)->get();
-        if ($documentTypes->isEmpty()) {
-            return $missingDocs;
-        }
+        $people = $this->buildUpdateAttachmentPeople($sponsorship, $request, null, [
+            'deceased_doc_count' => count($buckets['deceased'] ?? []),
+            'show_mother_death_fields' => !$this->motherIsAlive($sponsorship, $request),
+        ]);
 
-        // تحديد البوابة بناءً على نوع الشخص
-        $personType = $sponsorship->person_type;
-        $portal = 'basic'; // الافتراضي: البيانات الأساسية
+        // قسم أفراد الأسرة مطفأ في إعدادات الجمعية = بطاقاتهم غير ظاهرة أصلاً
+        $showFamilyMembersSection = !isset($fieldSettings->field_family_members_section)
+            || (bool) $fieldSettings->field_family_members_section;
 
-        if ($personType === 'family_member') {
-            $portal = 'family';
-        } elseif (in_array($personType, ['deceased_father', 'deceased_mother'])) {
-            $portal = 'deceased';
-        }
-
-        $enabledColumn = $portal . '_enabled';
-
-        // 🆕 جمع معرفات الوثائق المرفوعة حالياً (من الطلب الحالي)
-        $uploadedDocTypeIds = array_map('strval', array_keys($validAttachments));
-
-        // 🆕 البند 8: الوثائق المحفوظة مسبقاً لهذه الشخص تكفي أيضاً
-        $existingDocTypeIds = [];
-        if ($sponsorship->identity_number) {
-            $existingDocTypeIds = Attachment::where('person_identity_number', $sponsorship->identity_number)
-                ->whereIn('file_type', $enabledDocumentIds)
-                ->pluck('file_type')
-                ->map(static fn ($value) => (string) $value)
-                ->unique()
-                ->all();
-        }
-
-        // 🆕 التحقق من كل وثيقة مفعلة في البوابة (ملف جديد أو ملف موجود مسبقاً)
-        foreach ($documentTypes as $docType) {
-            // التحقق من أن الوثيقة مفعلة في البوابة الحالية
-            if (!$docType->{$enabledColumn}) {
+        foreach ($people as $person) {
+            $scope = (string) ($person['scope'] ?? 'family');
+            if ($scope === 'family' && !$showFamilyMembersSection) {
                 continue;
             }
 
-            $docTypeId = (string) $docType->id;
+            foreach (($buckets[$scope] ?? []) as $documentType) {
+                // الاختياري في admin/DocumentType_name لا يُطالَب به، والإجباري يُطالَب
+                if (!$this->documentTypeRequiredForScope($documentType, $scope)) {
+                    continue;
+                }
 
-            if (!in_array($docTypeId, $uploadedDocTypeIds, true)
-                && !in_array($docTypeId, $existingDocTypeIds, true)) {
-                $missingDocs[] = $docType->description;
+                if (isset($covered[$person['key']][(string) $documentType->id])) {
+                    continue;
+                }
+
+                $missingDocs[] = $documentType->description
+                    . ' (' . $person['label']
+                    . ($person['name'] && $person['name'] !== $person['label'] ? ' — ' . $person['name'] : '')
+                    . ')';
             }
         }
 
         if (!empty($missingDocs)) {
             Log::warning('MISSING_REQUIRED_ATTACHMENTS', [
                 'sponsorship_id' => $sponsorship->id,
-                'portal' => $portal,
-                'person_type' => $personType,
+                'person_keys' => array_keys($people),
                 'missing_documents' => $missingDocs,
-                'new_uploads' => $uploadedDocTypeIds,
-                'already_saved_documents' => $existingDocTypeIds,
+                'staged_uploads' => $covered,
             ]);
         }
 
@@ -459,7 +850,11 @@ class ShowGeneralRegisrationController extends Controller
 
         // ترتيب الفئات حسب الترتيب
         $groupedFields += array_diff_key($groupedFields, []);
-$orderedCategoryIds = [1, 8, 13, 13.5, 14, 15, 16, 2, 3, 4, 5, 6, 7, 9, 10, 17];
+// 🆕 ترتيب أقسام صفحة تحديث البيانات: أفراد الأسرة يأتي بعد الحلقة داخل الـBlade.
+// 1 مكفول، 3 دراسية، 4 نفسية، 5 دينية، 6 صحية، 7 احتياجات، 10 أثر الكفالة،
+// 8 معيل، 13 معيل تفصيلي (يستقبل حقول 13.5 لأن مفتاح PHP العشري يُحوَّل صحيحاً)،
+// 16 بنكية، 14 متوفون، 2 سكن، 17 أقسام الصفحة.
+$orderedCategoryIds = [1, 3, 4, 5, 6, 7, 10, 8, 13, 16, 13.5, 14, 2, 17];
 $sorted = [];
 foreach ($orderedCategoryIds as $id) {
     if (isset($groupedFields[$id])) $sorted[$id] = $groupedFields[$id];
@@ -565,11 +960,6 @@ $groupedFields = $sorted;
                 $showAttachmentsSection = (bool) $fieldSettings->field_attachments_section;
             }
 
-            // 🆕 إذا كان قسم المرفقات مفعل لكن لا توجد وثائق مفعلة، نخفيه تلقائياً
-            if ($showAttachmentsSection && $documentTypes->isEmpty()) {
-                $showAttachmentsSection = false;
-            }
-
             // 🆕 التحقق من إعداد ضغط الصور
             $compressAttachments = true; // القيمة الافتراضية: مفعّل
             if (isset($fieldSettings->compress_attachments_images)) {
@@ -588,13 +978,119 @@ $groupedFields = $sorted;
             $compressAttachments = true;
         }
 
-        // جلب المرفقات الموجودة حالياً
-        $existingAttachments = collect();
-        if ($sponsorship->identity_number) {
-            $existingAttachments = \App\Models\Attachment::where('person_identity_number', $sponsorship->identity_number)
-                ->get()
-                ->groupBy('file_type');
+        // 🆕 خريطة الوثائق لكل نطاق (تُوزَّع على أقسام الصفحة لا في بطاقة واحدة)
+        $attachmentDocTypes = $this->groupDocumentTypesByScope($documentTypes);
+        $attachmentDocTypesPayload = $this->updateAttachmentDocTypesPayload($attachmentDocTypes);
+
+        // لا بطاقة مرفق واحدة ظاهرة = لا معنى لعنوان قسم بلا خانة رفع
+        $visibleAttachmentCards = array_reduce(
+            $attachmentDocTypes,
+            fn ($count, $scopeDocuments) => $count + count($scopeDocuments),
+            0
+        );
+        if ($showAttachmentsSection && $visibleAttachmentCards === 0) {
+            $showAttachmentsSection = false;
         }
+
+        // قسم مرفقات أفراد الأسرة يتبع وثائق أفراد الأسرة في admin/DocumentType_name
+        // وقسم الأفراد نفسه (بلا أفراد لا توجد بطاقة لأحد).
+        $showFamilyAttachmentsSection = $showFamilyMembersSection
+            && count($attachmentDocTypes['family'] ?? []) > 0;
+
+        // البطاقة تُبنى ثم تُخفى في الواجهة، ولا تُمنع من التصيير: لو مُنعت وهي حالة
+        // الأم «حية» ثم اختار المكفول «متوفية» دون إعادة تحميل، وقعت مطالبة الحفظ
+        // بشهادة الوفاة على بطاقة غير موجودة في الصفحة.
+        $motherDeathCardHidden = $this->motherIsAlive($sponsorship, request());
+
+        $attachmentPeople = $this->buildUpdateAttachmentPeople($sponsorship, null, $familyMembers, [
+            'deceased_doc_count' => count($attachmentDocTypes['deceased'] ?? []),
+            'show_mother_death_fields' => true,
+        ]);
+
+        // 🆕 مرفقات الوالدين المتوفين تلتصق بمجموعة اسم كل منهما،
+        //    وتنزل أسفل بطاقة القسم 14 فقط إذا كان حقل الاسم معطَّلاً.
+        $attachmentTargetsByField = [];
+        $unanchoredDeceasedTargets = [];
+        foreach ([
+            'field_father_first_name' => 'deceased_father',
+            'field_mother_first_name' => 'deceased_mother',
+        ] as $anchorField => $personKey) {
+            if (!$showAttachmentsSection || !isset($attachmentPeople[$personKey])) {
+                continue;
+            }
+            if (isset($enabledFields[$anchorField])) {
+                $attachmentTargetsByField[$anchorField][] = $personKey;
+            } else {
+                $unanchoredDeceasedTargets[] = $personKey;
+            }
+        }
+
+        // 🆕 أي بطاقات الفئات تستقبل مرفقات أي شخص؟
+        //   1 معلومات المكفول الأساسية → المكفول (قائمة أفراد الأسرة)
+        //  13 معلومات المعيل التفصيلية → المعيل (قائمة البيانات الأساسية)
+        //  14 معلومات الوالدين المتوفين → ما لم يجد حقل اسم يستضيفه
+        $attachmentTargetsByCategory = $showAttachmentsSection ? [
+            1 => ['sponsored'],
+            13 => ['guardian'],
+            14 => $unanchoredDeceasedTargets,
+        ] : [];
+        $attachmentTargetsByCategory = collect($attachmentTargetsByCategory)
+            ->map(function ($personKeys) use ($attachmentPeople) {
+                return array_values(array_filter($personKeys, function ($personKey) use ($attachmentPeople) {
+                    return isset($attachmentPeople[$personKey]);
+                }));
+            })
+            ->filter(function ($personKeys) {
+                return count($personKeys) > 0;
+            })
+            ->all();
+
+        // 🆕 ضمان ظهور مرفقات الأب والأم المتوفين:
+        //   الهدف قد لا يجد مكاناً إذا كانت فئة 14 (معلومات الوالدين المتوفين)
+        //   معطّلة كلياً في إعدادات الجمعية، أو إذا كان حقل الاسم المرساة
+        //   معطّلاً ولم يبقَ قسم يستقبل الهدف المحول إليه.
+        //   هنا نجمع غير الموضعَّين لنرسم لهم بطاقة قسم احتياطية في القالب.
+        $placedDeceasedTargets = [];
+
+        foreach ($attachmentTargetsByField as $anchorTargets) {
+            foreach ($anchorTargets as $personKey) {
+                $placedDeceasedTargets[$personKey] = true;
+            }
+        }
+
+        foreach ($attachmentTargetsByCategory as $categoryKey => $categoryTargets) {
+            // القالب يرسم بطاقات أقسام groupedFields فقط: قسم غير موجود = لا حاوية
+            if (!isset($groupedFields[$categoryKey])) {
+                continue;
+            }
+
+            foreach ($categoryTargets as $personKey) {
+                $placedDeceasedTargets[$personKey] = true;
+            }
+        }
+
+        $unplacedDeceasedTargets = [];
+
+        if ($showAttachmentsSection) {
+            foreach (['deceased_father', 'deceased_mother'] as $personKey) {
+                if (isset($attachmentPeople[$personKey]) && !isset($placedDeceasedTargets[$personKey])) {
+                    $unplacedDeceasedTargets[] = $personKey;
+                }
+            }
+        }
+
+        Log::info('DECEASED_ATTACHMENT_TARGETS', [
+            'sponsorship_id' => $sponsorship->id,
+            'deceased_people' => array_keys(array_intersect_key($attachmentPeople, array_flip([
+                'deceased_father',
+                'deceased_mother',
+            ]))),
+            'anchored_by_field' => $attachmentTargetsByField,
+            'anchored_by_category' => $attachmentTargetsByCategory,
+            'unplaced' => $unplacedDeceasedTargets,
+            'show_attachments_section' => $showAttachmentsSection,
+            'deceased_doc_types' => count($attachmentDocTypes['deceased'] ?? []),
+        ]);
 
         return view('user.dashboard.component.generalRegisrationIndex', compact(
             'sponsorship',
@@ -617,9 +1113,16 @@ $groupedFields = $sorted;
             'orphanNeeds',
             'creativityAspects',
             'documentTypes',
-            'existingAttachments',
+            'attachmentDocTypes',
+            'attachmentDocTypesPayload',
+            'attachmentTargetsByCategory',
+            'attachmentTargetsByField',
+            'unplacedDeceasedTargets',
+            'attachmentPeople',
+            'motherDeathCardHidden',
             'showFamilyMembersSection',
             'showAttachmentsSection',
+            'showFamilyAttachmentsSection',
             'compressAttachments'
         ));
     }
@@ -934,6 +1437,21 @@ $groupedFields = $sorted;
         }
         // ✅ عرض الحالة الصحية للمكفول في field_health_status
         $values['field_health_status'] = $healthStatusValue;
+
+        $academicDegreeId = null;
+        if ($personType == 're_people' && $rePerson && !empty($rePerson->person_academic_degree)) {
+            $academicDegreeId = (int) $rePerson->person_academic_degree;
+        } elseif ($personType == 'data' && $dataByIdentity && !empty($dataByIdentity->data_academic_qualification)) {
+            $academicDegreeId = (int) $dataByIdentity->data_academic_qualification;
+        } elseif ($sponsorship->relationData && !empty($sponsorship->relationData->data_academic_qualification)) {
+            $academicDegreeId = (int) $sponsorship->relationData->data_academic_qualification;
+        }
+
+        $academicDegreeValue = $academicDegreeId
+            ? (DB::table('academic_degrees')->where('id', $academicDegreeId)->value('description') ?? '')
+            : '';
+        $values['field_sponsored_academic_degree'] = $academicDegreeValue;
+        $values['field_sponsored_academic_degree_id'] = $academicDegreeId;
 
         // ✅ الحالة الصحية للمعيل - من data.data_health_status
         if ($guardianData && $guardianData->data_health_status) {
@@ -1419,7 +1937,158 @@ $groupedFields = $sorted;
             ]);
         }
 
+        // 🆕 «الصف» هي حقل المستوى التعليمي المعتمد بعد حذف
+        // «المستوى التعليمي للشخص المكفول»: إن لم يكن هناك صف محفوظ صراحةً
+        // نعرض نفس الدرجة العلمية المسجَّلة حتى لا تختفي القيمة القديمة.
+        if (trim((string) ($values['field_grade'] ?? '')) === '' && trim((string) ($academicDegreeValue ?? '')) !== '') {
+            $values['field_grade'] = $academicDegreeValue;
+        }
+
         return $values;
+    }
+
+    public function uploadAttachmentChunk(Request $request)
+    {
+        try {
+            $user = Auth::user();
+            $sponsorship = $this->authorizeSponsorshipForUpdate($request->input('sponsorship_id'), $user);
+            $chunk = $request->file('chunk');
+            $fileName = (string) $request->input('file_name');
+            $chunkIndex = $request->input('chunk_index');
+            $totalChunks = $request->input('total_chunks');
+            $declaredSize = (int) $request->input('file_size');
+
+            $fileIdNumber = (string) ($sponsorship->relationData?->file_id_number
+                ?: $sponsorship->relation_id_number
+                ?: $sponsorship->internal_file_number
+                ?: $sponsorship->identity_number
+                ?: '');
+            if (!preg_match('/^\d{1,32}$/', $fileIdNumber)) {
+                return response()->json(['success' => false, 'error' => 'رقم الملف غير صالح للرفع'], 422);
+            }
+
+            if (!$chunk || $fileName === '' || !is_numeric($chunkIndex) || !is_numeric($totalChunks)) {
+                return response()->json(['success' => false, 'error' => 'بيانات مفقودة للرفع المجزأ'], 400);
+            }
+            if ($declaredSize < 1 || $declaredSize > 50 * 1024 * 1024) {
+                return response()->json(['success' => false, 'error' => 'حجم الملف يجب ألا يتجاوز 50MB'], 422);
+            }
+
+            $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+            $allowedExtensions = [
+                'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'avif', 'tif', 'tiff',
+                'pdf', 'mp4', 'avi', 'mov', 'wmv', 'webm',
+            ];
+            if (!in_array($extension, $allowedExtensions, true)) {
+                return response()->json(['success' => false, 'error' => 'يُسمح بالصور وPDF والفيديو فقط'], 422);
+            }
+
+            $chunkIndex = (int) $chunkIndex;
+            $totalChunks = (int) $totalChunks;
+            // نفس سقف بوابة التسجيل (200 جزء × 2MB): حجم الملف نفسه يبقى محدوداً بـ 50MB أعلاه.
+            if ($totalChunks < 1 || $totalChunks > 200 || $chunkIndex < 0 || $chunkIndex >= $totalChunks) {
+                return response()->json(['success' => false, 'error' => 'بيانات أجزاء الملف غير صالحة'], 422);
+            }
+            if ($chunk->getSize() > 2 * 1024 * 1024) {
+                return response()->json(['success' => false, 'error' => 'حجم جزء الملف أكبر من المسموح'], 422);
+            }
+
+            // قاعدة الأسماء في Trait مشترك مع بوابة التسجيل: الاشتراط القديم كان
+            // يبدأ بحرف لاتيني، فرفض كل ملف مرفوع باسم عربي.
+            $safeFileName = $this->sanitizeChunkFileName($fileName);
+            if (!$this->isSafeChunkFileName($safeFileName)) {
+                return response()->json(['success' => false, 'error' => 'اسم الملف غير صالح'], 422);
+            }
+
+            // اسم مؤقت فريد لكل عنصر: بلا معرّف الرفعة يتطابق عنصران بنفس الاسم
+            // (IMG_1234.JPG) على نفس المسار، فيرفض الحفظ أحدهما أو تُفقد نسخة.
+            $safeFileName = $this->buildUniqueTempFileName($safeFileName, $request->input('upload_uid'));
+
+            $tempDir = storage_path('app/public/temp_uploads/' . $fileIdNumber);
+            if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
+                return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
+            }
+
+            $finalPath = $tempDir . '/' . $safeFileName;
+            $partPath = $finalPath . '.part' . $chunkIndex;
+            if ($chunkIndex === $totalChunks - 1 && empty(glob($finalPath . '.part*')) && is_file($finalPath)) {
+                return response()->json([
+                    'success' => true,
+                    'complete' => true,
+                    'path' => 'temp_uploads/' . $fileIdNumber . '/' . $safeFileName,
+                ]);
+            }
+
+            if ($chunkIndex === 0) {
+                foreach ((array) glob($finalPath . '.part*') as $stalePart) {
+                    @unlink($stalePart);
+                }
+                @unlink($finalPath);
+            }
+
+            $contents = file_get_contents($chunk->getRealPath());
+            if ($contents === false || file_put_contents($partPath, $contents) === false) {
+                @unlink($partPath);
+                return response()->json(['success' => false, 'error' => 'تعذر كتابة جزء الملف'], 500);
+            }
+
+            if ($chunkIndex !== $totalChunks - 1) {
+                return response()->json(['success' => true, 'complete' => false]);
+            }
+
+            $parts = [];
+            for ($index = 0; $index < $totalChunks; $index++) {
+                $candidate = $finalPath . '.part' . $index;
+                if (!is_file($candidate)) {
+                    return response()->json(['success' => false, 'error' => 'أجزاء ناقصة، أعد المحاولة'], 409);
+                }
+                $parts[] = $candidate;
+            }
+
+            $output = fopen($finalPath, 'wb');
+            if ($output === false) {
+                return response()->json(['success' => false, 'error' => 'تعذر تجميع الملف'], 500);
+            }
+
+            try {
+                foreach ($parts as $part) {
+                    $input = fopen($part, 'rb');
+                    if ($input === false) {
+                        throw new \RuntimeException('تعذر قراءة جزء من الملف');
+                    }
+                    stream_copy_to_stream($input, $output);
+                    fclose($input);
+                }
+            } finally {
+                fclose($output);
+            }
+
+            foreach ($parts as $part) {
+                @unlink($part);
+            }
+
+            $actualSize = (int) filesize($finalPath);
+            if ($actualSize < 1
+                || $actualSize > 50 * 1024 * 1024
+                || !$this->detectAttachmentExtension($finalPath, self::UPDATE_ATTACHMENT_EXTRA_MIMES)) {
+                @unlink($finalPath);
+                return response()->json(['success' => false, 'error' => 'نوع محتوى الملف أو حجمه غير مسموح'], 422);
+            }
+
+            return response()->json([
+                'success' => true,
+                'complete' => true,
+                'path' => 'temp_uploads/' . $fileIdNumber . '/' . $safeFileName,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('UPDATE_ATTACHMENT_CHUNK_FAILED', [
+                'user_id' => Auth::id(),
+                'sponsorship_id' => $request->input('sponsorship_id'),
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json(['success' => false, 'error' => 'تعذر إكمال رفع الملف'], 500);
+        }
     }
 
     /**
@@ -1484,6 +2153,27 @@ $groupedFields = $sorted;
                 }
             }
 
+            $stagedAttachmentUploads = $request->input('attachment_uploads', []);
+            if (is_array($stagedAttachmentUploads)) {
+                foreach ($stagedAttachmentUploads as $stagedAttachment) {
+                    if (!is_array($stagedAttachment)
+                        || ($stagedAttachment['person_key'] ?? '') !== 'sponsored'
+                        || empty($stagedAttachment['doc_type_id'])
+                        || empty($stagedAttachment['temp_path'])) {
+                        continue;
+                    }
+
+                    // نُسجّل نوع الوثيقة كمغطّى دون إضافة عنصر ملف حقيقي، حتى لا
+                    // يمر true على حلقات معالجة المرفقات القديمة (getSize/storeAs)
+                    $stagedDocTypeId = (string) $stagedAttachment['doc_type_id'];
+                    if (!isset($validAttachments[$stagedDocTypeId])) {
+                        $validAttachments[$stagedDocTypeId] = [];
+                    }
+                }
+            } else {
+                $stagedAttachmentUploads = [];
+            }
+
             Log::info('UPDATE_SPONSORSHIP_SUBMIT', [
                 'user_id' => $user?->id,
                 'sponsorship_id' => $sponsorshipId,
@@ -1537,15 +2227,29 @@ $groupedFields = $sorted;
             $request->validate([
                 'fields' => 'array',
                 'family_members' => 'array',
+                'family_members.*.person_health_status' => 'nullable|integer|exists:health_statuses,id',
+                'family_members.*.person_health_note' => 'nullable|string|max:5000',
+                'family_members.*.person_academic_degree' => 'nullable|integer|exists:academic_degrees,id',
+                'sponsored_person_academic_degree' => 'nullable|integer|exists:academic_degrees,id',
+                // 🆕 «الصف» هي حقل المستوى التعليمي المعتمد بعد حذف
+                // «المستوى التعليمي للشخص المكفول»
+                'fields.field_grade' => 'nullable|string|max:100',
                 'attachments' => 'sometimes|array',
                 'attachments.*' => 'sometimes|array',
                 'attachments.*.*' => 'file|mimes:pdf,jpg,jpeg,png,gif,webp,heic,heif,mp4,avi,mov,wmv,webm|max:51200', // 50MB
+                'attachment_uploads' => 'sometimes|array',
+                'attachment_uploads.*.person_key' => 'required|string|max:80',
+                // يُقبل معرّف نوع المستند أو مفتاحه (pref)؛ صلاحية النوع ضمن قسم الشخص
+                // يفحصها prepareUpdateAttachmentUploads، وهي أضيق من exists الخام.
+                'attachment_uploads.*.doc_type_id' => 'required|string|max:80',
+                'attachment_uploads.*.temp_path' => 'required|string|max:255',
+                'attachment_uploads.*.stored_file_name' => 'required|string|max:255',
             ]);
 
-            // 🆕 التحقق من رفع ملف واحد على الأقل لكل حقل مرفق ظاهر في الصفحة
-            $missingRequiredDocs = $this->validateRequiredAttachments($sponsorship, $validAttachments);
+            // 🆕 كل بطاقة مرفقات ظاهرة تتطلب ملفاً جديداً في هذا الإرسال
+            $missingRequiredDocs = $this->validateRequiredAttachments($sponsorship, $validAttachments, $request);
             if (!empty($missingRequiredDocs)) {
-                $missingDocsMessage = 'يجب رفع ملف واحد على الأقل لكل نوع وثيقة. الوثائق الناقصة: ' . implode('، ', $missingRequiredDocs);
+                $missingDocsMessage = 'يجب رفع ملف جديد لكل نوع وثيقة ظاهر في الصفحة. الوثائق الناقصة: ' . implode('، ', $missingRequiredDocs);
 
                 // 🆕 البند 10: النموذج يُرسل كصفحة عادية (form.submit) وليس كطلب JSON،
                 // لذا نعيد التوجيه برسالة عربية مع الحفاظ على المدخلات بدل عرض JSON خام
@@ -1563,7 +2267,9 @@ $groupedFields = $sorted;
                     ->with('error', $missingDocsMessage);
             }
 
+            $skippedUpdateAttachments = [];
             DB::beginTransaction();
+            $stagedAttachmentOperations = $this->prepareUpdateAttachmentUploads($sponsorship, $request, null, $skippedUpdateAttachments);
             $progress->update(10, 'جاري إنشاء وحفظ بيانات الاستمارة...');
 
             // 🆕 التحقق من وجود بيانات مركزية - إذا لم تكن موجودة، نُنشئها
@@ -2823,7 +3529,18 @@ $groupedFields = $sorted;
                     'last_name' => 'last_name',
                     'birthdate' => 'person_birth_date',
                     'gender' => 'person_gender',
+                    'person_health_status' => 'person_health_status',
+                    'person_health_note' => 'person_health_note',
+                    'person_academic_degree' => 'person_academic_degree',
                     'notes' => 'person_note',
+                ];
+
+                $nullableFamilyColumns = [
+                    'person_birth_date',
+                    'person_gender',
+                    'person_health_status',
+                    'person_health_note',
+                    'person_academic_degree',
                 ];
 
                 foreach ($familyMembers as $memberIndex => $memberData) {
@@ -2865,7 +3582,7 @@ $groupedFields = $sorted;
 
                             $newValue = $memberData[$inputKey];
                             if ($newValue === '' || $newValue === null) {
-                                $newValue = in_array($dbColumn, ['person_birth_date', 'person_gender'], true)
+                                $newValue = in_array($dbColumn, $nullableFamilyColumns, true)
                                     ? null
                                     : ($newValue === null ? null : $newValue);
                             }
@@ -3010,6 +3727,9 @@ $groupedFields = $sorted;
                             'last_name' => $memberData['last_name'] ?? '',
                             'person_birth_date' => ($memberData['birthdate'] ?? '') !== '' ? $memberData['birthdate'] : null,
                             'person_gender' => ($memberData['gender'] ?? '') !== '' ? $memberData['gender'] : null,
+                            'person_health_status' => ($memberData['person_health_status'] ?? '') !== '' ? $memberData['person_health_status'] : null,
+                            'person_health_note' => ($memberData['person_health_note'] ?? '') !== '' ? $memberData['person_health_note'] : null,
+                            'person_academic_degree' => ($memberData['person_academic_degree'] ?? '') !== '' ? $memberData['person_academic_degree'] : null,
                             'person_note' => ($memberData['notes'] ?? '') !== '' ? $memberData['notes'] : null,
                             'created_at' => now(),
                             'updated_at' => now(),
@@ -3033,7 +3753,7 @@ $groupedFields = $sorted;
 
                             $newValue = $memberData[$inputKey];
                             if ($newValue === '' || $newValue === null) {
-                                $newValue = in_array($dbColumn, ['person_birth_date', 'person_gender'], true)
+                                $newValue = in_array($dbColumn, $nullableFamilyColumns, true)
                                     ? null
                                     : ($newValue === null ? null : $newValue);
                             }
@@ -3066,6 +3786,84 @@ $groupedFields = $sorted;
                         'skipped' => $skippedFamilyMembers,
                     ]);
                 }
+            }
+
+            // 🆕 «الصف» (field_grade) هي حقل المستوى التعليمي المعتمد بعد حذف
+            // «المستوى التعليمي للشخص المكفول». نُبقي قراءة الحقل القديم كمسار
+            // احتياطي لمن يرسله، ونبقي كتابة portal field_sponsored_academic_degree
+            // حتى لا ينقطع توليد التقرير.
+            $hasGradeInput = is_array($fieldsData) && array_key_exists('field_grade', $fieldsData);
+            $hasLegacyDegreeInput = $request->has('sponsored_person_academic_degree');
+
+            if ($hasGradeInput || $hasLegacyDegreeInput) {
+                if ($hasGradeInput) {
+                    $gradeText = trim((string) $fieldsData['field_grade']);
+                    $degreeId = $gradeText === ''
+                        ? null
+                        : $this->resolveLookupIdByDescription('academic_degrees', $gradeText);
+
+                    if ($gradeText !== '' && $degreeId === null) {
+                        Log::warning('LOOKUP_ID_NOT_FOUND', [
+                            'field' => 'field_grade',
+                            'value' => $gradeText,
+                            'sponsorship_id' => $sponsorship->id,
+                            'table' => 'academic_degrees',
+                        ]);
+                    }
+
+                    $degreeDescription = $degreeId
+                        ? (string) (DB::table('academic_degrees')->where('id', $degreeId)->value('description') ?? '')
+                        : $gradeText;
+                } else {
+                    $degreeInput = $request->input('sponsored_person_academic_degree');
+                    $degreeId = ($degreeInput === '' || $degreeInput === null) ? null : (int) $degreeInput;
+                    $degreeDescription = $degreeId
+                        ? (string) (DB::table('academic_degrees')->where('id', $degreeId)->value('description') ?? '')
+                        : '';
+                }
+
+                if ($sponsorship->person_type === 'family_member') {
+                    $rePeopleUpdated = DB::table('re_people')
+                        ->where('person_id', $sponsorship->identity_number)
+                        ->update([
+                            'person_academic_degree' => $degreeId,
+                            'updated_at' => now(),
+                        ]);
+
+                    Log::info('SPONSORED_ACADEMIC_DEGREE_UPDATED_RE_PEOPLE', [
+                        'sponsorship_id' => $sponsorship->id,
+                        'identity_number' => $sponsorship->identity_number,
+                        'academic_degree_id' => $degreeId,
+                        'rows_updated' => $rePeopleUpdated,
+                    ]);
+                } elseif ($sponsorship->relationData) {
+                    $sponsorship->relationData->data_academic_qualification = $degreeId;
+                    $mappedToData[] = 'field_grade';
+                }
+
+                Log::info('SPONSORED_ACADEMIC_DEGREE_FROM_GRADE', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'source' => $hasGradeInput ? 'fields.field_grade' : 'sponsored_person_academic_degree',
+                    'grade_text' => $hasGradeInput ? trim((string) $fieldsData['field_grade']) : null,
+                    'academic_degree_id' => $degreeId,
+                    'degree_description' => $degreeDescription,
+                ]);
+
+                PortalGeneralRegistrationFieldValue::query()->updateOrCreate(
+                    [
+                        'identity_number' => $sponsorship->identity_number,
+                        'field_key' => 'field_sponsored_academic_degree',
+                    ],
+                    [
+                        'file_id_number' => (string) ($sponsorship->relationData?->file_id_number
+                            ?: $sponsorship->relation_id_number
+                            ?: $sponsorship->internal_file_number
+                            ?: ''),
+                        'sponsorship_id' => $sponsorship->id,
+                        'field_value' => $degreeDescription,
+                        'updated_by_user_id' => $user?->id,
+                    ]
+                );
             }
 
             $progress->update(40, 'تم حفظ بيانات الاستمارة — جاري معالجة المرفقات...');
@@ -3489,6 +4287,7 @@ $groupedFields = $sorted;
             ]);
 
             DB::commit();
+            $this->finalizeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
             $progress->update(95, 'جاري إنشاء تقرير الاستمارة...');
 
             // فشل إنشاء التقرير بعد اعتماد المعاملة لا يعني فشل حفظ البيانات.
@@ -3519,17 +4318,27 @@ $groupedFields = $sorted;
             // طلب XHR مع شريط التقدم: نعيد JSON ويقوم المتصفح بالتحويل
             if ($request->expectsJson()) {
                 session()->flash('success', 'تم حفظ التغييرات بنجاح');
+                if (!empty($skippedUpdateAttachments)) {
+                    session()->flash('attachment_warnings', $skippedUpdateAttachments);
+                }
 
                 return response()->json([
                     'success' => true,
                     'message' => 'تم حفظ التغييرات بنجاح',
                     'redirect' => route('user.thank.you.page'),
+                    'warnings' => $skippedUpdateAttachments,
+                    'skipped_attachments' => $skippedUpdateAttachments,
                 ]);
             }
 
-            return redirect()
+            $thankYouRedirect = redirect()
                 ->route('user.thank.you.page')
                 ->with('success', 'تم حفظ التغييرات بنجاح');
+            if (!empty($skippedUpdateAttachments)) {
+                $thankYouRedirect->with('attachment_warnings', $skippedUpdateAttachments);
+            }
+
+            return $thankYouRedirect;
 
         } catch (\Throwable $e) {
             // ✅ رسائل HTTP (403/404/422) يجب أن تصل للعميل كما هي
@@ -3592,6 +4401,474 @@ $groupedFields = $sorted;
         return response()
             ->json(PortalSaveProgress::read($token))
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
+    private function getEnabledDocumentTypes($sponsorId)
+    {
+        if (!$sponsorId) {
+            return collect();
+        }
+
+        $fieldSettings = \App\Models\SponsorFieldSetting::where('sponsor_id', $sponsorId)->first();
+        if (!$fieldSettings) {
+            return collect();
+        }
+
+        $enabledDocumentIds = $fieldSettings->enabled_documents ?? [];
+        if (empty($enabledDocumentIds) || !is_array($enabledDocumentIds)) {
+            return collect();
+        }
+
+        return \App\Models\DocumentType::whereIn('id', $enabledDocumentIds)->get();
+    }
+
+    /**
+     * توزيع وثائق بطاقات صفحة التحديث: بطاقة المكفول تأخذ كل ما فعّله الأدمن في
+     * admin/sponsors/fields-management عدا وثائق المتوفين، أما المعيل والمتوفون
+     * وأفراد الأسرة فمن أعمدة التوزيع في admin/DocumentType_name لكل الوثائق —
+     * لا تُقيَّد بقائمة مستندات الجمعية ولا بأي مفتاح إظهار آخر.
+     */
+    private function groupDocumentTypesByScope($documentTypes): array
+    {
+        $usable = collect($documentTypes)
+            ->filter(fn ($documentType) => (string) $documentType->description !== 'Unknown')
+            ->sortBy('id')
+            ->values();
+
+        return [
+            'sponsored' => $usable->filter(fn ($documentType) => $this->documentTypeMatchesScope($documentType, 'sponsored'))->values(),
+            'basic' => $this->updateAttachmentScopeDocumentTypes('basic'),
+            'deceased' => $this->updateAttachmentScopeDocumentTypes('deceased'),
+            'family' => $this->updateAttachmentScopeDocumentTypes('family'),
+        ];
+    }
+
+    /**
+     * أنواع إضافية مسموحة في صفحة التحديث فقط (غير موجودة في بوابة التسجيل):
+     * الفيديو، وترويسات HEIF المتسلسلة التي تُرجعها بعض إصدارات libmagic.
+     */
+    private const UPDATE_ATTACHMENT_EXTRA_MIMES = [
+        'video/mp4' => 'mp4',
+        'application/mp4' => 'mp4',
+        'video/x-msvideo' => 'avi',
+        'video/avi' => 'avi',
+        'video/msvideo' => 'avi',
+        'video/quicktime' => 'mov',
+        'video/x-ms-wmv' => 'wmv',
+        'video/webm' => 'webm',
+        'image/heic-sequence' => 'heic',
+        'image/heif-sequence' => 'heic',
+    ];
+
+    private function maybeCompressUpdateAttachmentImage(string $absolutePath, string $extension, $sponsorship): void
+    {
+        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+            return;
+        }
+
+        $compressEnabled = true;
+        if ($sponsorship->sponsor_id) {
+            $fieldSettings = \App\Models\SponsorFieldSetting::where('sponsor_id', $sponsorship->sponsor_id)->first();
+            $compressEnabled = (bool) ($fieldSettings->compress_attachments_images ?? true);
+        }
+
+        if (!$compressEnabled || filesize($absolutePath) <= 100 * 1024) {
+            return;
+        }
+
+        try {
+            $manager = new \Intervention\Image\ImageManager(new \Intervention\Image\Drivers\Gd\Driver());
+            $image = $manager->read($absolutePath);
+            $image->scaleDown(1920, 1920);
+
+            if ($extension === 'png') {
+                $image->toPng();
+            } elseif ($extension === 'webp') {
+                $image->toWebp(85);
+            } else {
+                $image->toJpeg(85);
+            }
+
+            $image->save($absolutePath);
+
+            Log::info('UPDATE_ATTACHMENT_IMAGE_COMPRESSED', [
+                'file' => basename($absolutePath),
+                'sponsor_id' => $sponsorship->sponsor_id,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('UPDATE_ATTACHMENT_IMAGE_COMPRESS_FAILED', [
+                'file' => basename($absolutePath),
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /** أرقام ملفات صفحة التحديث بطول مختلف عن بوابة التسجيل، لذا الصيغة خاصة بها. */
+    private const UPDATE_TEMP_ATTACHMENT_PATH_PATTERN = '#^temp_uploads/\d{1,32}/[^/\\\\]+$#';
+
+    private function resolveUpdateAttachmentTempPath(
+        string $tempPath,
+        string $storedFileName,
+        string $fileIdNumber
+    ): ?string {
+        $tempPath = str_replace('\\', '/', trim($tempPath));
+        $storedFileName = trim($storedFileName);
+        $expectedPrefix = 'temp_uploads/' . $fileIdNumber . '/';
+
+        // الملكية أولاً: الملف يجب أن يكون داخل مجلد رقم ملف هذه الكفالة وبالاسم المُبلَّغ عنه
+        if (!str_starts_with($tempPath, $expectedPrefix)
+            || basename($tempPath) !== $storedFileName
+            || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $storedFileName)) {
+            return null;
+        }
+
+        return $this->tempPathRejectionWith($tempPath, self::UPDATE_TEMP_ATTACHMENT_PATH_PATTERN) === null
+            ? $tempPath
+            : null;
+    }
+
+    private function prepareUpdateAttachmentUploads(
+        $sponsorship,
+        Request $request,
+        $familyMembers = null,
+        array &$skippedAttachments = []
+    ): array {
+        $stagedUploads = $request->input('attachment_uploads', []);
+        if (!is_array($stagedUploads) || empty($stagedUploads)) {
+            return [];
+        }
+
+        $documentsByScope = $this->groupDocumentTypesByScope(
+            $this->getEnabledDocumentTypes($sponsorship->sponsor_id)
+        );
+
+        // علم «الأم حية» يُطبَّق عند العرض فقط: البطاقة المختفية لا تُنشئ خلية رفع،
+        // ومنع الحفظ هنا كان سيُفشل رفعاً صحيحاً من صفحة مفتوحة قبل تغيير الحالة،
+        // دون أي مكسب أمني.
+        $people = $this->buildUpdateAttachmentPeople($sponsorship, $request, $familyMembers, [
+            'deceased_doc_count' => count($documentsByScope['deceased'] ?? []),
+        ]);
+        $fileIdNumber = (string) ($sponsorship->relationData?->file_id_number
+            ?: $sponsorship->relation_id_number
+            ?: $sponsorship->internal_file_number
+            ?: $sponsorship->identity_number);
+        $hasFileHash = Schema::hasColumn('attachments', 'file_hash');
+        $hasRecordNumber = Schema::hasColumn('attachments', 'record_number');
+        $operations = [];
+        $validatedUploads = [];
+        $errors = [];
+        $seenTempPaths = [];
+
+        // المرور الأول يفحص كل الإرسال ويجمع الأخطاء برقم كل مرفق (كما تفعل بوابة التسجيل)،
+        // فلا يُنشأ أي صف مرفق قبل أن تكون جميع الخانات صالحة.
+        foreach ($stagedUploads as $index => $stagedUpload) {
+            if (!is_array($stagedUpload)) {
+                continue;
+            }
+
+            $label = 'المرفق رقم ' . ((int) $index + 1) . ': ';
+            $personKey = (string) ($stagedUpload['person_key'] ?? '');
+            $docTypeValue = trim((string) ($stagedUpload['doc_type_id'] ?? ''));
+
+            // الشخص بوسمه أو بهويته، والوثيقة بمعرّفها أو بمفتاحها (pref) — التسامح نفسه في التسجيل
+            $person = $people[$personKey] ?? collect($people)->first(
+                fn (array $candidate) => $personKey !== '' && (string) ($candidate['identity'] ?? '') === $personKey
+            );
+            $documentType = $person
+                ? ($documentsByScope[$person['scope'] ?? 'family'] ?? collect())->first(
+                    fn ($document) => $docTypeValue !== ''
+                        && ((string) $document->id === $docTypeValue || (string) $document->pref === $docTypeValue)
+                )
+                : null;
+
+            if (!$person || empty($person['identity']) || !$documentType) {
+                $errors["attachment_uploads.{$index}"] = $label
+                    . 'الشخص أو نوع المستند غير متاح في هذا القسم، اختَر وثيقة مخصصة لنفس القسم.';
+                continue;
+            }
+
+            $tempPath = $this->resolveUpdateAttachmentTempPath(
+                (string) ($stagedUpload['temp_path'] ?? ''),
+                (string) ($stagedUpload['stored_file_name'] ?? ''),
+                $fileIdNumber
+            );
+
+            if (!$tempPath) {
+                $errors["attachment_uploads.{$index}.temp_path"] = $label
+                    . 'مسار الرفع المؤقت غير صالح أو انتهت صلاحيته، أعد رفع الملف.';
+                continue;
+            }
+            if (isset($seenTempPaths[$tempPath])) {
+                $errors["attachment_uploads.{$index}.temp_path"] = $label
+                    . 'نفس الملف مستخدم في أكثر من خانة، ارفع ملفاً مختلفاً لكل وثيقة.';
+                continue;
+            }
+            $seenTempPaths[$tempPath] = true;
+
+            $absolutePath = Storage::disk('public')->path($tempPath);
+            $fileSize = (int) filesize($absolutePath);
+            $extension = $this->detectAttachmentExtension($absolutePath, self::UPDATE_ATTACHMENT_EXTRA_MIMES);
+
+            if ($fileSize <= 0 || $fileSize > 50 * 1024 * 1024 || !$extension) {
+                $errors["attachment_uploads.{$index}.temp_path"] = $label
+                    . 'حجم الملف أو نوع محتواه غير مسموح (الحد 50MB ويُسمح بالصور وPDF والفيديو).';
+                continue;
+            }
+
+            $validatedUploads[] = [
+                'index' => $index,
+                'person' => $person,
+                'document_type' => $documentType,
+                'temp_path' => $tempPath,
+                'absolute_path' => $absolutePath,
+                'extension' => $extension,
+            ];
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $seenAttachments = [];
+
+        foreach ($validatedUploads as $upload) {
+            $index = $upload['index'];
+            $person = $upload['person'];
+            $documentType = $upload['document_type'];
+            $tempPath = $upload['temp_path'];
+            $absolutePath = $upload['absolute_path'];
+            $extension = $upload['extension'];
+            $fileSize = (int) filesize($absolutePath);
+
+            $this->maybeCompressUpdateAttachmentImage($absolutePath, $extension, $sponsorship);
+            $fileSize = (int) filesize($absolutePath);
+
+            $fileHash = hash_file('sha1', $absolutePath) ?: null;
+            $fileType = (string) $documentType->pref;
+            $dedupKey = $person['identity'] . '|' . $fileType . '|' . ($fileHash ?: $tempPath);
+
+            // المكرر يُبلَّغ بسببه للمستخدم بدل أن يُحذف بصمت
+            if (isset($seenAttachments[$dedupKey])) {
+                $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
+                    'duplicate_in_request', 'المرفق مكرر داخل الطلب نفسه.');
+                $this->deleteTempUploadIfEmpty($tempPath);
+                continue;
+            }
+            $seenAttachments[$dedupKey] = true;
+
+            if ($hasFileHash && $fileHash && Attachment::where('person_identity_number', $person['identity'])
+                ->where('file_type', $fileType)
+                ->where('file_hash', $fileHash)
+                ->exists()) {
+                $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
+                    'duplicate_in_db', 'المرفق مسجّل مسبقاً في النظام.');
+                $this->deleteTempUploadIfEmpty($tempPath);
+                continue;
+            }
+
+            $newFileName = app(AttachmentFilenameGenerator::class)->generate(
+                $fileType,
+                $fileIdNumber,
+                (string) $person['identity'],
+                $extension
+            );
+            $finalPath = 'uploads/' . $fileIdNumber . '/' . $newFileName;
+            $payload = [
+                'person_identity_number' => $person['identity'],
+                'stored_file_name' => $newFileName,
+                'file_path' => 'storage/' . $finalPath,
+                'file_type' => $fileType,
+                'file_size' => $fileSize,
+            ];
+
+            if ($hasFileHash) {
+                $payload['file_hash'] = $fileHash;
+            }
+            if ($hasRecordNumber) {
+                $payload['record_number'] = $fileIdNumber;
+            }
+
+            try {
+                $attachment = Attachment::create($payload);
+            } catch (QueryException $exception) {
+                if ((string) $exception->getCode() === '23000') {
+                    $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
+                        'duplicate_in_db', 'المرفق مسجّل مسبقاً في النظام.');
+                    $this->deleteTempUploadIfEmpty($tempPath);
+                    continue;
+                }
+                throw $exception;
+            }
+
+            $operations[] = [
+                'attachment_id' => $attachment->id,
+                'temp_path' => $tempPath,
+                'final_path' => $finalPath,
+                'file_name' => $newFileName,
+                'file_size' => $fileSize,
+                'mime_type' => $this->detectUploadMime($absolutePath),
+                'person' => $person,
+                'document_type' => $documentType,
+                'file_id_number' => $fileIdNumber,
+            ];
+        }
+
+        return $operations;
+    }
+
+    /**
+     * توثيق مرفق لم يُحفظ في صفحة التحديث مع سبب مفهوم، ليظهر ضمن attachment_warnings
+     * في صفحة الشكر (نفس مفتاح الجلسة الذي تستخدمه بوابة التسجيل).
+     */
+    private function recordUpdateAttachmentSkip(
+        array &$skipped,
+        $index,
+        array $person,
+        string $fileType,
+        string $reason,
+        string $message
+    ): void {
+        $personLabel = trim((string) ($person['label'] ?? ''));
+
+        $skipped[] = [
+            'index' => $index,
+            'file_type' => $fileType,
+            'person_identity_number' => $person['identity'] ?? null,
+            'reason' => $reason,
+            'message' => $personLabel !== '' ? $message . ' (' . $personLabel . ')' : $message,
+        ];
+
+        Log::warning('⚠️ مرفق صفحة التحديث لم يُحفظ', [
+            'index' => $index,
+            'file_type' => $fileType,
+            'person_key' => $person['key'] ?? null,
+            'reason' => $reason,
+        ]);
+    }
+
+    private function finalizeUpdateAttachmentUploads($sponsorship, array $operations): void
+    {
+        if (empty($operations)) {
+            return;
+        }
+
+        $disk = Storage::disk('public');
+        $driveEnabled = (bool) ($sponsorship->sponsor?->google_drive_enabled ?? false)
+            && (bool) config('services.rclone.enabled', false);
+        $organizationName = $sponsorship->sponsor?->sponsor_name
+            ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
+        $orphanName = $sponsorship->orphan_name ?: $sponsorship->identity_number;
+        $storedAttachmentIds = [];
+
+        foreach ($operations as $operation) {
+            $sourcePath = $disk->path($operation['temp_path']);
+            $destinationPath = $disk->path($operation['final_path']);
+            $destinationDirectory = dirname($destinationPath);
+
+            try {
+                if (!is_dir($destinationDirectory) && !@mkdir($destinationDirectory, 0755, true) && !is_dir($destinationDirectory)) {
+                    throw new \RuntimeException('تعذر إنشاء مجلد التخزين للمرفق.');
+                }
+
+                if (!is_file($sourcePath)) {
+                    throw new \RuntimeException('الملف المؤقت لم يعد موجوداً.');
+                }
+
+                if (!@rename($sourcePath, $destinationPath)) {
+                    if (!@copy($sourcePath, $destinationPath)) {
+                        throw new \RuntimeException('تعذر نقل الملف إلى التخزين النهائي.');
+                    }
+                    @unlink($sourcePath);
+                }
+            } catch (\Throwable $exception) {
+                // ⚠️ المعاملة أُغلقت بـ commit بالفعل قبل هذه الدالة. لو تركنا
+                // الاستثناء يخرج، تتوقف بقية المرفقات ولن يُنشأ تقرير الاستمارة
+                // رغم أن بيانات الكفيل حُفظت. لذا: نتراجع عن صف المرفق الفاشل
+                // (الجديد فقط، لا موجود سابق) ونكمل، والخطأ يُسجَّل للمراجعة.
+                Attachment::where('id', $operation['attachment_id'])->delete();
+
+                Log::error('UPDATE_ATTACHMENT_FINALIZE_FAILED', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'attachment_id' => $operation['attachment_id'],
+                    'file_name' => $operation['file_name'],
+                    'error' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            // الملف نُقل، فمجلد الرفع المؤقت الخاص به صار فارغاً غالباً:
+            // يُحذف الآن (البقية الخاملة يتكفل بها الكنس الدوري أسفل الدالة).
+            $this->deleteTempUploadIfEmpty($operation['temp_path']);
+
+            $storedAttachmentIds[] = $operation['attachment_id'];
+
+            if (!$driveEnabled || empty($operation['person']['drive_eligible'])) {
+                continue;
+            }
+
+            $person = $operation['person'];
+            $documentType = $operation['document_type'];
+            $entityType = match ($person['role']) {
+                'sponsored' => 'sponsorship',
+                'guardian' => 'guardian',
+                'deceased_father', 'deceased_mother' => 'deceased',
+                default => 'orphan',
+            };
+            $entityId = $person['role'] === 'sponsored'
+                ? (string) $sponsorship->id
+                : (string) $person['identity'];
+
+            try {
+                $driveUpload = GoogleDriveUpload::create([
+                    'local_file_path' => $destinationPath,
+                    'local_file_hash' => hash_file('sha256', $destinationPath),
+                    'file_name' => $operation['file_name'],
+                    'file_size_bytes' => $operation['file_size'],
+                    'mime_type' => $operation['mime_type'],
+                    'upload_status' => 'pending',
+                    'upload_progress' => 0,
+                    'entity_type' => $entityType,
+                    'entity_id' => $entityId,
+                    'attachment_type' => (string) $documentType->pref,
+                    'attachment_description' => $documentType->description,
+                    'device_id' => 'portal-data-update',
+                    'uploaded_by' => Auth::id(),
+                    'retry_count' => 0,
+                    'synced_to_server' => true,
+                    'server_attachment_id' => $operation['attachment_id'],
+                ]);
+
+                ProcessRcloneUploadJob::dispatch(
+                    $operation['attachment_id'],
+                    $driveUpload->id,
+                    $destinationPath,
+                    $organizationName,
+                    $orphanName,
+                    $documentType->description ?: 'وثيقة',
+                    pathinfo($operation['file_name'], PATHINFO_EXTENSION),
+                    true
+                );
+            } catch (\Throwable $exception) {
+                // القيد الفريد (local_file_hash + entity_type + entity_id) يرفض
+                // تكرار نفس الملف لنفس الشخص، وuploaded_by مرجعه users.id.
+                // أي فشل هنا يخص نسخة Drive فقط — نسخة الموقع محفوظة، فلا
+                // مبرر لإلغاء الحفظ أو إسقاط بقية المرفقات.
+                Log::error('UPDATE_ATTACHMENT_DRIVE_DISPATCH_FAILED', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'attachment_id' => $operation['attachment_id'],
+                    'file_name' => $operation['file_name'],
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        // نفس ما تفعله بوابة التسجيل: المرفقات المحفوظة تُرسل لتحسين المستندات،
+        // ثم تُكنس مجلدات الرفع المؤقت التي أصبحت فارغة بعد النقل.
+        if ($storedAttachmentIds !== []) {
+            app(\App\Services\DocumentEnhancementService::class)->enqueue($storedAttachmentIds);
+            $this->sweepEmptyTempUploadDirs();
+        }
     }
 
     /**

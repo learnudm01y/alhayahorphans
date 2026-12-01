@@ -1,0 +1,5 @@
+E:\laragon\www\alhayahorphans55\DesktopApp\src\Alhayah.Contracts\obj\Debug\net10.0\Alhayah.Contracts.GeneratedMSBuildEditorConfig.editorconfig
+E:\laragon\www\alhayahorphans55\DesktopApp\src\Alhayah.Contracts\obj\Debug\net10.0\Alhayah.Contracts.AssemblyInfoInputs.cache
+E:\laragon\www\alhayahorphans55\DesktopApp\src\Alhayah.Contracts\obj\Debug\net10.0\Alhayah.Contracts.AssemblyInfo.cs
+E:\laragon\www\alhayahorphans55\DesktopApp\src\Alhayah.Contracts\obj\Debug\net10.0\Alhayah.Contracts.csproj.CoreCompileInputs.cache
+E:\laragon\www\alhayahorphans55\DesktopApp\src\Alhayah.Contracts\obj\Debug\net10.0\Alhayah.Contracts.sourcelink.json

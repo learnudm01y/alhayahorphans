@@ -10,7 +10,7 @@
                         <!-- نموذج إضافة فرد (مخفي كقالب فقط) -->
                         <div class="family-member-form border rounded p-3 mb-3 d-none" data-member-index="template" id="familyMemberTemplate" data-upload-zone="template">
                             <div class="row g-3">
-                                @include('user.generalRegistration.component.familyMemberFields', ['idx' => 'template', 'file_id_number' => $file_id_number ?? '', 'health_status' => $health_status, 'documentTypes' => $documentTypes])
+                                @include('user.generalRegistration.component.familyMemberFields', ['idx' => 'template', 'file_id_number' => $file_id_number ?? '', 'health_status' => $health_status, 'academic_qualification' => $academic_qualification, 'documentTypes' => $documentTypes])
                             </div>
                         </div>
                     </div>

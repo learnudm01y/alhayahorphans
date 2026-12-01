@@ -190,6 +190,7 @@
                                 <div class="col-md-3"><span class="fw-bold text-info"><i class="fas fa-hourglass-half me-1"></i>العمر:</span><br>${getInputByName('person_age')}</div>
                                 <div class="col-md-3"><span class="fw-bold text-info"><i class="fas fa-venus-mars me-1"></i>الجنس:</span><br>${getSel('person_gender')}</div>
                                 <div class="col-md-3"><span class="fw-bold text-info"><i class="fas fa-heartbeat me-1"></i>الحالة الصحية:</span><br>${getSel('person_health_status')}</div>
+                                <div class="col-md-3"><span class="fw-bold text-info"><i class="fas fa-graduation-cap me-1"></i>المستوى التعليمي:</span><br>${getSel('person_academic_degree')}</div>
                                 <div class="col-md-3"><span class="fw-bold text-info"><i class="fas fa-hand-holding-heart me-1"></i>نوع الكفالة:</span><br>${getSel('person_type_of_guarantee')}</div>
                             </div>
                         </div>

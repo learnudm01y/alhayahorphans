@@ -26,8 +26,8 @@ public static class ConflictClassifier
     {
         ArgumentNullException.ThrowIfNull(patch);
 
-        var localChanged = !JsonElement.DeepEquals(patch.BaseValue, patch.LocalValue);
-        var remoteChanged = !JsonElement.DeepEquals(patch.BaseValue, patch.RemoteValue);
+        var localChanged = !SameValue(patch.BaseValue, patch.LocalValue);
+        var remoteChanged = !SameValue(patch.BaseValue, patch.RemoteValue);
 
         if (!localChanged && !remoteChanged)
         {
@@ -44,7 +44,7 @@ public static class ConflictClassifier
             return ConflictClass.RemoteOnly;
         }
 
-        if (JsonElement.DeepEquals(patch.LocalValue, patch.RemoteValue))
+        if (SameValue(patch.LocalValue, patch.RemoteValue))
         {
             return ConflictClass.Equivalent;
         }

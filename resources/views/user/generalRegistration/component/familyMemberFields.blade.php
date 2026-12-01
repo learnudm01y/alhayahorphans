@@ -76,6 +76,16 @@
     </select>
 </div>
 
+<div class="col-md-4">
+    <label class="form-label">المستوى التعليمي</label>
+    <select name="family_members[{{ $idx }}][person_academic_degree]" class="form-select">
+        <option value="">اختر المستوى التعليمي</option>
+        @foreach ($academic_qualification->where('description', '!=', 'Unknown') as $qualification)
+            <option value="{{ $qualification->id }}">{{ $qualification->description }}</option>
+        @endforeach
+    </select>
+</div>
+
 <!-- ملاحظة -->
 <div class="col-md-4">
     <label class="form-label fw-bold text-primary">ملاحظة <span class="text-primary" style="color:#6c757d !important;">(اختياري)</span></label>

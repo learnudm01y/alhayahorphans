@@ -19,7 +19,7 @@
         ];
 
         const MEMBER_KEYS = ['person_id', 'first_name', 'second_name', 'third_name', 'last_name',
-            'person_birth_date', 'person_gender', 'person_health_status', 'person_note'];
+            'person_birth_date', 'person_gender', 'person_health_status', 'person_academic_degree', 'person_note'];
 
         const DECEASED_KEYS = ['id_number', 'first_name', 'second_name', 'third_name', 'last_name',
             'relationship', 'death_date', 'death_reason'];

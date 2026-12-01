@@ -57,6 +57,24 @@ public interface ISyncServiceClient : IDesktopIpcClient
     Task<BackupResponse> CreateBackupAsync(BackupRequest request, CancellationToken cancellationToken = default);
 
     Task<RestoreResponse> RestoreBackupAsync(RestoreRequest request, CancellationToken cancellationToken = default);
+
+    Task<StageAttachmentResponse> StageAttachmentAsync(
+        StageAttachmentRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<EntityListResponse> ListAttachmentsAsync(
+        ListAttachmentsRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<OpenAttachmentResponse> OpenAttachmentAsync(
+        OpenAttachmentRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task ReleaseAttachmentAsync(ReleaseAttachmentRequest request, CancellationToken cancellationToken = default);
+
+    Task<EntityStateResponse> GetEntityStateAsync(
+        EntityStateRequest request,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record SyncServiceClientOptions
@@ -326,6 +344,62 @@ public sealed class SyncServiceClient : ISyncServiceClient
             cancellationToken);
     }
 
+    public Task<StageAttachmentResponse> StageAttachmentAsync(
+        StageAttachmentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendAsync<StageAttachmentRequest, StageAttachmentResponse>(
+            RepositoryCommands.StageAttachment,
+            request,
+            cancellationToken);
+    }
+
+    public Task<EntityListResponse> ListAttachmentsAsync(
+        ListAttachmentsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendAsync<ListAttachmentsRequest, EntityListResponse>(
+            RepositoryCommands.ListAttachments,
+            request,
+            cancellationToken);
+    }
+
+    public Task<OpenAttachmentResponse> OpenAttachmentAsync(
+        OpenAttachmentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendAsync<OpenAttachmentRequest, OpenAttachmentResponse>(
+            RepositoryCommands.OpenAttachment,
+            request,
+            cancellationToken);
+    }
+
+    public async Task ReleaseAttachmentAsync(
+        ReleaseAttachmentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        AcknowledgedResponse response = await SendAsync<ReleaseAttachmentRequest, AcknowledgedResponse>(
+            RepositoryCommands.ReleaseAttachment,
+            request,
+            cancellationToken).ConfigureAwait(false);
+        EnsureAcknowledged(response);
+    }
+
+    public Task<EntityStateResponse> GetEntityStateAsync(
+        EntityStateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendAsync<EntityStateRequest, EntityStateResponse>(
+            RepositoryCommands.EntityState,
+            request,
+            cancellationToken);
+    }
+
     private async Task<TResponse> SendAsync<TRequest, TResponse>(
         string command,
         TRequest request,
@@ -431,6 +505,7 @@ public sealed class SyncServiceClient : ISyncServiceClient
         "unauthorized" or "permission_denied" => new UnauthorizedAccessException(
             $"The local synchronization service denied '{command}'."),
         "not_found" => new KeyNotFoundException($"The requested entity was not found for '{command}'."),
+        "owner_not_found" => new KeyNotFoundException($"The attachment owner was not found for '{command}'."),
         _ => new SyncServiceException(command, errorCode)
     };
 

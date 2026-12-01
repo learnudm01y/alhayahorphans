@@ -9,6 +9,7 @@ using Alhayah.LocalData.Services;
 using Alhayah.SyncService.Configuration;
 using Alhayah.SyncService.Conflicts;
 using Alhayah.SyncService.Security;
+using Alhayah.SyncService.Services;
 using Alhayah.SyncService.Storage;
 using Alhayah.SyncService.Synchronization;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +47,8 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LocalStoreCommandHandlers> _logger;
     private readonly ConflictQueue _conflictQueue;
+    private readonly AttachmentService? _attachments;
+    private readonly EntityStateService _entityStates;
 
     public LocalStoreCommandHandlers(
         ISyncServiceStore store,
@@ -57,7 +60,9 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         SyncServiceHostOptions hostOptions,
         TimeProvider timeProvider,
         ILogger<LocalStoreCommandHandlers> logger,
-        ConflictQueue? conflictQueue = null)
+        ConflictQueue? conflictQueue = null,
+        AttachmentService? attachments = null,
+        EntityStateService? entityStates = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -69,6 +74,8 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _conflictQueue = conflictQueue ?? new ConflictQueue(timeProvider);
+        _attachments = attachments;
+        _entityStates = entityStates ?? new EntityStateService(store, timeProvider);
         _hostOptions.Validate();
     }
 
@@ -99,6 +106,11 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
                 RepositoryCommands.Query => await QueryAsync(request, cancellationToken).ConfigureAwait(false),
                 RepositoryCommands.Backup => await BackupAsync(request, cancellationToken).ConfigureAwait(false),
                 RepositoryCommands.Restore => await RestoreAsync(request, cancellationToken).ConfigureAwait(false),
+                RepositoryCommands.StageAttachment => await StageAttachmentAsync(request, cancellationToken).ConfigureAwait(false),
+                RepositoryCommands.ListAttachments => await ListAttachmentsAsync(request, cancellationToken).ConfigureAwait(false),
+                RepositoryCommands.OpenAttachment => await OpenAttachmentAsync(request, cancellationToken).ConfigureAwait(false),
+                RepositoryCommands.ReleaseAttachment => await ReleaseAttachmentAsync(request, cancellationToken).ConfigureAwait(false),
+                RepositoryCommands.EntityState => await EntityStateAsync(request, cancellationToken).ConfigureAwait(false),
                 _ => throw new SyncServiceException("unknown_command")
             };
         }
@@ -125,6 +137,10 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         catch (InvalidOperationException)
         {
             throw new SyncServiceException("operation_rejected");
+        }
+        catch (SyncServiceCapacityException)
+        {
+            throw new SyncServiceException("capacity_exceeded");
         }
     }
 
@@ -214,8 +230,19 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Synchronize, cancellationToken)
             .ConfigureAwait(false);
         SynchronizeNowRequest synchronize = Deserialize<SynchronizeNowRequest>(request);
-        EnsureSource(authenticated, synchronize.SourceId);
-        SynchronizeNowResult result = await _channels.SynchronizeNowAsync(synchronize.SourceId, cancellationToken)
+        string sourceId = EnsureSource(authenticated, synchronize.SourceId);
+        ConnectionSettingsData settings = await _settings.LoadAsync(cancellationToken).ConfigureAwait(false);
+        if (!settings.SynchronizationEnabled)
+        {
+            await RecordAuditAsync(request, authenticated, LocalPermissions.Synchronize, cancellationToken)
+                .ConfigureAwait(false);
+            _logger.LogInformation(
+                new EventId(27103),
+                "Synchronization is disabled by connection settings; the request stayed pending without touching local work.");
+            return new SynchronizeNowResult { SourceId = sourceId, Status = "Pending" };
+        }
+
+        SynchronizeNowResult result = await _channels.SynchronizeNowAsync(sourceId, cancellationToken)
             .ConfigureAwait(false);
         await RecordAuditAsync(request, authenticated, LocalPermissions.Synchronize, cancellationToken)
             .ConfigureAwait(false);
@@ -389,6 +416,77 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         };
     }
 
+    private async Task<StageAttachmentResponse> StageAttachmentAsync(
+        SyncServiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Save, cancellationToken)
+            .ConfigureAwait(false);
+        StageAttachmentRequest stage = Deserialize<StageAttachmentRequest>(request);
+        StageAttachmentResponse response = await RequiredAttachments()
+            .StageAsync(stage, authenticated, cancellationToken)
+            .ConfigureAwait(false);
+        await RecordAuditAsync(request, authenticated, LocalPermissions.Save, cancellationToken).ConfigureAwait(false);
+        return response;
+    }
+
+    private async Task<EntityListResponse> ListAttachmentsAsync(
+        SyncServiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Read, cancellationToken)
+            .ConfigureAwait(false);
+        ListAttachmentsRequest list = Deserialize<ListAttachmentsRequest>(request);
+        IReadOnlyList<RepositoryEntity> items = await RequiredAttachments()
+            .ListAsync(list, authenticated, cancellationToken)
+            .ConfigureAwait(false);
+        await RecordAuditAsync(request, authenticated, LocalPermissions.Read, cancellationToken).ConfigureAwait(false);
+        return new EntityListResponse { Items = items, TotalCount = items.Count };
+    }
+
+    private async Task<OpenAttachmentResponse> OpenAttachmentAsync(
+        SyncServiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Read, cancellationToken)
+            .ConfigureAwait(false);
+        OpenAttachmentRequest open = Deserialize<OpenAttachmentRequest>(request);
+        OpenAttachmentResponse response = await RequiredAttachments()
+            .OpenAsync(open, authenticated, cancellationToken)
+            .ConfigureAwait(false);
+        await RecordAuditAsync(request, authenticated, LocalPermissions.Read, cancellationToken).ConfigureAwait(false);
+        return response;
+    }
+
+    private async Task<AcknowledgedResponse> ReleaseAttachmentAsync(
+        SyncServiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Read, cancellationToken)
+            .ConfigureAwait(false);
+        ReleaseAttachmentRequest release = Deserialize<ReleaseAttachmentRequest>(request);
+        _ = RequiredAttachments().Release(release.StagedPath);
+        await RecordAuditAsync(request, authenticated, LocalPermissions.Read, cancellationToken).ConfigureAwait(false);
+        return Acknowledged();
+    }
+
+    private async Task<EntityStateResponse> EntityStateAsync(
+        SyncServiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Read, cancellationToken)
+            .ConfigureAwait(false);
+        EntityStateRequest query = Deserialize<EntityStateRequest>(request);
+        EntityStateResponse response = await _entityStates
+            .BuildAsync(query, authenticated, cancellationToken)
+            .ConfigureAwait(false);
+        await RecordAuditAsync(request, authenticated, LocalPermissions.Read, cancellationToken).ConfigureAwait(false);
+        return response;
+    }
+
+    private AttachmentService RequiredAttachments() =>
+        _attachments ?? throw new SyncServiceException("storage_unavailable");
+
     private async Task<ConflictListResponse> ListConflictsAsync(
         SyncServiceRequest request,
         CancellationToken cancellationToken)
@@ -525,13 +623,15 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         _secrets.SetUtf8(target, value);
     }
 
-    private static void EnsureSource(AuthenticatedSession authenticated, string sourceId)
+    private static string EnsureSource(AuthenticatedSession authenticated, string sourceId)
     {
         string validated = new SyncSourceId(sourceId).Value;
         if (!string.Equals(authenticated.Manifest.SourceId, validated, StringComparison.Ordinal))
         {
             throw new SyncServiceException("unauthorized");
         }
+
+        return validated;
     }
 
     private static T Deserialize<T>(SyncServiceRequest request) =>

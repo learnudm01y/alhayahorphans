@@ -181,6 +181,43 @@ public sealed class ConflictQueueTests
     }
 
     [Fact]
+    public async Task RejectAsync_WhenServerRejectsDecision_KeepsHeldLocalWorkAndReopensConflict()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid clientUuid = Guid.NewGuid();
+        SyncEnvelope original = await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), clientUuid);
+        Guid conflictId;
+        string rowVersion;
+        Guid resolutionOperationId = Guid.NewGuid();
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync()).RowVersion!;
+            conflictId = (await Queue().HoldAsync(context,
+                Hold(clientUuid, "remote-status") with { OperationId = original.OperationId }, CancellationToken.None)).Id;
+        }
+
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            ConflictResolutionRequest request = Decision(conflictId, rowVersion) with
+            {
+                ResolutionOperationId = resolutionOperationId
+            };
+            await Queue().ResolveAsync(context, request, User(), CancellationToken.None);
+            await Queue().RejectAsync(context, resolutionOperationId, CancellationToken.None);
+            ConflictResolutionResponse repeated = await Queue().ResolveAsync(context, request, User(), CancellationToken.None);
+            Assert.Equal("Rejected", repeated.Status);
+        }
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        SyncConflict conflict = await verification.SyncConflicts.SingleAsync();
+        Assert.Equal("PendingReview", conflict.Status);
+        Assert.Null(conflict.ResolvedAtUtc);
+        Assert.Equal("Held", (await verification.OutboxOperations.SingleAsync(item => item.OperationId == original.OperationId)).Status);
+        Assert.Equal("Rejected", (await verification.OutboxOperations.SingleAsync(item => item.OperationId == resolutionOperationId)).Status);
+        Assert.Equal("SYNTHETIC RECORD", (await verification.CachedEntities.SingleAsync()).SearchTextNormalized);
+    }
+
+    [Fact]
     public async Task ConfirmAsync_WithLocalEditAfterDecision_ReleasesOnlyTheNewerOperationForReplay()
     {
         await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
@@ -261,6 +298,153 @@ public sealed class ConflictQueueTests
         await Assert.ThrowsAsync<ArgumentException>(() => Queue().ResolveAsync(context, selected, User(), CancellationToken.None));
         Assert.Equal(1, await context.OutboxOperations.CountAsync());
         Assert.Equal("PendingReview", (await context.SyncConflicts.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WithServerDecision_AtomicallyUpdatesCacheSearchAndIdentityMap()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid clientUuid = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), clientUuid);
+        Guid conflictId;
+        string rowVersion;
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync()).RowVersion!;
+            conflictId = (await Queue().HoldAsync(context, Hold(clientUuid, "remote-status", "remote-row-version") with
+            {
+                RemoteCanonicalId = "synthetic-server-canonical-id",
+                RemotePayloadJson = "{\"displayName\":\"Synthetic remote decision\"}"
+            }, CancellationToken.None)).Id;
+        }
+
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            ConflictResolutionResponse response = await Queue().ResolveAsync(
+                context, Decision(conflictId, rowVersion) with { Decision = "server" }, User(), CancellationToken.None);
+            Assert.Equal("PendingResolution", response.Status);
+        }
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        CachedEntity entity = await verification.CachedEntities.SingleAsync();
+        ClientIdentityMappingEntity mapping = await verification.ClientIdentityMap.SingleAsync();
+        Assert.Equal("synthetic-server-canonical-id", entity.CanonicalId);
+        Assert.Equal("remote-row-version", entity.RowVersion);
+        Assert.Equal("SYNTHETIC REMOTE DECISION", entity.SearchTextNormalized);
+        Assert.Equal("synthetic-server-canonical-id", mapping.CanonicalId);
+        Assert.NotNull(mapping.ResolvedAtUtc);
+        Assert.Equal("PendingResolution", (await verification.SyncConflicts.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WithSelectedFields_RecomputesLocalSearchTextWithoutChangingRowVersion()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid clientUuid = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), clientUuid);
+        Guid conflictId;
+        string rowVersion;
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync()).RowVersion!;
+            conflictId = (await Queue().HoldAsync(context, Hold(clientUuid, "remote-status"), CancellationToken.None)).Id;
+        }
+
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            await Queue().ResolveAsync(context, Decision(conflictId, rowVersion) with
+            {
+                Decision = "selected-fields",
+                SelectedFields = ["status"]
+            }, User(), CancellationToken.None);
+        }
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        CachedEntity entity = await verification.CachedEntities.SingleAsync();
+        Assert.Equal(rowVersion, entity.RowVersion);
+        Assert.Contains("LOCAL-STATUS", entity.SearchTextNormalized, StringComparison.Ordinal);
+        Assert.Contains("\"status\":\"local-status\"", entity.PayloadJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WithUserRejection_RejectsHeldOperationsAndRecordsAnIdempotentLocalDecision()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid clientUuid = Guid.NewGuid();
+        SyncEnvelope original = await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), clientUuid);
+        Guid conflictId;
+        string rowVersion;
+        Guid resolutionOperationId = Guid.NewGuid();
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync()).RowVersion!;
+            conflictId = (await Queue().HoldAsync(context,
+                Hold(clientUuid, "remote-status") with { OperationId = original.OperationId }, CancellationToken.None)).Id;
+        }
+
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            ConflictResolutionRequest request = Decision(conflictId, rowVersion) with
+            {
+                Decision = "rejected",
+                ResolutionOperationId = resolutionOperationId
+            };
+            ConflictResolutionResponse response = await Queue().ResolveAsync(context, request, User(), CancellationToken.None);
+            ConflictResolutionResponse repeated = await Queue().ResolveAsync(context, request, User(), CancellationToken.None);
+            Assert.Equal("Rejected", response.Status);
+            Assert.Equal("Rejected", repeated.Status);
+            Assert.Equal(resolutionOperationId, response.ResolutionOperationId);
+            Assert.Equal(resolutionOperationId, repeated.ResolutionOperationId);
+        }
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        Assert.Equal("Rejected", (await verification.SyncConflicts.SingleAsync()).Status);
+        Assert.Equal("Rejected", (await verification.OutboxOperations.SingleAsync(item => item.OperationId == original.OperationId)).Status);
+        OutboxOperation resolution = await verification.OutboxOperations.SingleAsync(item => item.OperationId == resolutionOperationId);
+        Assert.Equal("Rejected", resolution.Status);
+        Assert.Equal("ConflictResolution", resolution.OperationType);
+        Assert.Single(await verification.LocalChangeLog.Where(item => item.OperationId == resolutionOperationId).ToListAsync());
+        Assert.Single(await verification.AuditEntries.Where(item => item.OperationId == resolutionOperationId).ToListAsync());
+        Assert.Equal(2, await verification.OutboxOperations.CountAsync());
+        Assert.Equal(2, await verification.LocalChangeLog.CountAsync());
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WithOperationIdReusedForAnotherConflict_RejectsTheSecondDecision()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid firstClientUuid = Guid.NewGuid();
+        Guid secondClientUuid = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), firstClientUuid);
+        await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), secondClientUuid);
+        Guid resolutionOperationId = Guid.NewGuid();
+        Guid firstConflictId;
+        Guid secondConflictId;
+        string firstRowVersion;
+        string secondRowVersion;
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            CachedEntity[] entities = await context.CachedEntities.OrderBy(entity => entity.ClientUuid).ToArrayAsync();
+            firstRowVersion = entities.Single(entity => entity.ClientUuid == firstClientUuid).RowVersion!;
+            secondRowVersion = entities.Single(entity => entity.ClientUuid == secondClientUuid).RowVersion!;
+            firstConflictId = (await Queue().HoldAsync(context, Hold(firstClientUuid, "remote-status"), CancellationToken.None)).Id;
+            secondConflictId = (await Queue().HoldAsync(context, Hold(secondClientUuid, "remote-status"), CancellationToken.None)).Id;
+            await Queue().ResolveAsync(context, Decision(firstConflictId, firstRowVersion) with
+            {
+                ResolutionOperationId = resolutionOperationId
+            }, User(), CancellationToken.None);
+        }
+
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Queue().ResolveAsync(
+                context, Decision(secondConflictId, secondRowVersion) with { ResolutionOperationId = resolutionOperationId },
+                User(), CancellationToken.None));
+        }
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        Assert.Equal("PendingReview", (await verification.SyncConflicts.SingleAsync(item => item.Id == secondConflictId)).Status);
+        Assert.Single(await verification.OutboxOperations.Where(item => item.OperationType == "ConflictResolution").ToListAsync());
     }
 
     [Fact]

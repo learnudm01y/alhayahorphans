@@ -198,7 +198,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
     private async Task ResolveAsync(string decision)
     {
         ConflictReviewData? conflict = SelectedConflict;
-        if (!CanDecide || conflict is null || conflict.ExpectedRowVersion is null)
+        if (!CanDecide || conflict is null || conflict.RowVersion is null)
         {
             StatusMessage = "اختر تعارضاً صالحاً قبل حفظ القرار.";
             return;
@@ -220,7 +220,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
             {
                 ConflictId = conflict.ConflictId,
                 Decision = decision,
-                ExpectedRowVersion = conflict.ExpectedRowVersion,
+                ExpectedRowVersion = conflict.RowVersion,
                 ExpectedConflictVersion = conflict.ConflictVersion,
                 SelectedFields = selectedFields,
                 ResolutionOperationId = Guid.NewGuid()
@@ -229,15 +229,16 @@ public sealed class ConflictReviewViewModel : ViewModelBase
             ConflictReviewData updated = conflict with
             {
                 Status = response.Status,
-                ConflictVersion = response.ConflictVersion,
-                ResolutionOperationId = response.ResolutionOperationId
+                ConflictVersion = response.ConflictVersion
             };
             ReplaceConflict(updated);
             SelectedConflict = updated;
             StatusMessage = response.Status == "Resolved"
                 ? "تم تأكيد القرار من الخادم."
                 : response.Status == "Rejected"
-                    ? "رفض الخادم القرار؛ راجع النسخة الحالية."
+                    ? decision == "rejected"
+                        ? "حُفظ رفض التعارض محلياً؛ لن تُعاد العمليات المرتبطة به إلى الإرسال."
+                        : "رفض الخادم القرار؛ راجع النسخة الحالية."
                     : "حُفظ القرار محلياً وهو بانتظار تأكيد الخادم؛ لم يُعد الاتصال مطلوباً لإتمام العمل المحلي.";
         }
         catch (SyncServiceException exception) when (exception.Code is "version_mismatch" or "conflict_version_mismatch" or "stale_decision")

@@ -1,4 +1,5 @@
 using Alhayah.Contracts.Ipc;
+using Alhayah.LocalData.Services;
 using Alhayah.SyncService;
 using Alhayah.SyncService.Configuration;
 using Alhayah.SyncService.Conflicts;
@@ -28,6 +29,16 @@ builder.Services.AddSingleton(_ => SyncServiceStore.DefaultOptions());
 builder.Services.AddSingleton<SyncServiceStore>();
 builder.Services.AddSingleton<ISyncServiceStore>(services => services.GetRequiredService<SyncServiceStore>());
 builder.Services.AddSingleton<ILocalStoreInitializer>(services => services.GetRequiredService<SyncServiceStore>());
+builder.Services.AddSingleton(_ => EncryptedAttachmentStore.CreateForSyncService(SyncServiceStore.DefaultOptions()));
+builder.Services.AddSingleton(_ => new AttachmentVault(
+    Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "Alhayah",
+        "SyncService",
+        "AttachmentStaging"),
+    TimeProvider.System));
+builder.Services.AddSingleton<AttachmentService>();
+builder.Services.AddSingleton<EntityStateService>();
 builder.Services.AddSingleton(_ => new SyncSettingsStore(SyncSettingsStore.GetDefaultPath()));
 builder.Services.AddSingleton(_ =>
 {

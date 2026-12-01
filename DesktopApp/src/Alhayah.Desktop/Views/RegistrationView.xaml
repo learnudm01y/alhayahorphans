@@ -1,0 +1,373 @@
+<UserControl x:Class="Alhayah.Desktop.Views.RegistrationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FlowDirection="RightToLeft"
+             FontFamily="{StaticResource AppFontFamily}">
+    <UserControl.Resources>
+        <Style x:Key="CardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="20" />
+            <Setter Property="Margin" Value="0,0,0,16" />
+        </Style>
+        <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryBrush}" />
+        </Style>
+        <Style x:Key="HintStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,6,0,12" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+        </Style>
+        <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+        </Style>
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+        </Style>
+        <Style x:Key="ReadOnlyValueStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="ReadOnlyPanelStyle" TargetType="StackPanel" BasedOn="{StaticResource {x:Type StackPanel}}">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasSelection}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="NoSelectionHintStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasSelection}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="FamilyEditorStyle" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFamilyTarget}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="OrphanEditorStyle" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOrphanTarget}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="FamilyResultsStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFamilyTarget}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="OrphanResultsStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOrphanTarget}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ReadOnlyEditorStyle" TargetType="StackPanel">
+            <Setter Property="IsEnabled" Value="False" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanSave}" Value="True">
+                    <Setter Property="IsEnabled" Value="True" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+            <TextBlock FontSize="{StaticResource TitleFontSize}"
+                       FontWeight="SemiBold"
+                       Text="تسجيل الأسر والمكفولين" />
+            <TextBlock Style="{StaticResource HintStyle}"
+                       Text="تُحفظ السجلات في قاعدة بيانات الجهاز عبر خدمة المزامنة، ولا تنتظر أي اتصال. رسائل النجاح تُعرض فقط بعد تأكيد الحفظ المحلي." />
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="البحث وإعادة الفتح" />
+                    <StackPanel Margin="0,10,0,12" Orientation="Horizontal">
+                        <RadioButton GroupName="RegistrationTarget"
+                                     Margin="0,0,16,0"
+                                     Content="أسر / معيلون"
+                                     IsChecked="{Binding IsFamilyTarget, Mode=TwoWay}" />
+                        <RadioButton Content="أفراد الأسرة"
+                                     IsChecked="{Binding IsOrphanTarget, Mode=TwoWay}" />
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0"
+                                 Margin="0,0,8,0"
+                                 Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="1"
+                                Command="{Binding SearchCommand}"
+                                Content="بحث محلي" />
+                        <TextBox Grid.Column="2"
+                                 Margin="16,0,8,0"
+                                 Text="{Binding ReopenIdentifier, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="3"
+                                Command="{Binding ReopenCommand}"
+                                Content="إعادة فتح بالمعرّف"
+                                Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Grid.Column="4"
+                                Command="{Binding NewRecordCommand}"
+                                Content="سجل جديد"
+                                Style="{StaticResource SecondaryButtonStyle}" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource HintStyle}"
+                               Text="أدخل معرّف السجل المحلي (Client UUID) لإعادة فتح سجل محفوظ دون اتصال بعد إغلاق التطبيق." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="نتائج محفوظة على الجهاز" />
+                    <Grid Style="{StaticResource FamilyResultsStyle}">
+                        <DataGrid AutoGenerateColumns="False"
+                                  HeadersVisibility="Column"
+                                  IsReadOnly="True"
+                                  MaxHeight="220"
+                                  ItemsSource="{Binding FamilyResults}"
+                                  SelectedItem="{Binding SelectedFamily}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Width="130" Binding="{Binding FileIdNumber}" Header="رقم الملف" />
+                                <DataGridTextColumn Width="*" Binding="{Binding DisplayName}" Header="اسم المعيل" />
+                                <DataGridTextColumn Width="120" Binding="{Binding PhoneNumber}" Header="الهاتف" />
+                                <DataGridTextColumn Width="120" Binding="{Binding CanonicalId}" Header="معرّف الخادم" />
+                                <DataGridCheckBoxColumn Width="80" Binding="{Binding IsDeleted}" Header="محذوف" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                    <Grid Style="{StaticResource OrphanResultsStyle}">
+                        <DataGrid AutoGenerateColumns="False"
+                                  HeadersVisibility="Column"
+                                  IsReadOnly="True"
+                                  MaxHeight="220"
+                                  ItemsSource="{Binding OrphanResults}"
+                                  SelectedItem="{Binding SelectedOrphan}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Width="*" Binding="{Binding DisplayName}" Header="اسم المكفول" />
+                                <DataGridTextColumn Width="140" Binding="{Binding FamilyFileNumber}" Header="رقم أسرة الملف" />
+                                <DataGridTextColumn Width="110" Binding="{Binding Age}" Header="العمر" />
+                                <DataGridTextColumn Width="130" Binding="{Binding CanonicalId}" Header="معرّف الخادم" />
+                                <DataGridCheckBoxColumn Width="80" Binding="{Binding IsDeleted}" Header="محذوف" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <Grid>
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding Title}" />
+                        <TextBlock HorizontalAlignment="Left"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Text="الحقول المعلَّمة مطلوبة" />
+                    </Grid>
+                    <StackPanel Style="{StaticResource ReadOnlyEditorStyle}">
+                        <StackPanel Style="{StaticResource FamilyEditorStyle}">
+                            <UniformGrid Margin="0,12,0,0" Columns="3">
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="رقم الملف *" />
+                                    <TextBox Text="{Binding Family.FileIdNumber, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="الرقم المدني" />
+                                    <TextBox Text="{Binding Family.DataIdNumber, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="اسم المعيل *" />
+                                    <TextBox Text="{Binding Family.FirstName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="اسم الأب" />
+                                    <TextBox Text="{Binding Family.FatherName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="اسم الجد" />
+                                    <TextBox Text="{Binding Family.GrandFatherName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="لقب العائلة *" />
+                                    <TextBox Text="{Binding Family.FamilyName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="الهاتف" />
+                                    <TextBox Text="{Binding Family.PhoneNumber, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="هاتف بديل" />
+                                    <TextBox Text="{Binding Family.AltPhoneNumber, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="تاريخ الميلاد" />
+                                    <TextBox Text="{Binding Family.BirthDate, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="العنوان" />
+                                    <TextBox Text="{Binding Family.CurrentAddress, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="النوع (1 ذكر / 2 أنثى)" />
+                                    <TextBox Text="{Binding Family.GenderText, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="عدد الأفراد" />
+                                    <TextBox Text="{Binding Family.NumberOfIndividuals, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="حالة الطلب" />
+                                    <TextBox Text="{Binding Family.RequestStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                            </UniformGrid>
+                        </StackPanel>
+                        <StackPanel Style="{StaticResource OrphanEditorStyle}">
+                            <UniformGrid Margin="0,12,0,0" Columns="3">
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="الاسم *" />
+                                    <TextBox Text="{Binding Orphan.FirstName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="اسم الأب" />
+                                    <TextBox Text="{Binding Orphan.SecondName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="الجد" />
+                                    <TextBox Text="{Binding Orphan.ThirdName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="اللقب *" />
+                                    <TextBox Text="{Binding Orphan.LastName, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="تاريخ الميلاد" />
+                                    <TextBox Text="{Binding Orphan.BirthDate, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="العمر" />
+                                    <TextBox Text="{Binding Orphan.Age, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="النوع (1 ذكر / 2 أنثى)" />
+                                    <TextBox Text="{Binding Orphan.GenderText, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="رقم شهادة الميلاد" />
+                                    <TextBox Text="{Binding Orphan.BirthCertificateNumber, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="حالة الكفالة" />
+                                    <TextBox Text="{Binding Orphan.SponsorshipStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="الحالة الصحية" />
+                                    <TextBox Text="{Binding Orphan.HealthStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="نوع الضمان" />
+                                    <TextBox Text="{Binding Orphan.GuaranteeType, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="أسرة مرتبطة" />
+                                    <TextBlock FontWeight="SemiBold" Text="{Binding Orphan.FamilyLabel}" />
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Foreground="{StaticResource TextMutedBrush}"
+                                       Text="يُربط المكفول برقم ملف الأسرة المحلي، ويبقى بانتظار معرّف الخادم حتى وصوله من المزامنة." />
+                        </StackPanel>
+                        <StackPanel Margin="0,16,0,0" Orientation="Horizontal">
+                            <Button Command="{Binding SaveRecordCommand}" Content="حفظ في الجهاز" />
+                            <Button Command="{Binding RefreshStateCommand}"
+                                    Content="تحديث الحالة"
+                                    Style="{StaticResource SecondaryButtonStyle}" />
+                            <Button Command="{Binding DeleteRecordCommand}"
+                                    Content="حذف محلي"
+                                    Style="{StaticResource SecondaryButtonStyle}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="المرفقات المشفّرة" />
+                    <TextBlock Style="{StaticResource HintStyle}"
+                               Text="تُربط المرفقات بمعرّف محلي قبل وجود معرّف الخادم، وتُحدَّث تلقائيًا بعد وصوله دون إنشاء نسخة ثانية." />
+                    <ListBox x:Name="AttachmentsList"
+                             MaxHeight="170"
+                             ItemsSource="{Binding Attachments}"
+                             SelectedItem="{Binding SelectedAttachment}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="4">
+                                    <TextBlock FontWeight="SemiBold" Text="{Binding FileName}" />
+                                    <TextBlock Foreground="{StaticResource TextMutedBrush}"
+                                               Text="{Binding MimeType, StringFormat='النوع: {0}'}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
+                        <Button Command="{Binding AddAttachmentCommand}" Content="إضافة مرفق" />
+                        <Button Command="{Binding OpenAttachmentCommand}"
+                                Content="فتح معاينة"
+                                Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Command="{Binding RetryAttachmentsCommand}"
+                                Content="إعادة قراءة المرفقات"
+                                Style="{StaticResource SecondaryButtonStyle}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="حالة السجل المخزّنة على الجهاز" />
+                    <TextBlock Style="{StaticResource NoSelectionHintStyle}"
+                               Text="اختر سجلًا محفوظًا لعرض حالته المقروءة من خدمة المزامنة." />
+                    <StackPanel Style="{StaticResource ReadOnlyPanelStyle}">
+                        <TextBlock Style="{StaticResource ReadOnlyValueStyle}" Text="{Binding IdentityText}" />
+                        <TextBlock Style="{StaticResource ReadOnlyValueStyle}" Text="{Binding SyncText}" />
+                        <TextBlock Style="{StaticResource ReadOnlyValueStyle}" Text="{Binding ReferenceText}" />
+                        <TextBlock Style="{StaticResource ReadOnlyValueStyle}" Text="{Binding AttachmentText}" />
+                        <TextBlock Foreground="{StaticResource TextMutedBrush}" Text="{Binding ProvenanceText}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitleStyle}" Text="آخر نتيجة" />
+                    <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Text="{Binding StatusMessage}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

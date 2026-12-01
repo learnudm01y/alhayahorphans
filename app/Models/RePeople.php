@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -26,6 +27,8 @@ class RePeople extends Model
         'person_age',
         'person_gender',
         'person_health_status',
+        'person_health_note',
+        'person_academic_degree',
         'person_type_of_guarantee',
         'person_note',
         'acadimic_degree'
@@ -39,6 +42,22 @@ class RePeople extends Model
     public function healthStatus()
     {
         return $this->belongsTo(HealthStatus::class, 'person_health_status');
+    }
+
+    public function academicDegree()
+    {
+        return $this->belongsTo(AcademicDegree::class, 'person_academic_degree');
+    }
+
+    protected function acadimicDegree(): Attribute
+    {
+        return Attribute::get(function () {
+            if (empty($this->person_academic_degree)) {
+                return null;
+            }
+
+            return $this->academicDegree?->description;
+        });
     }
 
     public function guaranteeType()

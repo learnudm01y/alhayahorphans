@@ -2304,6 +2304,7 @@ class RecordsManagementEditController extends Controller
             'province',
             'attachments',
             'rePeople.healthStatus',
+            'rePeople.academicDegree',
             'rePeople.guaranteeType',
             'rePeople.sponsorshipStatus',
             'rePeople.attachments',

@@ -146,6 +146,80 @@
         0% { background-color: rgba(40, 167, 69, 0.2); }
         100% { background-color: transparent; }
     }
+
+    /* بطاقات مرفقات صفحة تحديث البيانات */
+    .attachment-tile-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+    }
+    @media (max-width: 991.98px) {
+        .attachment-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 575.98px) {
+        .attachment-tile-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    .attachment-tile {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid #e3e6ec;
+        border-radius: 12px;
+        background: #fff;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+    }
+    .attachment-tile-preview {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 140px;
+        background: #f7f8fb;
+        color: #6c757d;
+        font-size: 2.4rem;
+        text-decoration: none;
+    }
+    .attachment-tile-preview img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+    .attachment-tile-body {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 8px 10px;
+    }
+    .attachment-tile-name {
+        font-size: 0.82rem;
+        font-weight: 600;
+        word-break: break-all;
+        line-height: 1.3;
+    }
+    .attachment-tile-meta {
+        font-size: 0.74rem;
+        color: #6c757d;
+    }
+    .attachment-tile-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 0 10px 10px;
+        margin-top: auto;
+    }
+    .attachment-tile .progress { height: 6px; }
+    .attachment-tile-pending { border-style: dashed; }
+    .attachment-tile-uploading { border-color: #0d6efd; }
+    .attachment-tile-uploaded { border-color: #28a745; }
+    .attachment-tile-failed { border-color: #dc3545; }
+    .attachment-tile-remove {
+        border: 0;
+        background: transparent;
+        color: #dc3545;
+        font-size: 1.1rem;
+        line-height: 1;
+        padding: 0;
+    }
 </style>
 
 <div class="container py-4">
@@ -1176,10 +1250,46 @@
                                     @enderror
                                 </div>
                                 @endif
+
+                                {{-- 🆕 مرفقات الأب/الأم المتوفيين تأتي مباشرة بعد مجموعة الاسم --}}
+                                @if(($showAttachmentsSection ?? true) && !empty($attachmentTargetsByField[$field['db_column']]))
+                                    <div class="col-12">
+                                        @foreach($attachmentTargetsByField[$field['db_column']] as $attachmentTarget)
+                                            <div class="update-attachment-target mt-1" data-person-key="{{ $attachmentTarget }}"></div>
+                                        @endforeach
+                                    </div>
+                                @endif
+                            @endforeach
+                        </div>
+
+                        {{-- 🆕 تم حذف حقل «المستوى التعليمي للشخص المكفول»:
+                             «الصف» (field_grade) هي المصدر والقيمة المعتمدة للمستوى التعليمي --}}
+
+                        {{-- 🆕 مرفقات القسم — توزيع admin/DocumentType_name --}}
+                        @if(($showAttachmentsSection ?? true) && !empty($attachmentTargetsByCategory[$categoryId]))
+                            @foreach($attachmentTargetsByCategory[$categoryId] as $attachmentTarget)
+                                <div class="update-attachment-target mt-3" data-person-key="{{ $attachmentTarget }}"></div>
+                            @endforeach
+                        @endif
+                    </div>
+                @endforeach
+
+                {{-- 🆕 بطاقة احتياطية: مرفقات الوالدين المتوفين عندما لا تجد بطاقة فئة 14 مكاناً لها --}}
+                @if(($showAttachmentsSection ?? true) && !empty($unplacedDeceasedTargets))
+                    <div class="card card-custom p-4 mb-4">
+                        <h3 class="category-title">
+                            <i class="bi bi-folder2-open field-icon"></i>
+                            معلومات الوالدين المتوفين
+                        </h3>
+                        <div class="row g-3">
+                            @foreach($unplacedDeceasedTargets as $attachmentTarget)
+                                <div class="col-12">
+                                    <div class="update-attachment-target mt-1" data-person-key="{{ $attachmentTarget }}"></div>
+                                </div>
                             @endforeach
                         </div>
                     </div>
-                @endforeach
+                @endif
 
                 {{-- أفراد الأسرة - عرض ديناميكي من re_people --}}
                 @if($showFamilyMembersSection ?? true)
@@ -1296,13 +1406,58 @@
                                             </select>
                                         </div>
 
+                                        <div class="col-md-6 mb-3">
+                                            <label class="form-label">الحالة الصحية</label>
+                                            <select name="family_members[{{ $index }}][person_health_status]"
+                                                    id="family_member_health_status_{{ $index }}"
+                                                    class="form-select">
+                                                <option value="">اختر الحالة الصحية</option>
+                                                @foreach($healthStatuses->where('description', '!=', 'Unknown') as $healthStatus)
+                                                    <option value="{{ $healthStatus->id }}" {{ old("family_members.$index.person_health_status", $member->person_health_status) == $healthStatus->id ? 'selected' : '' }}>
+                                                        {{ $healthStatus->description }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+
+                                        <div class="col-md-6 mb-3">
+                                            <label class="form-label">المستوى التعليمي</label>
+                                            <select name="family_members[{{ $index }}][person_academic_degree]"
+                                                    id="family_member_academic_degree_{{ $index }}"
+                                                    class="form-select">
+                                                <option value="">اختر المستوى التعليمي</option>
+                                                @foreach($academicDegrees as $academicDegree)
+                                                    <option value="{{ $academicDegree->id }}" {{ old("family_members.$index.person_academic_degree", $member->person_academic_degree) == $academicDegree->id ? 'selected' : '' }}>
+                                                        {{ $academicDegree->description }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+
                                         <div class="col-md-12 mb-3">
-                                            <label class="form-label">ملاحظات (الحالة الصحية والإجتماعية)</label>
+                                            <label class="form-label">وصف الحالة الصحية</label>
+                                            <textarea name="family_members[{{ $index }}][person_health_note]"
+                                                      id="family_member_health_note_{{ $index }}"
+                                                      data-optional="1"
+                                                      class="form-control"
+                                                      rows="2"
+                                                      placeholder="أدخل وصف الحالة الصحية">{{ old("family_members.$index.person_health_note", $member->person_health_note ?? '') }}</textarea>
+                                        </div>
+
+                                        <div class="col-md-12 mb-3">
+                                            <label class="form-label">ملاحظات</label>
                                             <textarea name="family_members[{{ $index }}][notes]"
+                                                      data-optional="1"
                                                       class="form-control"
                                                       rows="3"
-                                                      placeholder="أدخل ملاحظات (الحالة الصحية والإجتماعية)">{{ old("family_members.$index.notes", $member->person_note ?? '') }}</textarea>
+                                                      placeholder="أدخل ملاحظات فرد الأسرة">{{ old("family_members.$index.notes", $member->person_note ?? '') }}</textarea>
                                         </div>
+
+                                        @if(($showAttachmentsSection ?? true) && ($showFamilyAttachmentsSection ?? true))
+                                            <div class="col-12">
+                                                <div class="family-attachment-target" data-person-key="family_{{ $index }}"></div>
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                             @endforeach
@@ -1316,136 +1471,9 @@
                 </div>
                 @endif
 
-                {{-- قسم المرفقات --}}
-                @if($showAttachmentsSection ?? true)
-                <div class="card card-custom mb-4">
-                    <div class="card-body">
-                        <div class="category-title">
-                            <i class="bi bi-paperclip field-icon"></i>
-                            المرفقات والوثائق
-                        </div>
-
-                        <div class="alert alert-info mb-4">
-                            <i class="bi bi-info-circle me-2"></i>
-                            يرجى رفع المستندات المطلوبة (صور أو فيديوهات). يمكنك استخدام الكاميرا مباشرة أو اختيار ملف من جهازك.
-                        </div>
-
-                        <div id="attachments-container">
-                            @if(isset($documentTypes) && $documentTypes->count() > 0)
-                                @foreach($documentTypes as $index => $docType)
-                                    <div class="attachment-card card mb-3 p-3 border-start border-4 border-primary" data-doc-type-id="{{ $docType->id }}">
-                                        <div class="mb-3">
-                                            <h5 class="text-primary mb-2">
-                                                <i class="bi bi-file-earmark-text me-2"></i>
-                                                {{ $docType->description }}
-                                                @if($docType->pref)
-                                                    <span class="badge bg-secondary">{{ $docType->pref }}</span>
-                                                @endif
-                                            </h5>
-                                        </div>
-
-                                        <div class="row">
-                                            {{-- عرض المرفقات الموجودة --}}
-                                            @if(isset($existingAttachments[$docType->id]) && count($existingAttachments[$docType->id]) > 0)
-                                                <div class="col-12 mb-3">
-                                                    <div class="existing-files border rounded p-3 bg-light">
-                                                        <p class="mb-2 fw-bold"><i class="bi bi-cloud-check me-2"></i>الملفات المرفوعة على Google Drive:</p>
-                                                        <div class="row">
-                                                            @foreach($existingAttachments[$docType->id] as $attachment)
-                                                                @php
-                                                                    $fileExtension = strtolower(pathinfo($attachment->file_path, PATHINFO_EXTENSION));
-                                                                    if (empty($fileExtension)) {
-                                                                        $fileExtension = strtolower(pathinfo($attachment->stored_file_name ?? '', PATHINFO_EXTENSION));
-                                                                    }
-                                                                    $isImage = in_array($fileExtension, ['jpg', 'jpeg', 'png', 'gif', 'webp']);
-                                                                    $isVideo = in_array($fileExtension, ['mp4', 'avi', 'mov', 'wmv', 'webm']);
-                                                                @endphp
-                                                                <div class="col-md-3 col-6 mb-2">
-                                                                    <div class="file-placeholder text-center p-3 border rounded" style="background: linear-gradient(135deg, #e8f4f8 0%, #d4edda 100%); min-height: 120px;">
-                                                                        @if($isImage)
-                                                                            <i class="bi bi-image text-success" style="font-size: 3rem;"></i>
-                                                                            <p class="mb-0 mt-2 small text-success fw-bold">
-                                                                                <i class="bi bi-check-circle me-1"></i>صورة مرفوعة
-                                                                            </p>
-                                                                        @elseif($isVideo)
-                                                                            <i class="bi bi-camera-video text-primary" style="font-size: 3rem;"></i>
-                                                                            <p class="mb-0 mt-2 small text-primary fw-bold">
-                                                                                <i class="bi bi-check-circle me-1"></i>فيديو مرفوع
-                                                                            </p>
-                                                                        @else
-                                                                            <i class="bi bi-file-earmark text-secondary" style="font-size: 3rem;"></i>
-                                                                            <p class="mb-0 mt-2 small text-secondary fw-bold">
-                                                                                <i class="bi bi-check-circle me-1"></i>ملف مرفوع
-                                                                            </p>
-                                                                        @endif
-                                                                        <small class="text-muted d-block mt-1">{{ $attachment->stored_file_name ?? 'ملف' }}</small>
-                                                                    </div>
-                                                                </div>
-                                                            @endforeach
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            @endif
-
-                                            {{-- حقول رفع الملفات الجديدة --}}
-                                            <div class="col-md-12 mb-3">
-                                                <div class="upload-buttons-group d-flex gap-2 mb-3">
-                                                    {{-- زر الكاميرا للصور --}}
-                                                    <button type="button"
-                                                            class="btn btn-outline-primary flex-fill"
-                                                            onclick="openCameraForPhoto({{ $docType->id }})">
-                                                        <i class="bi bi-camera-fill me-2"></i>
-                                                        التقاط صورة
-                                                    </button>
-
-                                                    {{-- زر الكاميرا للفيديو --}}
-                                                    <button type="button"
-                                                            class="btn btn-outline-danger flex-fill"
-                                                            onclick="openCameraForVideo({{ $docType->id }})">
-                                                        <i class="bi bi-camera-video-fill me-2"></i>
-                                                        تسجيل فيديو
-                                                    </button>
-
-                                                    {{-- زر اختيار ملف --}}
-                                                    <button type="button"
-                                                            class="btn btn-outline-success flex-fill"
-                                                            onclick="document.getElementById('file-{{ $docType->id }}').click()">
-                                                        <i class="bi bi-folder2-open me-2"></i>
-                                                        اختيار من الملفات
-                                                    </button>
-                                                </div>
-
-                                                {{-- حقل الإدخال المخفي --}}
-                                                <input type="file"
-                                                       id="file-{{ $docType->id }}"
-                                                       name="attachments[{{ $docType->id }}][]"
-                                                       class="d-none"
-                                                       data-file-type="{{ $docType->file_type ?? '' }}"
-                                                       accept="image/*,video/*,.pdf,.heic,.heif"
-                                                       multiple
-                                                       onchange="handleFileSelectWithCropper(this, {{ $docType->id }}, {{ json_encode($compressAttachments ?? true) }})">
-
-                                                {{-- منطقة المعاينة --}}
-                                                <div id="preview-{{ $docType->id }}" class="preview-container mt-3 d-none">
-                                                    <div class="border rounded p-3 bg-light">
-                                                        <p class="mb-2 fw-bold"><i class="bi bi-eye me-2"></i>معاينة الملفات الجديدة:</p>
-                                                        <div id="preview-grid-{{ $docType->id }}" class="row"></div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                @endforeach
-                            @else
-                                <div class="alert alert-warning">
-                                    <i class="bi bi-exclamation-triangle me-2"></i>
-                                    لا توجد أنواع مرفقات مفعلة حالياً.
-                                </div>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-                @endif
+                {{-- 🆕 لم يعد هناك قسم مرفقات موحّد: البطاقات موزّعة داخل أقسامها --}}
+                {{-- يبقى شريط التقدّم فقط ليستخدمه زر الحفظ --}}
+                <div id="update-upload-status" class="alert alert-primary d-none my-3" role="status"></div>
 
                 {{-- تم إزالة القسم المنفصل للحساب البنكي - الحقول الآن ضمن النموذج القابل للتعديل --}}
 
@@ -1593,6 +1621,16 @@
                         el.style.display = 'none';
                         el.querySelectorAll('input, select, textarea').forEach(input => input.removeAttribute('required'));
                     });
+                }
+            }
+
+            // مرفقات الأم تتبع القرار نفسه فوراً. الحالة الفارغة تُترك كما صيِّرت
+            // الصفحة، لأن مرجعها حينها القيمة المحفوظة أو dead_people.
+            if (typeof syncUpdateMotherAttachmentCards === 'function') {
+                if (isMotherGuardian) {
+                    syncUpdateMotherAttachmentCards(false);
+                } else if (motherStatus === 'حية' || motherStatus === 'متوفية') {
+                    syncUpdateMotherAttachmentCards(motherStatus === 'متوفية');
                 }
             }
         }
@@ -2298,48 +2336,804 @@
             return false;
         }
 
+        @php
+            // المرفقات القديمة المحفوظة لا تُرسل للصفحة أصلاً: المطلوب في كل
+            // إرسال تحديث ملفات جديدة، فلا وجه لكشف روابط أرشيف المكفول هنا.
+            $motherDeathCardHiddenFlag = !empty($motherDeathCardHidden);
+            $updateAttachmentPeopleJson = json_encode(collect($attachmentPeople ?? [])->map(function ($person) use ($motherDeathCardHiddenFlag) {
+                return [
+                    'key' => $person['key'],
+                    'label' => $person['label'],
+                    'name' => $person['name'],
+                    'scope' => $person['scope'] ?? 'family',
+                    'drive_eligible' => $person['drive_eligible'],
+                    // بطاقة الأم المتوفية تُبنى وتُخفى: التبديل في نفس الصفحة يظهرها
+                    // بلا إعادة تحميل، فتبقى مطابقة الحفظ ممكنة دائماً.
+                    'hidden' => $person['key'] === 'deceased_mother' && $motherDeathCardHiddenFlag,
+                ];
+            })->values(), JSON_UNESCAPED_UNICODE);
+
+            // الإلزام وطبيعة الملف (مستند/صورة) من admin/DocumentType_name،
+            // وتُبنى في الكونترولر حتى يتطابق ما تعرضه الواجهة مع ما يفرضه الحفظ.
+            $updateAttachmentDocTypesJson = json_encode($attachmentDocTypesPayload ?? [], JSON_UNESCAPED_UNICODE);
+        @endphp
+        const updateAttachmentPeople = <?= $updateAttachmentPeopleJson ?>;
+        const updateAttachmentDocumentTypes = <?= $updateAttachmentDocTypesJson ?>;
+        const updateAttachmentUploadUrl = '{{ route("user.generalRegistration.uploadChunk") }}';
+        const updateAttachmentClientLogUrl = '{{ route("client.log") }}';
+        const updateAttachmentSponsorshipId = {{ (int) $sponsorship->id }};
+        const updateAttachmentFiles = new WeakMap();
+        let updateAttachmentSequence = 0;
+        let updateAttachmentSubmitting = false;
+        // رفعة واحدة في الوقت نفسه: الاختيار المتعدد لعدة ملفات كان سيُطلق
+        // رفعة متزامنة لكل ملف على نفس الجلسة، فتتضارب الأجزاء المؤقتة.
+        let updateUploadGate = Promise.resolve();
+
+        // معرّف لكل رفعة: الخادم يبني به اسماً مؤقتاً فريداً، وإلا تقاطع ملفان
+        // بنفس الاسم (IMG_1234.JPG من الهاتف) على نفس المسار المؤقت.
+        function makeUpdateUploadUid() {
+            if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+            }
+            return String(Date.now()) + Math.random().toString(36).slice(2, 10);
+        }
+
+        function escapeUpdateAttachmentHtml(value) {
+            return String(value ?? '').replace(/[&<>'"]/g, function (character) {
+                return {'&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#039;', '"': '&quot;'}[character];
+            });
+        }
+
+        const updateAttachmentImageExtensions = /\.(jpe?g|png|gif|webp|bmp|avif|tiff?)$/i;
+        const updateAttachmentVideoExtensions = /\.(mp4|avi|mov|wmv|webm|m4v)$/i;
+        const updateAttachmentTypeIcons = {
+            pdf: 'bi-file-earmark-pdf text-danger',
+            video: 'bi-file-earmark-play text-primary',
+            file: 'bi-file-earmark-text text-secondary'
+        };
+
+        function getUpdateAttachmentKind(attachment) {
+            const mime = String(attachment.mime || '').toLowerCase();
+            const name = String(attachment.name || '');
+
+            if (mime.indexOf('image/') === 0 || updateAttachmentImageExtensions.test(name)) return 'image';
+            if (mime.indexOf('video/') === 0 || updateAttachmentVideoExtensions.test(name)) return 'video';
+            if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
+            return 'file';
+        }
+
+        function formatUpdateAttachmentSize(bytes) {
+            const size = Number(bytes) || 0;
+            if (size < 1024) return size + ' بايت';
+            if (size < 1048576) return Math.round(size / 1024) + ' KB';
+            return (size / 1048576).toFixed(1) + ' MB';
+        }
+
+        function getUpdateAttachmentStatusText(status) {
+            if (status === 'uploaded') return 'تم الرفع';
+            if (status === 'failed') return 'فشل الرفع';
+            if (status === 'uploading') return 'جاري الرفع';
+            return 'بانتظار الرفع';
+        }
+
+        // معاينة محلية للملف قبل رفعه؛ تُخزَّن على العنصر لتُعاد بين الترسمات وتُلغى عند الإزالة
+        function getUpdateAttachmentObjectUrl(item) {
+            if (item.previewUrl === undefined || item.previewUrl === null) {
+                const canPreview = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
+                item.previewUrl = canPreview ? URL.createObjectURL(item.file) : '';
+            }
+            return item.previewUrl;
+        }
+
+        function tilePreviewIcon(kind) {
+            const icon = document.createElement('i');
+            icon.className = 'bi ' + (updateAttachmentTypeIcons[kind] || updateAttachmentTypeIcons.file);
+            return icon;
+        }
+
+        function buildUpdateAttachmentTile(data) {
+            const tile = document.createElement('div');
+            tile.className = 'attachment-tile attachment-tile-' + data.state;
+            if (data.itemId) tile.dataset.itemId = data.itemId;
+
+            const preview = data.url ? document.createElement('a') : document.createElement('div');
+            preview.className = 'attachment-tile-preview';
+            if (data.url) {
+                preview.href = data.url;
+                preview.target = '_blank';
+                preview.rel = 'noopener';
+            }
+            if (data.previewUrl) {
+                const image = document.createElement('img');
+                image.src = data.previewUrl;
+                image.alt = '';
+                image.loading = 'lazy';
+                image.addEventListener('error', function () {
+                    image.replaceWith(tilePreviewIcon(data.kind));
+                });
+                preview.appendChild(image);
+            } else {
+                preview.appendChild(tilePreviewIcon(data.kind));
+            }
+            tile.appendChild(preview);
+
+            const body = document.createElement('div');
+            body.className = 'attachment-tile-body';
+            body.innerHTML = '<div class="attachment-tile-name">' + escapeUpdateAttachmentHtml(data.name) + '</div>'
+                + '<div class="attachment-tile-meta">' + escapeUpdateAttachmentHtml(data.meta) + '</div>';
+            tile.appendChild(body);
+
+            if (typeof data.progress === 'number') {
+                const progress = document.createElement('div');
+                progress.className = 'progress mx-2 mb-1';
+                progress.innerHTML = '<div class="progress-bar '
+                    + (data.state === 'failed' ? 'bg-danger' : (data.state === 'uploaded' ? 'bg-success' : '')) + '"'
+                    + ' role="progressbar" style="width: ' + data.progress + '%"'
+                    + ' aria-valuenow="' + data.progress + '" aria-valuemin="0" aria-valuemax="100"></div>';
+                tile.appendChild(progress);
+
+                const percent = document.createElement('div');
+                percent.className = 'attachment-tile-meta text-end px-2';
+                percent.textContent = data.progress + '%';
+                tile.appendChild(percent);
+            }
+
+            const footer = document.createElement('div');
+            footer.className = 'attachment-tile-footer';
+            footer.innerHTML = data.url
+                ? '<a class="btn btn-sm btn-outline-primary flex-grow-1" href="' + escapeUpdateAttachmentHtml(data.url) + '" target="_blank" rel="noopener">'
+                    + '<i class="bi bi-eye me-1"></i>عرض</a>'
+                : '<span class="small ' + (data.state === 'failed' ? 'text-danger' : (data.state === 'uploaded' ? 'text-success' : 'text-muted')) + '">'
+                    + escapeUpdateAttachmentHtml(data.statusText || '') + '</span>'
+                + (data.canRemove
+                    ? '<button type="button" class="attachment-tile-remove" title="إزالة الملف"><i class="bi bi-x-circle"></i></button>'
+                    : '');
+            tile.appendChild(footer);
+
+            return tile;
+        }
+
+        function getUpdateAttachmentPerson(personKey) {
+            return updateAttachmentPeople.find(function (person) {
+                return person.key === personKey;
+            }) || {
+                key: personKey,
+                label: 'فرد الأسرة',
+                name: '',
+                scope: 'family',
+                drive_eligible: false
+            };
+        }
+
+        function getUpdateAttachmentDocuments(person) {
+            const scope = (person && person.scope) ? person.scope : 'family';
+            return (updateAttachmentDocumentTypes && updateAttachmentDocumentTypes[scope])
+                ? updateAttachmentDocumentTypes[scope]
+                : [];
+        }
+
+        function renderUpdateAttachmentPerson(person, target) {
+            const documents = getUpdateAttachmentDocuments(person);
+            if (!person || !target || documents.length === 0) {
+                return;
+            }
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'person-attachment-group border rounded p-3 mb-3 bg-white';
+            wrapper.dataset.personKey = person.key;
+            if (person.hidden) {
+                wrapper.style.display = 'none';
+            }
+
+            const storageLabel = person.drive_eligible
+                ? 'الموقع وGoogle Drive'
+                : 'الموقع فقط';
+            let html = '<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">'
+                + '<div><h5 class="mb-1 text-primary"><i class="bi bi-person-vcard me-2"></i>'
+                + escapeUpdateAttachmentHtml(person.label) + '</h5>'
+                + (person.name ? '<div class="text-muted small">' + escapeUpdateAttachmentHtml(person.name) + '</div>' : '')
+                + '</div><span class="badge ' + (person.drive_eligible ? 'bg-info' : 'bg-secondary') + '">'
+                + storageLabel + '</span></div>'
+                + '<div class="alert alert-info py-2 mb-3" style="font-size: 0.88rem;">'
+                + '<i class="bi bi-info-circle me-1"></i>صور أو PDF أو فيديو حتى 50MB — '
+                + 'الوثيقة المعلَّمة بـ<span class="text-danger">★</span> إجبارية بمرفق جديد في هذا التحديث وغيرها اختياري. '
+                + 'تُقصّ الصور ويُفحص الوجه فيها قبل قبولها، ومرفقاتك السابقة تبقى محفوظة على النظام لا تُحذف ولا تُعدَّل.'
+                + '</div>';
+
+            documents.forEach(function (documentType) {
+                const inputId = 'update-file-' + person.key + '-' + documentType.id;
+                const personName = person.name || person.label;
+                html += '<div class="attachment-card update-attachment-card border rounded p-3 mb-3"'
+                    + ' data-doc-type-id="' + documentType.id + '" data-person-key="' + escapeUpdateAttachmentHtml(person.key) + '"'
+                    + ' data-required="' + (documentType.required ? '1' : '0') + '">'
+                    + '<h6 class="fw-bold mb-3"><i class="bi bi-file-earmark-text me-2"></i>'
+                    + (documentType.required ? '<span class="text-danger me-1">★</span>' : '')
+                    + escapeUpdateAttachmentHtml(documentType.description)
+                    + ' <span class="text-primary">— ' + escapeUpdateAttachmentHtml(personName) + '</span>'
+                    + '<span class="text-muted small"> (' + escapeUpdateAttachmentHtml(person.label) + ')</span>'
+                    + '</h6>'
+                    + '<button type="button" class="btn btn-outline-success btn-sm"'
+                    + ' onclick="document.getElementById(\'' + inputId + '\').click()">'
+                    + '<i class="bi bi-plus-circle me-1"></i>إضافة مرفقات جديدة</button>'
+                    + '<input type="file" id="' + inputId + '" class="d-none update-attachment-input"'
+                    + ' data-person-key="' + escapeUpdateAttachmentHtml(person.key) + '" data-doc-type-id="' + documentType.id + '"'
+                    + ' data-file-type="' + escapeUpdateAttachmentHtml(documentType.fileType || 'document') + '"'
+                    + ' accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.bmp,.avif,.tif,.tiff,.pdf,.mp4,.avi,.mov,.wmv,.webm"'
+                    + ' multiple onchange="handleUpdateAttachmentSelection(this)">'
+                    + '<div class="update-attachment-list attachment-tile-grid mt-3"></div></div>';
+            });
+
+            wrapper.innerHTML = html;
+            target.appendChild(wrapper);
+        }
+
+        function initializeUpdateAttachmentCards() {
+            // بطاقات المكفول والمعيل والأب والأم داخل أقسامهم الخاصة
+            document.querySelectorAll('.update-attachment-target').forEach(function (target) {
+                const person = updateAttachmentPeople.find(function (item) {
+                    return item.key === target.dataset.personKey;
+                });
+                if (person) {
+                    renderUpdateAttachmentPerson(person, target);
+                }
+            });
+
+            document.querySelectorAll('.family-attachment-target').forEach(function (target) {
+                renderUpdateAttachmentPerson(getUpdateAttachmentPerson(target.dataset.personKey), target);
+            });
+        }
+
+        function queueUpdateAttachment(items, file) {
+            items.push({
+                id: ++updateAttachmentSequence,
+                file: file,
+                status: 'pending',
+                progress: 0,
+                tempPath: null,
+                storedFileName: null,
+                uploadPromise: null,
+                uploadError: null,
+                uploadUid: makeUpdateUploadUid(),
+                removed: false
+            });
+            return items[items.length - 1];
+        }
+
+        // مثل صفحة التسجيل الخارجية: الرفع يبدأ لحظة قبول الملف (بعد القص وفحص الوجه)
+        // لا عند الضغط على حفظ. الإبقاء على الرفع عند الحفظ كشبقة أمان فقط.
+        function queueAndUploadUpdateAttachment(input, items, file) {
+            // البطاقة قد تُخفى أثناء انتظار القص، فلا يُقبل لها ملف بعد الإخفاء.
+            if (typeof isElementVisible === 'function' && !isElementVisible(input.closest('.update-attachment-card'))) {
+                return null;
+            }
+            const item = queueUpdateAttachment(items, file);
+            updateAttachmentFiles.set(input, items);
+            renderUpdateAttachmentFileList(input);
+            scheduleUpdateAttachmentUpload(input, item);
+            return item;
+        }
+
+        function scheduleUpdateAttachmentUpload(input, item) {
+            if (item.removed || item.status === 'uploaded') {
+                return Promise.resolve();
+            }
+            if (item.uploadPromise) {
+                return item.uploadPromise;
+            }
+            const task = updateUploadGate.then(function () {
+                if (item.removed) {
+                    return null;
+                }
+                return uploadUpdateAttachmentItem(input, item);
+            });
+            item.uploadPromise = task;
+            // البوابة لا تُحمَّل بالفشل، وإلا توقفت كل رفعات البطاقات التالية.
+            updateUploadGate = task.catch(function () { return null; });
+            const surfaced = task.catch(function (error) {
+                item.status = 'failed';
+                item.progress = 0;
+                item.uploadError = (error && error.message) ? String(error.message) : 'تعذر رفع الملف.';
+                reportUpdateClientError('upload-chunk', {
+                    message: item.uploadError,
+                    status: error && error.status ? error.status : null,
+                    file_name: item.file.name,
+                    file_size: item.file.size,
+                    chunk_index: error ? error.chunkIndex : null,
+                    total_chunks: error ? error.totalChunks : null,
+                    upload_uid: item.uploadUid
+                });
+                renderUpdateAttachmentFileList(input);
+                throw error;
+            });
+            // البدء عند الاختيار وزر إعادة المحاولة لا ينتظران الوعد: بلا هذا الفرع
+            // يتحوّل كل فشل رفع إلى unhandled rejection في قائمة الأخطاء.
+            surfaced.catch(function () { return null; });
+            return surfaced;
+        }
+
+        function retryUpdateAttachmentUpload(input, item) {
+            item.uploadPromise = null;
+            item.uploadError = null;
+            item.status = 'pending';
+            item.progress = 0;
+            renderUpdateAttachmentFileList(input);
+            return scheduleUpdateAttachmentUpload(input, item);
+        }
+
+        // مسار صفحة التسجيل الخارجية نفسه: قصّ الصورة، ثم فحص الوجه في المتصفح،
+        // ثم تأكيد الخادم عبر face.verify. كل صورة تمرّ بحوار واحد دورياً حتى لا
+        // تتزاحم نافذة القص على نفس عناصر DOM.
+        function runUpdateAttachmentCropper(file, fileType) {
+            return new Promise(function (resolve) {
+                file._fileType = fileType;
+                window.showCropperModal(file, function (processed, reason) {
+                    resolve({ file: processed || null, reason: reason || '' });
+                });
+            });
+        }
+
+        async function handleUpdateAttachmentSelection(input) {
+            const allowedExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'avif', 'tif', 'tiff', 'pdf', 'mp4', 'avi', 'mov', 'wmv', 'webm'];
+            const items = updateAttachmentFiles.get(input) || [];
+            const rejected = [];
+            const unapproved = [];
+            const fileType = (input.getAttribute('data-file-type') || 'document').trim();
+            const selected = Array.from(input.files || []);
+
+            input.value = '';
+
+            for (const file of selected) {
+                const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+                if (file.size <= 0 || file.size > 50 * 1024 * 1024 || !allowedExtensions.includes(extension)) {
+                    rejected.push(file.name);
+                    continue;
+                }
+
+                const isPicture = file.type.startsWith('image/') || extension === 'heic' || extension === 'heif';
+                if (!isPicture) {
+                    queueAndUploadUpdateAttachment(input, items, file);
+                    continue;
+                }
+
+                if (typeof window.showCropperModal !== 'function') {
+                    // بلا محرّك قص لا يوجد فحص وجه، والرفض صارم في هذا القرار.
+                    // المستندات الصور تبقى بلا قص، والصور الشخصية لا تُقبل.
+                    if (fileType === 'image') {
+                        unapproved.push(file.name + ' — أداة القص غير جاهزة');
+                    } else {
+                        queueAndUploadUpdateAttachment(input, items, file);
+                    }
+                    continue;
+                }
+
+                const result = await runUpdateAttachmentCropper(file, fileType);
+                if (!result.file) {
+                    // إلغاء المستخدم حوارَ القص قرارٌ، لا رفض فحص: لا يُدرج في القائمة
+                    if (result.reason !== '__cancel__') {
+                        unapproved.push(file.name + (result.reason ? ' — ' + result.reason : ''));
+                    }
+                    continue;
+                }
+                queueAndUploadUpdateAttachment(input, items, result.file);
+            }
+
+            // المصفوفة القديمة قد تحتوي عناصر أُلغيت أثناء الانتظار، فلا تُعاد للخريطة كما هي.
+            updateAttachmentFiles.set(input, items.filter(function (entry) {
+                return !entry.removed;
+            }));
+
+            if (rejected.length > 0 || unapproved.length > 0) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'ملفات غير مقبولة',
+                    html: (rejected.length > 0
+                        ? 'يجب أن يكون الملف صورة أو PDF أو فيديو وألا يتجاوز 50MB:<br>'
+                            + escapeUpdateAttachmentHtml(rejected.join('، ')) + '<br><br>'
+                        : '')
+                        + (unapproved.length > 0
+                            ? 'لم تُقبل هذه الملفات بعد القص وفحص الوجه:<br>'
+                                + escapeUpdateAttachmentHtml(unapproved.join('، '))
+                            : ''),
+                    confirmButtonText: 'حسناً'
+                });
+            }
+        }
+
+        function renderUpdateAttachmentFileList(input) {
+            const card = input.closest('.update-attachment-card');
+            const list = card.querySelector('.update-attachment-list');
+            const items = updateAttachmentFiles.get(input) || [];
+            list.innerHTML = '';
+
+            items.forEach(function (item) {
+                const kind = getUpdateAttachmentKind({ mime: item.file.type, name: item.file.name });
+                const tile = buildUpdateAttachmentTile({
+                    state: item.status,
+                    itemId: item.id,
+                    kind: kind,
+                    name: item.file.name,
+                    meta: formatUpdateAttachmentSize(item.file.size),
+                    previewUrl: kind === 'image' ? getUpdateAttachmentObjectUrl(item) : '',
+                    url: '',
+                    progress: item.progress,
+                    statusText: getUpdateAttachmentStatusText(item.status),
+                    canRemove: !updateAttachmentSubmitting && item.status !== 'uploading'
+                });
+                if (item.status === 'failed') {
+                    const footer = tile.querySelector('.attachment-tile-footer');
+                    if (item.uploadError) {
+                        // السبب مرئي لا tooltip فقط: «فشل الرفع» وحده لا يُقال لصاحب البوابة
+                        const reason = document.createElement('div');
+                        reason.className = 'attachment-tile-meta text-danger px-2';
+                        reason.textContent = String(item.uploadError).slice(0, 120);
+                        const tileBody = tile.querySelector('.attachment-tile-body');
+                        if (tileBody) {
+                            tileBody.appendChild(reason);
+                        }
+                    }
+                    const retryButton = document.createElement('button');
+                    retryButton.type = 'button';
+                    retryButton.className = 'btn btn-sm btn-outline-danger py-0 px-1 ms-1 attachment-tile-retry';
+                    retryButton.title = item.uploadError || 'أعد المحاولة';
+                    retryButton.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+                    retryButton.addEventListener('click', function () {
+                        retryUpdateAttachmentUpload(input, item);
+                    });
+                    if (footer) {
+                        const removeButton = footer.querySelector('.attachment-tile-remove');
+                        if (removeButton) {
+                            footer.insertBefore(retryButton, removeButton);
+                        } else {
+                            footer.appendChild(retryButton);
+                        }
+                    }
+                }
+                const removeButton = tile.querySelector('.attachment-tile-remove');
+                if (removeButton) {
+                    removeButton.addEventListener('click', function () {
+                        item.removed = true;
+                        if (item.previewUrl) {
+                            URL.revokeObjectURL(item.previewUrl);
+                            item.previewUrl = null;
+                        }
+                        const remaining = (updateAttachmentFiles.get(input) || []).filter(function (candidate) {
+                            return candidate.id !== item.id;
+                        });
+                        updateAttachmentFiles.set(input, remaining);
+                        renderUpdateAttachmentFileList(input);
+                    });
+                }
+                list.appendChild(tile);
+            });
+        }
+
+        // «حالة الأم» تتحكم ببطاقة الأم المتوفية في نفس اللحظة: الإخفاء يُلغي ما
+        // رُفع لها في هذه الجلسة لأن الخادم لا يطالب بشيء لبطاقة مخفية، والإظهار
+        // يعيد البطاقات المبنية أصلاً فلا يحتاج إعادة تحميل الصفحة.
+        function syncUpdateMotherAttachmentCards(show) {
+            document.querySelectorAll('[data-person-key="deceased_mother"]').forEach(function (el) {
+                if (el.classList.contains('person-attachment-group') || el.classList.contains('update-attachment-card')
+                    || el.classList.contains('update-attachment-target')) {
+                    el.style.display = show ? '' : 'none';
+                }
+            });
+
+            if (show) {
+                return;
+            }
+
+            document.querySelectorAll('.update-attachment-input[data-person-key="deceased_mother"]').forEach(function (input) {
+                (updateAttachmentFiles.get(input) || []).forEach(function (item) {
+                    item.removed = true;
+                    if (item.previewUrl) {
+                        URL.revokeObjectURL(item.previewUrl);
+                        item.previewUrl = null;
+                    }
+                });
+                updateAttachmentFiles.set(input, []);
+                input.value = '';
+                renderUpdateAttachmentFileList(input);
+            });
+        }
+
+        function updateUpdateAttachmentItem(input, item) {
+            const card = input.closest('.update-attachment-card');
+            const row = card.querySelector('[data-item-id="' + item.id + '"]');
+            if (!row) {
+                return;
+            }
+            const progressBar = row.querySelector('.progress-bar');
+            const progressText = row.querySelector('.text-end');
+            progressBar.style.width = item.progress + '%';
+            progressBar.setAttribute('aria-valuenow', item.progress);
+            progressText.textContent = item.progress + '%';
+        }
+
+        function updateAttachmentCsrfToken() {
+            const field = document.querySelector('#sponsorshipForm input[name="_token"]')
+                || document.querySelector('meta[name="csrf-token"]');
+            return (field && (field.value || field.content)) || '';
+        }
+
+        // 419 و413 يرجعان بصفحة HTML لا JSON، فكان await response.json() يفشل
+        // قبل قراءة الحالة ويضيع رمز الرفض الحقيقي.
+        async function readUpdateChunkResponse(response) {
+            const body = await response.text();
+            try {
+                return JSON.parse(body);
+            } catch (_) {
+                return { success: false, error: body ? body.slice(0, 120).replace(/\s+/g, ' ') : '' };
+            }
+        }
+
+        // الخادم يرسل السبب تحت المفتاح error (كل ردود uploadAttachmentChunk)،
+        // فقراءة message وحدها هي ما كان يحوّل كل رفض إلى «تعذر رفع جزء».
+        async function sendUpdateAttachmentChunk(formData, meta) {
+            let lastError = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const response = await fetch(updateAttachmentUploadUrl, {
+                        method: 'POST',
+                        body: formData,
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': updateAttachmentCsrfToken()
+                        },
+                        credentials: 'same-origin'
+                    });
+                    const result = await readUpdateChunkResponse(response);
+                    if (!response.ok) {
+                        const err = new Error(result.error || ('فشل الرفع، رمز الخطأ: ' + response.status));
+                        err.status = response.status;
+                        if (response.status === 419) {
+                            err.message = 'انتهت صلاحية الجلسة. حدّث الصفحة ثم أعد المحاولة.';
+                            err.noRetry = true;
+                        } else if (response.status === 400 || response.status === 413 || response.status === 422) {
+                            // رفض قاطع للبيانات/النوع/الحجم: إعادة المحاولة لن تفيد
+                            err.noRetry = true;
+                        }
+                        throw err;
+                    }
+                    if (!result.success) {
+                        const err = new Error(result.error || 'رفض الخادم الجزء المرفوع.');
+                        err.status = response.status;
+                        throw err;
+                    }
+                    return result;
+                } catch (error) {
+                    lastError = error instanceof Error ? error : new Error(String(error));
+                    if (lastError.noRetry) {
+                        break;
+                    }
+                }
+            }
+            if (!lastError) {
+                throw new Error('تعذر رفع الملف.');
+            }
+            lastError.chunkIndex = meta ? meta.chunkIndex : null;
+            lastError.totalChunks = meta ? meta.totalChunks : null;
+            lastError.fileName = meta ? meta.fileName : null;
+            lastError.fileSize = meta ? meta.fileSize : null;
+            lastError.uploadUid = meta ? meta.uploadUid : null;
+            throw lastError;
+        }
+
+        // تشخيص صامت: تعذّر الإرسال نفسه لا يغيّر حالة البلاطة ولا يوقف البوابة.
+        function reportUpdateClientError(stage, payload) {
+            try {
+                const form = new FormData();
+                form.append('_token', updateAttachmentCsrfToken());
+                form.append('stage', String(stage || 'unknown').slice(0, 40));
+                Object.keys(payload || {}).forEach(function (key) {
+                    const value = payload[key];
+                    if (value !== null && value !== undefined && value !== '') {
+                        form.append(key, String(value).slice(0, 500));
+                    }
+                });
+                fetch(updateAttachmentClientLogUrl, {
+                    method: 'POST',
+                    body: form,
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': updateAttachmentCsrfToken() },
+                    keepalive: true
+                }).catch(function () { return null; });
+            } catch (_) {
+            }
+        }
+
+        async function uploadUpdateAttachmentItem(input, item) {
+            if (item.removed || item.status === 'uploaded') {
+                return;
+            }
+            // رفعة جارية بدأت عند الاختيار: لا تبدأ فوقها ثانية، بل انتظر انتهائها.
+            if (item.status === 'uploading') {
+                if (item.uploadPromise) {
+                    await item.uploadPromise;
+                }
+                return;
+            }
+
+            item.status = 'uploading';
+            item.progress = 0;
+            renderUpdateAttachmentFileList(input);
+            const chunkSize = 1024 * 1024;
+            const totalChunks = Math.max(1, Math.ceil(item.file.size / chunkSize));
+            let finalResult = null;
+
+            for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+                const formData = new FormData();
+                formData.append('sponsorship_id', updateAttachmentSponsorshipId);
+                formData.append('file_name', item.file.name);
+                formData.append('upload_uid', item.uploadUid);
+                formData.append('file_size', item.file.size);
+                formData.append('chunk_index', chunkIndex);
+                formData.append('total_chunks', totalChunks);
+                formData.append('chunk', item.file.slice(chunkIndex * chunkSize, Math.min(item.file.size, (chunkIndex + 1) * chunkSize)), item.file.name);
+                finalResult = await sendUpdateAttachmentChunk(formData, {
+                    chunkIndex: chunkIndex,
+                    totalChunks: totalChunks,
+                    fileName: item.file.name,
+                    fileSize: item.file.size,
+                    uploadUid: item.uploadUid
+                });
+                item.progress = Math.round(((chunkIndex + 1) / totalChunks) * 100);
+                updateUpdateAttachmentItem(input, item);
+            }
+
+            if (!finalResult || !finalResult.complete || !finalResult.path) {
+                throw new Error('لم يكتمل تجهيز الملف على الخادم.');
+            }
+
+            item.tempPath = finalResult.path;
+            item.storedFileName = finalResult.path.split('/').pop();
+            item.status = 'uploaded';
+            item.progress = 100;
+            renderUpdateAttachmentFileList(input);
+        }
+
+        function collectUpdateAttachmentItems() {
+            const pending = [];
+            document.querySelectorAll('.update-attachment-input').forEach(function (input) {
+                (updateAttachmentFiles.get(input) || []).forEach(function (item) {
+                    pending.push({input: input, item: item});
+                });
+            });
+            return pending;
+        }
+
+        function appendUpdateAttachmentHiddenFields(form, items) {
+            form.querySelectorAll('.update-attachment-hidden').forEach(function (input) {
+                input.remove();
+            });
+            let index = 0;
+            items.forEach(function (entry) {
+                const input = entry.input;
+                const item = entry.item;
+                const values = {
+                    person_key: input.dataset.personKey,
+                    doc_type_id: input.dataset.docTypeId,
+                    temp_path: item.tempPath,
+                    stored_file_name: item.storedFileName
+                };
+                Object.keys(values).forEach(function (key) {
+                    const hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.className = 'update-attachment-hidden';
+                    hidden.name = 'attachment_uploads[' + index + '][' + key + ']';
+                    hidden.value = values[key];
+                    form.appendChild(hidden);
+                });
+                index++;
+            });
+        }
+
+        async function processUpdateAttachmentUploadsAndSubmit(form) {
+            const items = collectUpdateAttachmentItems();
+            const status = document.getElementById('update-upload-status');
+            updateAttachmentSubmitting = true;
+            form.querySelectorAll('[type="submit"]').forEach(function (button) {
+                button.disabled = true;
+            });
+            collectUpdateAttachmentItems().forEach(function (entry) {
+                renderUpdateAttachmentFileList(entry.input);
+            });
+
+            try {
+                // صار الرفع عند الاختيار، فلا يُعاد هنا إلا ما فشل أو ما لم يبدأ رفعه.
+                const queueable = items.filter(function (entry) { return entry.item.status !== 'uploaded'; });
+                for (let index = 0; index < queueable.length; index++) {
+                    const entry = queueable[index];
+                    if (status) {
+                        status.className = 'alert alert-primary';
+                        status.textContent = 'جاري رفع الملف ' + (index + 1) + ' من ' + queueable.length + ': ' + entry.item.file.name;
+                        status.scrollIntoView({behavior: 'smooth', block: 'center'});
+                    }
+                    await (entry.item.status === 'failed'
+                        ? retryUpdateAttachmentUpload(entry.input, entry.item)
+                        : scheduleUpdateAttachmentUpload(entry.input, entry.item));
+                }
+
+                appendUpdateAttachmentHiddenFields(form, items);
+                if (status) {
+                    status.className = 'alert alert-success';
+                    status.textContent = 'اكتمل رفع جميع المرفقات، جاري حفظ بيانات الاستمارة.';
+                }
+                Swal.fire({
+                    title: 'جاري الحفظ...',
+                    text: 'يرجى الانتظار',
+                    icon: 'info',
+                    allowOutsideClick: false,
+                    allowEscapeKey: false,
+                    showConfirmButton: false,
+                    didOpen: function () {
+                        Swal.showLoading();
+                    }
+                });
+                form.submit();
+            } catch (error) {
+                updateAttachmentSubmitting = false;
+                form.querySelectorAll('[type="submit"]').forEach(function (button) {
+                    button.disabled = false;
+                });
+                items.forEach(function (entry) {
+                    if (entry.item.status === 'uploading') {
+                        entry.item.status = 'failed';
+                    }
+                    renderUpdateAttachmentFileList(entry.input);
+                });
+                if (status) {
+                    status.className = 'alert alert-danger';
+                    status.textContent = 'توقف الحفظ لأن رفع أحد المرفقات لم يكتمل. يمكنك المحاولة مرة أخرى.';
+                }
+                Swal.fire({
+                    icon: 'error',
+                    title: 'فشل رفع مرفق',
+                    text: error.message || 'تعذر رفع الملف. حاول مرة أخرى.',
+                    confirmButtonText: 'حسناً'
+                });
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
+            initializeUpdateAttachmentCards();
             const form = document.getElementById('sponsorshipForm');
 
             if (form) {
                 form.addEventListener('submit', function(e) {
                     e.preventDefault();
+                    if (updateAttachmentSubmitting) {
+                        return;
+                    }
 
-                    // ✅ منع الحفظ ما لم تُعبَّأ جميع الحقول الظاهرة
                     if (!validateVisibleFieldsBeforeSubmit(form)) {
                         return;
                     }
 
-                    var missingDocs = [];
-                    var missingWithOld = [];
-                    document.querySelectorAll('.attachment-card[data-doc-type-id]').forEach(function(card) {
-                        var docTypeId = card.getAttribute('data-doc-type-id');
-                        var hasExisting = card.querySelector('.existing-files') !== null;
-                        var fileInput = document.getElementById('file-' + docTypeId);
-                        var hasNew = fileInput && fileInput.files && fileInput.files.length > 0;
-                        var docName = card.querySelector('h5') ? card.querySelector('h5').textContent.trim() : 'وثيقة #' + docTypeId;
+                    // كل بطاقة ظاهرة (مكفول/معيل/متوفون/أفراد أسرة) تتطلب ملفاً جديداً،
+                    // والمرفق المحفوظ سابقاً لم يعد يُحتسب لأن الصفحة لا تعرضه أصلاً.
+                    const missingDocs = [];
+                    document.querySelectorAll('.update-attachment-card[data-required="1"]').forEach(function(card) {
+                        // البطاقة المخفية (كمرفقات الأم وحالتها «حية») لا تُطالب بشيء:
+                        // الخادم لا يطالب بها في نفس الحالة، والمطالبة توقف الحفظ بلا مخرج.
+                        if (typeof isElementVisible === 'function' && !isElementVisible(card)) {
+                            return;
+                        }
+                        const input = card.querySelector('.update-attachment-input');
+                        const hasNew = input && (updateAttachmentFiles.get(input) || []).length > 0;
                         if (!hasNew) {
-                            missingDocs.push(docName);
-                            if (hasExisting) {
-                                missingWithOld.push(docName);
-                            }
+                            // ★ علامة الإلزام في العنوان لا محل لها داخل قائمة الوثائق الناقصة
+                            missingDocs.push(card.querySelector('h6').textContent.replace('★', ' ').replace(/\s+/g, ' ').trim());
                         }
                     });
 
                     if (missingDocs.length > 0) {
-                        var docsList = missingDocs.map(function(doc) {
-                            return '<li style="margin: 5px 0; padding: 4px 8px; background: #fff3cd; border-radius: 4px; border-right: 3px solid #ffc107;">' + doc + '</li>';
-                        }).join('');
-                        var extraMsg = '';
-                        if (missingWithOld.length > 0) {
-                            extraMsg = '<p style="margin-top: 10px; color: #856404; font-size: 0.9em;"><i class="bi bi-info-circle me-1"></i>الwyżق عليها بها ملفات سابقة لكنها تحتاج ملف جديد: ' + missingWithOld.join('، ') + '</p>';
-                        }
                         Swal.fire({
                             icon: 'warning',
-                            title: 'مرفقات ناقصة',
-                            html: '<div style="text-align: right;"><p style="margin-bottom: 10px; font-weight: bold;">يجب رفع ملف واحد على الأقل لكل نوع وثيقة:</p><ul style="list-style: none; padding: 0; margin: 0;">' + docsList + '</ul>' + extraMsg + '</div>',
-                            confirmButtonText: 'حسناً',
-                            customClass: { htmlContainer: 'text-start' }
+                            title: 'مرفقات ناقصة: يجب رفع ملف جديد لكل وثيقة',
+                            html: '<div style="text-align: right;">لم يتم رفع مرفق جديد للوثائق التالية:<ul>'
+                                + missingDocs.map(function (name) { return '<li>' + escapeUpdateAttachmentHtml(name) + '</li>'; }).join('')
+                                + '</ul></div>',
+                            confirmButtonText: 'حسناً'
                         });
                         return;
                     }
@@ -2354,20 +3148,9 @@
                         confirmButtonColor: '#667eea',
                         cancelButtonColor: '#6c757d',
                         reverseButtons: true
-                    }).then((result) => {
+                    }).then(function(result) {
                         if (result.isConfirmed) {
-                            Swal.fire({
-                                title: 'جاري الحفظ...',
-                                text: 'يرجى الانتظار',
-                                icon: 'info',
-                                allowOutsideClick: false,
-                                allowEscapeKey: false,
-                                showConfirmButton: false,
-                                didOpen: () => {
-                                    Swal.showLoading();
-                                }
-                            });
-                            form.submit();
+                            processUpdateAttachmentUploadsAndSubmit(form);
                         }
                     });
                 });
@@ -2606,33 +3389,6 @@
             previewFiles(input, docTypeId);
         }
 
-        // حذف مرفق موجود
-        function deleteAttachment(attachmentId, button) {
-            Swal.fire({
-                title: 'تأكيد الحذف',
-                text: 'هل أنت متأكد من حذف هذا المرفق؟',
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonText: 'نعم، احذف',
-                cancelButtonText: 'إلغاء',
-                confirmButtonColor: '#dc3545',
-                cancelButtonColor: '#6c757d',
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    // يمكن إضافة AJAX هنا لحذف المرفق من السيرفر
-                    button.closest('.col-md-3').remove();
-
-                    Swal.fire({
-                        icon: 'success',
-                        title: 'تم الحذف',
-                        text: 'تم حذف المرفق بنجاح',
-                        timer: 2000,
-                        showConfirmButton: false
-                    });
-                }
-            });
-        }
-
         // Family Members Management
         let familyMemberIndex = {{ isset($familyMembers) ? $familyMembers->count() : 0 }};
 
@@ -2734,18 +3490,63 @@
                             </select>
                         </div>
 
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">الحالة الصحية</label>
+                            <select name="family_members[${familyMemberIndex}][person_health_status]"
+                                    id="family_member_health_status_${familyMemberIndex}"
+                                    class="form-select">
+                                <option value="">اختر الحالة الصحية</option>
+                                @foreach($healthStatuses->where('description', '!=', 'Unknown') as $healthStatus)
+                                    <option value="{{ $healthStatus->id }}">{{ $healthStatus->description }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">المستوى التعليمي</label>
+                            <select name="family_members[${familyMemberIndex}][person_academic_degree]"
+                                    id="family_member_academic_degree_${familyMemberIndex}"
+                                    class="form-select">
+                                <option value="">اختر المستوى التعليمي</option>
+                                @foreach($academicDegrees as $academicDegree)
+                                    <option value="{{ $academicDegree->id }}">{{ $academicDegree->description }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         <div class="col-md-12 mb-3">
-                            <label class="form-label">ملاحظات (الحالة الصحية والإجتماعية)</label>
+                            <label class="form-label">وصف الحالة الصحية</label>
+                            <textarea name="family_members[${familyMemberIndex}][person_health_note]"
+                                      id="family_member_health_note_${familyMemberIndex}"
+                                      data-optional="1"
+                                      class="form-control"
+                                      rows="2"
+                                      placeholder="أدخل وصف الحالة الصحية"></textarea>
+                        </div>
+
+                        <div class="col-md-12 mb-3">
+                            <label class="form-label">ملاحظات</label>
                             <textarea name="family_members[${familyMemberIndex}][notes]"
+                                      data-optional="1"
                                       class="form-control"
                                       rows="3"
-                                      placeholder="أدخل ملاحظات (الحالة الصحية والإجتماعية)"></textarea>
+                                      placeholder="أدخل ملاحظات فرد الأسرة"></textarea>
                         </div>
+
+                        @if(($showAttachmentsSection ?? true) && ($showFamilyAttachmentsSection ?? true))
+                            <div class="col-12">
+                                <div class="family-attachment-target" data-person-key="family_${familyMemberIndex}"></div>
+                            </div>
+                        @endif
                     </div>
                 </div>
             `;
 
             container.insertAdjacentHTML('beforeend', newMemberHtml);
+            const newAttachmentTarget = container.querySelector('.family-attachment-target[data-person-key="family_' + familyMemberIndex + '"]');
+            if (newAttachmentTarget) {
+                renderUpdateAttachmentPerson(getUpdateAttachmentPerson(newAttachmentTarget.dataset.personKey), newAttachmentTarget);
+            }
             familyMemberIndex++;
         }
 
@@ -2930,12 +3731,12 @@
         }
         </script>
     @else
-        {{-- No Sponsorship Found --}}
+        {{-- لا كفالة للعرض: رسالة الحجب الفعلية من الكونترولر إن وُجدت --}}
         <div class="card card-custom p-5 text-center">
             <i class="bi bi-exclamation-circle" style="font-size: 4rem; color: #dc3545;"></i>
-            <h2 class="mt-4 mb-3">لم يتم العثور على بيانات الكفالة</h2>
+            <h2 class="mt-4 mb-3">{{ empty($error) ? 'لم يتم العثور على بيانات الكفالة' : 'الملف غير مفتوح للتحديث' }}</h2>
             <p class="text-muted mb-4">
-                عذراً، لم نتمكن من إيجاد بيانات الكفالة الخاصة بك.
+                {{ $error ?: 'عذراً، لم نتمكن من إيجاد بيانات الكفالة الخاصة بك.' }}
                 <br>
                 يرجى التواصل مع الإدارة للحصول على المساعدة.
             </p>
@@ -2975,72 +3776,16 @@
     </script>
 @endif
 
-{{-- Cropper Modal --}}
-@include('user.generalRegistration.layout.cropperHtml')
-@include('user.generalRegistration.layout.cropperStyle')
-
 <script>
 // تمرير إعداد الضغط إلى JavaScript
 window._compressAttachmentsEnabled = {{ json_encode($compressAttachments ?? true) }};
 
-// معالجة اختيار الملفات مع Cropper للصور
-function handleFileSelectWithCropper(input, docTypeId, compressEnabled) {
-    const files = Array.from(input.files);
-    
-    if (files.length === 0) return;
+// صفحة تحديث البيانات ترفض الصورة عند تعذّر فحص الوجه (قرار المالك 2026-11-30)،
+// بعكس بوابة التسجيل التي تُدخل الملف للمراجعة حتى لا يتعطل تسجيل يتيم.
+window.FACE_CHECK_FAIL_OPEN = false;
+// الرفض يعود لهذه الصفحة لتحدّث قائمة بطاقاتها، لا لحوار اختيار صورة جديد داخل المحرّك.
+window.FACE_CHECK_RETURN_ON_REJECT = true;
 
-    // نوع الوثيقة المحدد في لوحة التحكم (document / image)
-    const docFileType = (input.getAttribute('data-file-type') || '').trim();
-
-    // معالجة كل ملف
-    let processedCount = 0;
-    
-    files.forEach((file, index) => {
-        // فحص: هل الملف صورة (بما فيها HEIC)?
-        const isImage = file.type.startsWith('image/') ||
-                        file.name.toLowerCase().endsWith('.heic') ||
-                        file.name.toLowerCase().endsWith('.heif');
-
-        if (isImage) {
-            // تمرير نوع الوثيقة لأداة القص حتى لا تُعامَل الوثيقة كصورة شخصية
-            if (docFileType) {
-                file._fileType = docFileType;
-            }
-            // صورة → فتح Cropper
-            showCropperModal(file, function(croppedFile) {
-                if (croppedFile) {
-                    // استبدال الملف الأصلي بالملف المقصوص/المضغوط
-                    replaceFileInInput(input, index, croppedFile, docTypeId);
-                }
-                processedCount++;
-                if (processedCount === files.length) {
-                    previewFiles(input, docTypeId);
-                }
-            });
-        } else {
-            // فيديو/PDF → معاينة مباشرة
-            processedCount++;
-            if (processedCount === files.length) {
-                previewFiles(input, docTypeId);
-            }
-        }
-    });
-}
-
-// استبدال ملف في حقل الإدخال
-function replaceFileInInput(input, index, newFile, docTypeId) {
-    const dataTransfer = new DataTransfer();
-    
-    for (let i = 0; i < input.files.length; i++) {
-        if (i === index) {
-            dataTransfer.items.add(newFile);
-        } else {
-            dataTransfer.items.add(input.files[i]);
-        }
-    }
-    
-    input.files = dataTransfer.files;
-}
 
 // إضافة هذا السطر لتحميل Cropper.js إذا لم يكن محملاً
 document.addEventListener('DOMContentLoaded', function() {

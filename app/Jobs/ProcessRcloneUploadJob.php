@@ -43,7 +43,8 @@ class ProcessRcloneUploadJob implements ShouldQueue
         public string $associationName,
         public string $orphanName,
         public string $documentTypeName,
-        public string $extension
+        public string $extension,
+        public bool $keepLocalFile = false
     ) {}
 
     /**
@@ -114,10 +115,11 @@ class ProcessRcloneUploadJob implements ShouldQueue
             $remotePath = $result['remote_path'];
             $fileId = 'rclone_' . uniqid(); 
 
-            // Update Attachment Record
-            Attachment::where('id', $this->attachmentId)->update([
-                'file_path' => $remotePath
-            ]);
+            if (!$this->keepLocalFile) {
+                Attachment::where('id', $this->attachmentId)->update([
+                    'file_path' => $remotePath
+                ]);
+            }
 
             // Update Google Drive Upload Record
             GoogleDriveUpload::where('id', $this->googleDriveUploadId)->update([
@@ -156,8 +158,9 @@ class ProcessRcloneUploadJob implements ShouldQueue
                 Log::error("❌ Failed to broadcast UploadStatusUpdated: " . $e->getMessage());
             }
 
-            // Clean up temporary file
-            @unlink($this->finalPath);
+            if (!$this->keepLocalFile) {
+                @unlink($this->finalPath);
+            }
 
         } catch (\Exception $e) {
             Log::error("❌ Rclone async upload failed: " . $e->getMessage());

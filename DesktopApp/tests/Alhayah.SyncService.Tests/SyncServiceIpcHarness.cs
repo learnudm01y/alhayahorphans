@@ -43,7 +43,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
     private readonly SignedPermissionManifestValidator _manifestValidator;
     private readonly TestLogSink _logs;
 
-    private SyncServiceIpcHarness(string root)
+    private SyncServiceIpcHarness(string root, IEnumerable<ISyncChannel>? channels)
     {
         _root = root;
         _signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -70,7 +70,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
             Secrets,
             authentication,
             new UnavailableAdministratorBootstrapService(),
-            new SyncChannelRegistry([]),
+            new SyncChannelRegistry(channels ?? []),
             hostOptions,
             TimeProvider.System,
             _logs.CreateLogger<LocalStoreCommandHandlers>());
@@ -103,14 +103,19 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
 
     public string SettingsFilePath { get; }
 
+    /// <summary>Keeps the synthetic store directory after disposal so a second harness can simulate a service restart.</summary>
+    public bool PreserveRootOnDispose { get; set; }
+
     public IReadOnlyCollection<string> LogMessages => _logs.Messages;
 
     public TestLogSink Logs => _logs;
 
-    public static async Task<SyncServiceIpcHarness> CreateAsync()
+    public static async Task<SyncServiceIpcHarness> CreateAsync(
+        string? root = null,
+        IEnumerable<ISyncChannel>? channels = null)
     {
-        string root = Path.Combine(Path.GetTempPath(), $"Alhayah.SyncService.Tests.{Guid.NewGuid():N}");
-        SyncServiceIpcHarness harness = new(root);
+        string storeRoot = root ?? Path.Combine(Path.GetTempPath(), $"Alhayah.SyncService.Tests.{Guid.NewGuid():N}");
+        SyncServiceIpcHarness harness = new(storeRoot, channels);
         try
         {
             await harness.Store.InitializeAsync(CancellationToken.None);
@@ -183,7 +188,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
         await Host.DisposeAsync();
         _manifestValidator.Dispose();
         _signingKey.Dispose();
-        if (Directory.Exists(_root))
+        if (!PreserveRootOnDispose && Directory.Exists(_root))
         {
             Directory.Delete(_root, recursive: true);
         }
@@ -195,6 +200,10 @@ internal sealed class SyntheticSyncStore(string root) : ISyncServiceStore
     private readonly string _root = root;
     private readonly string _databasePath = Path.Combine(root, "live", "device.db");
     private readonly string _attachmentDirectory = Path.Combine(root, "live", "attachments");
+
+    public string LiveDatabasePath => _databasePath;
+
+    public string LiveAttachmentDirectory => _attachmentDirectory;
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -341,5 +350,63 @@ internal sealed class TestLogSink
             Exception? exception,
             Func<TState, Exception?, string> formatter) =>
             sink._messages.Enqueue($"{logLevel}:{eventId.Id}:{formatter(state, exception)}");
+    }
+}
+
+/// <summary>Stand-in for a sync channel so resilience scenarios run without any network listener.</summary>
+internal sealed class SyntheticSyncChannel(string sourceId) : ISyncChannel
+{
+    public string SourceId { get; } = sourceId;
+
+    public int CheckCalls { get; private set; }
+
+    public int SynchronizeCalls { get; private set; }
+
+    public Exception? CheckFault { get; set; }
+
+    public Exception? SynchronizeFault { get; set; }
+
+    public string SynchronizeStatus { get; set; } = "Pending";
+
+    public string CheckErrorCode { get; set; } = "dns_failed";
+
+    public string? FailedStage { get; set; }
+
+    public Task<ConnectionCheckResult> CheckConnectionAsync(CancellationToken cancellationToken)
+    {
+        CheckCalls++;
+        if (CheckFault is not null)
+        {
+            return Task.FromException<ConnectionCheckResult>(CheckFault);
+        }
+
+        string[] stageNames = ["DNS", "TCP", "TLS", "Auth", "Compatibility"];
+        return Task.FromResult(new ConnectionCheckResult
+        {
+            SourceId = SourceId,
+            Stages = stageNames
+                .Select(stage =>
+                {
+                    bool failed = FailedStage is null || stage == FailedStage;
+                    return new ConnectionCheckStageResult
+                    {
+                        Stage = stage,
+                        Succeeded = !failed,
+                        ErrorCode = failed ? CheckErrorCode : null
+                    };
+                })
+                .ToArray()
+        });
+    }
+
+    public Task<SynchronizeNowResult> SynchronizeNowAsync(CancellationToken cancellationToken)
+    {
+        SynchronizeCalls++;
+        if (SynchronizeFault is not null)
+        {
+            return Task.FromException<SynchronizeNowResult>(SynchronizeFault);
+        }
+
+        return Task.FromResult(new SynchronizeNowResult { SourceId = SourceId, Status = SynchronizeStatus });
     }
 }

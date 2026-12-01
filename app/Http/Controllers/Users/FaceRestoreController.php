@@ -63,7 +63,8 @@ class FaceRestoreController extends Controller
 
             // --target للصورة الشخصية فقط (400x600)، وبقية الأنواع بلا --target فيخرج بمقاسها الأصلي
             $cmd = [
-                'node',
+                // مثل FaceVerifyService: مسار node قد لا يكون مرئياً لعملية الويب
+                (string) config('face_matching.node_binary', 'node'),
                 base_path('scripts/face-restore.js'),
                 '--in', $inPath,
                 '--out', $outPath,

@@ -1,5 +1,6 @@
 using System.Windows;
 using Alhayah.Desktop.Models;
+using Alhayah.Desktop.Repositories;
 using Alhayah.Desktop.Services;
 using Alhayah.Desktop.Services.Interfaces;
 using Alhayah.Desktop.ViewModels;
@@ -80,6 +81,8 @@ public sealed class SmokeTests
         SyncServiceClient client = new();
         LocalAuthService authentication = new(client);
         ConnectionSettingsService service = new(client, authentication);
+        RegistrationRepository repository = new(client);
+        RegistrationService registration = new(repository, authentication, new AuditService(client), NullAppLogger.Instance);
         return new MainViewModel(
             ipcClient,
             new ConnectionSettingsViewModel(
@@ -88,7 +91,8 @@ public sealed class SmokeTests
                 new BackupClient(client, NullAppLogger.Instance),
                 new RestoreClient(client, NullAppLogger.Instance)),
             new ConflictReviewViewModel(
-                new ConflictReviewClient(client, authentication, NullAppLogger.Instance)));
+                new ConflictReviewClient(client, authentication, NullAppLogger.Instance)),
+            new RegistrationViewModel(registration, () => null));
     }
 
     private static void EnsureApplicationResources()

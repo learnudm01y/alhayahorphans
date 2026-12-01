@@ -665,19 +665,7 @@
                             <i class="fas fa-search me-2"></i>فحص المعيلين
                         </button>
                         <button class="btn btn-warning" id="btn-fix-all-guardians" style="display:none;">
-                            <i class="fas fa-tools me-2"></i>إصلاح الكل
-                        </button>
-                        <button class="btn btn-secondary" id="btn-fix-empty-guardians" style="display:none;">
-                            <i class="fas fa-user-slash me-2"></i>إصلاح الهويات الفارغة فقط
-                        </button>
-                        <button class="btn btn-warning" id="btn-fix-not-found-guardians" style="display:none;">
-                            <i class="fas fa-user-question me-2"></i>إصلاح هوية المعيل غير الموجودة
-                        </button>
-                        <button class="btn btn-danger" id="btn-fix-other-file-guardians" style="display:none;">
-                            <i class="fas fa-people-arrows me-2"></i>إصلاح الهويات التي تخص ملفاً آخر
-                        </button>
-                        <button class="btn btn-danger" id="btn-fix-file-mismatch-guardians" style="display:none;">
-                            <i class="fas fa-link me-2"></i>إصلاح جميع حالات تعارض ملف المعيل
+                            <i class="fas fa-tools me-2"></i>إصلاح الكل (كل الحالات)
                         </button>
                     </div>
                 </div>
@@ -692,8 +680,10 @@
                         عند تعذّر إيجاد المعيل في <code>data</code> يُبحث عن <b>هوية المكفول في جدول المتوفين</b>
                         (<code>dead_people</code>) ثم يُطابق <b>رقم ملف المتوفى</b> مع رقم الملف في <code>data</code>؛
                         فإن عُثر على معيل تتم إضافته، وإلا يتم تخطي الكفالة.
-                        زر الإصلاح يعيد ربط الكفالة بأحدث ملف للمعيل
-                        ويحدّث الهوية والاسم، وإن لم يُعثر على معيل تلقائياً سيُطلب منك إدخال هوية المعيل يدوياً.
+                        زر <b>إصلاح الكل</b> يعمل على كل الصفوف الظاهرة في الجدول بجميع حالاتها
+                        (بما فيها «لا يوجد رقم ملف معيل»، «تعارض ملف المعيل»، «هوية تخص ملفاً آخر»)
+                        ويعيد ربط الكفالة بأحدث ملف للمعيل ويحدّث الهوية والاسم.
+                        أما زر <b>إصلاح</b> في كل صف فيتيح إدخال هوية المعيل يدوياً عند تعذّر المطابقة التلقائية.
                     </div>
 
                     <div id="mg-loading" class="text-center py-10" style="display:none;">
@@ -2940,24 +2930,6 @@ $(document).ready(function() {
         $('#mg-other-file').text(data.identity_belongs_to_other_file || 0);
         $('#mg-file-missing').text(data.guardian_file_missing || 0);
 
-        if ((data.identity_belongs_to_other_file || 0) > 0) {
-            $('#btn-fix-other-file-guardians').show();
-        } else {
-            $('#btn-fix-other-file-guardians').hide();
-        }
-
-        if ((data.file_mismatch || 0) > 0) {
-            $('#btn-fix-file-mismatch-guardians').show();
-        } else {
-            $('#btn-fix-file-mismatch-guardians').hide();
-        }
-
-        if ((data.identity_not_found || 0) > 0) {
-            $('#btn-fix-not-found-guardians').show();
-        } else {
-            $('#btn-fix-not-found-guardians').hide();
-        }
-
         let html = '<div class="table-responsive"><table class="table table-hover table-striped align-middle">' +
             '<thead class="table-dark"><tr>' +
             '<th class="text-center" style="width:60px;">#</th>' +
@@ -2979,7 +2951,6 @@ $(document).ready(function() {
         $('#mg-container').html(html);
         $('#mg-stats').show();
         $('#btn-fix-all-guardians').show();
-        $('#btn-fix-empty-guardians').show();
     }
 
     function fixMissingGuardian(sponsorshipId, newIdentity, $btn, index) {
@@ -2990,6 +2961,7 @@ $(document).ready(function() {
         $.ajax({
             url: '{{ route("attachment-audit.missing-guardians.fix") }}',
             method: 'POST',
+            headers: { 'Accept': 'application/json' },
             data: { sponsorship_id: sponsorshipId, new_guardian_identity: newIdentity },
             success: function(response) {
                 if (response.success) {
@@ -3024,7 +2996,10 @@ $(document).ready(function() {
                 }
             },
             error: function(xhr) {
-                Swal.fire('خطأ', (xhr.responseJSON && xhr.responseJSON.message) || 'حدث خطأ أثناء الإصلاح', 'error');
+                const denied = xhr.status === 401 || xhr.status === 403;
+                Swal.fire('خطأ', denied
+                    ? 'لا تملك صلاحية إصلاح بيانات المعيلين (تطلب: عرض قسم إدارة الملفات أو إدارة الملفات المكررة)'
+                    : ((xhr.responseJSON && xhr.responseJSON.message) || 'حدث خطأ أثناء الإصلاح'), 'error');
                 $btn.prop('disabled', false).html(original);
             }
         });
@@ -3038,15 +3013,12 @@ $(document).ready(function() {
         $('#mg-stats').hide();
         $('#mg-empty').hide();
         $('#btn-fix-all-guardians').hide();
-        $('#btn-fix-empty-guardians').hide();
-        $('#btn-fix-other-file-guardians').hide();
-        $('#btn-fix-file-mismatch-guardians').hide();
-        $('#btn-fix-not-found-guardians').hide();
         $('#mg-container').empty();
 
         $.ajax({
             url: '{{ route("attachment-audit.missing-guardians") }}',
             method: 'GET',
+            headers: { 'Accept': 'application/json' },
             success: function(response) {
                 if (response.success) {
                     renderMissingGuardians(response.data);
@@ -3054,8 +3026,11 @@ $(document).ready(function() {
                     Swal.fire('خطأ', response.message || 'تعذر الفحص', 'error');
                 }
             },
-            error: function() {
-                Swal.fire('خطأ', 'حدث خطأ أثناء فحص بيانات المعيلين', 'error');
+            error: function(xhr) {
+                const denied = xhr.status === 401 || xhr.status === 403;
+                Swal.fire('خطأ', denied
+                    ? 'لا تملك صلاحية فحص بيانات المعيلين (تطلب: عرض قسم إدارة الملفات أو إدارة الملفات المكررة)'
+                    : 'حدث خطأ أثناء فحص بيانات المعيلين');
             },
             complete: function() {
                 resetBtnSearch($btn);
@@ -3074,28 +3049,53 @@ $(document).ready(function() {
         fixMissingGuardian(item.sponsorship_id, '', $btn, index);
     });
 
-    function runFixAllGuardians(statusFilter, count, title, confirmText, $btn, btnHtml, loadingText, note) {
+    const mgFixAllHtml = '<i class="fas fa-tools me-2"></i>إصلاح الكل (كل الحالات)';
+
+    $('#btn-fix-all-guardians').on('click', function() {
+        const $btn = $(this);
+        const ids = missingGuardiansItems.map(function(item) {
+            return item.sponsorship_id;
+        });
+
+        if (!ids.length) {
+            Swal.fire('ملاحظة', 'لا توجد صفوف في النتائج الحالية، اضغط "فحص المعيلين" أولاً', 'info');
+            return;
+        }
+
+        const breakdown = {};
+        missingGuardiansItems.forEach(function(item) {
+            const label = item.status_ar || item.status;
+            breakdown[label] = (breakdown[label] || 0) + 1;
+        });
+
+        const breakdownHtml = Object.keys(breakdown).map(function(label) {
+            return mgEscape(label) + ': <b>' + breakdown[label] + '</b>';
+        }).join(' | ');
+
         Swal.fire({
-            title: title,
-            html: 'سيتم محاولة الإصلاح التلقائي لـ <b>' + count + '</b> كفالة.' +
-                (note ? '<br><small>' + note + '</small>' : '') +
-                '<br><small>عند تعذّر إيجاد المعيل يتم تخطي الكفالة دون تعديلها.</small>',
+            title: 'إصلاح جميع بيانات المعيلين',
+            html: 'سيتم محاولة الإصلاح التلقائي للصفوف المعروضة وعددها <b>' + ids.length +
+                '</b> (وهي نفسها المرسلة للخادم):<br><small>' + breakdownHtml + '</small>' +
+                '<br><small>عند تعذّر إيجاد المعيل تُترك الكفالة كما هي، وما يحتاج إدخالاً يدوياً يُصلح من زر "إصلاح" في صفّه.</small>',
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: confirmText,
+            confirmButtonText: 'نعم، أصلح الكل',
             cancelButtonText: 'إلغاء'
         }).then(function(result) {
             if (!result.isConfirmed) return;
 
             $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-2"></span>جاري الإصلاح...');
-            $('#mg-loading-text').text(loadingText);
+            $('#mg-loading-text').text('جاري إصلاح بيانات المعيلين...');
             $('#mg-loading').show();
             $('#mg-stats').hide();
 
             $.ajax({
                 url: '{{ route("attachment-audit.missing-guardians.fix-all") }}',
                 method: 'POST',
-                data: statusFilter ? { status: statusFilter } : {},
+                headers: { 'Accept': 'application/json' },
+                contentType: 'application/json',
+                processData: false,
+                data: JSON.stringify({ sponsorship_ids: ids }),
                 success: function(response) {
                     if (response.success) {
                         let html = response.message || 'اكتمل الإصلاح';
@@ -3110,121 +3110,17 @@ $(document).ready(function() {
                     }
                 },
                 error: function(xhr) {
-                    Swal.fire('خطأ', (xhr.responseJSON && xhr.responseJSON.message) || 'حدث خطأ أثناء الإصلاح الجماعي', 'error');
+                    const denied = xhr.status === 401 || xhr.status === 403;
+                    Swal.fire('خطأ', denied
+                        ? 'لا تملك صلاحية إصلاح بيانات المعيلين (تطلب: عرض قسم إدارة الملفات أو إدارة الملفات المكررة)'
+                        : ((xhr.responseJSON && xhr.responseJSON.message) || 'حدث خطأ أثناء الإصلاح الجماعي'), 'error');
                 },
                 complete: function() {
-                    $btn.prop('disabled', false)
-                        .html(btnHtml)
-                        .show();
+                    $btn.prop('disabled', false).html(mgFixAllHtml);
                     $('#mg-loading').hide();
                 }
             });
         });
-    }
-
-    $('#btn-fix-all-guardians').on('click', function() {
-        const $btn = $(this);
-
-        runFixAllGuardians(
-            '',
-            missingGuardiansItems.length,
-            'إصلاح جميع بيانات المعيلين',
-            'نعم، أصلح الكل',
-            $btn,
-            '<i class="fas fa-tools me-2"></i>إصلاح الكل',
-            'جاري إصلاح بيانات المعيلين...'
-        );
-    });
-
-    $('#btn-fix-other-file-guardians').on('click', function() {
-        const $btn = $(this);
-        const otherFileCount = missingGuardiansItems.filter(function(item) {
-            return item.status === 'identity_belongs_to_other_file';
-        }).length;
-
-        if (!otherFileCount) {
-            Swal.fire('ملاحظة', 'لا توجد كفالات بهوية معيل تخص ملفاً آخر في النتائج الحالية', 'info');
-            return;
-        }
-
-        runFixAllGuardians(
-            'identity_belongs_to_other_file',
-            otherFileCount,
-            'إصلاح الهويات التي تخص ملفاً آخر',
-            'نعم، أصلحها',
-            $btn,
-            '<i class="fas fa-people-arrows me-2"></i>إصلاح الهويات التي تخص ملفاً آخر',
-            'جاري إصلاح الهويات التي تخص ملفاً آخر...'
-        );
-    });
-
-    $('#btn-fix-not-found-guardians').on('click', function() {
-        const $btn = $(this);
-        const notFoundCount = missingGuardiansItems.filter(function(item) {
-            return item.status === 'identity_not_found';
-        }).length;
-
-        if (!notFoundCount) {
-            Swal.fire('ملاحظة', 'لا توجد كفالات بهوية معيل غير موجودة في النتائج الحالية', 'info');
-            return;
-        }
-
-        runFixAllGuardians(
-            'identity_not_found',
-            notFoundCount,
-            'إصلاح هويات المعيل غير الموجودة',
-            'نعم، أصلحها',
-            $btn,
-            '<i class="fas fa-user-question me-2"></i>إصلاح هوية المعيل غير الموجودة',
-            'جاري إصلاح هويات المعيل غير الموجودة...',
-            'سيتم البحث عن المكفول بهويته في جدول المتوفين، ثم مطابقة رقم ملف المتوفى مع جدول المعيلين وإضافة المعيل إن وُجد، وإلا تُتخطى الكفالة.'
-        );
-    });
-
-    $('#btn-fix-file-mismatch-guardians').on('click', function() {
-        const $btn = $(this);
-        const mismatchCount = missingGuardiansItems.filter(function(item) {
-            return item.status === 'file_mismatch';
-        }).length;
-
-        if (!mismatchCount) {
-            Swal.fire('ملاحظة', 'لا توجد كفالات بتعارض ملف المعيل في النتائج الحالية', 'info');
-            return;
-        }
-
-        runFixAllGuardians(
-            'file_mismatch',
-            mismatchCount,
-            'إصلاح تعارض ملف المعيل',
-            'نعم، أصلحها',
-            $btn,
-            '<i class="fas fa-link me-2"></i>إصلاح جميع حالات تعارض ملف المعيل',
-            'جاري إصلاح تعارض ملف المعيل...',
-            'سيتم ربط كل كفالة بملف المعيل المسجّل في سجل الأسرة (re_people) وتحديث الهوية والاسم من جدول المعيلين.'
-        );
-    });
-
-    $('#btn-fix-empty-guardians').on('click', function() {
-        const $btn = $(this);
-        const emptyCount = missingGuardiansItems.filter(function(item) {
-            return item.status === 'empty_identity';
-        }).length;
-
-        if (!emptyCount) {
-            Swal.fire('ملاحظة', 'لا توجد كفالات بهوية معيل فارغة في النتائج الحالية', 'info');
-            return;
-        }
-
-        runFixAllGuardians(
-            'empty_identity',
-            emptyCount,
-            'إصلاح الهويات الفارغة فقط',
-            'نعم، أصلح الفارغات',
-            $btn,
-            '<i class="fas fa-user-slash me-2"></i>إصلاح الهويات الفارغة فقط',
-            'جاري إصلاح الهويات الفارغة...',
-            'سيتم البحث عن المكفول بهويته في جدول المتوفين، ثم مطابقة رقم ملف المتوفى مع جدول المعيلين وتعبئة هوية المعيل واسمه إن وُجد، وإلا تُتخطى الكفالة.'
-        );
     });
 
 });

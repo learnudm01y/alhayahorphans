@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "32Rl+80gO38=",
+  "success": true,
+  "projectFilePath": "E:\\laragon\\www\\alhayahorphans55\\DesktopApp\\src\\Alhayah.Desktop\\Alhayah.Desktop.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\mfarr\\.nuget\\packages\\microsoft.extensions.dependencyinjection\\10.0.0\\microsoft.extensions.dependencyinjection.10.0.0.nupkg.sha512",
+    "C:\\Users\\mfarr\\.nuget\\packages\\microsoft.extensions.dependencyinjection.abstractions\\10.0.0\\microsoft.extensions.dependencyinjection.abstractions.10.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}

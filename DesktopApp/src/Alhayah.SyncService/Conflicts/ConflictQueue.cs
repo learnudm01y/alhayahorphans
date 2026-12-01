@@ -124,7 +124,10 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             }
 
             if (string.Equals(snapshot.RemoteRowVersion, request.RemoteRowVersion, StringComparison.Ordinal) &&
-                string.Equals(snapshot.RemotePayloadJson, request.RemotePayloadJson, StringComparison.Ordinal))
+                string.Equals(snapshot.RemotePayloadJson, request.RemotePayloadJson, StringComparison.Ordinal) &&
+                string.Equals(snapshot.RemoteCanonicalId, request.RemoteCanonicalId, StringComparison.Ordinal) &&
+                snapshot.RemoteDeletedAtUtc == request.RemoteDeletedAtUtc &&
+                string.Equals(snapshot.RemoteDeletedByDeviceId, request.RemoteDeletedByDeviceId, StringComparison.Ordinal))
             {
                 await HoldPendingOperationsAsync(context, sourceId, request, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
@@ -291,7 +294,7 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 return new ConflictResolutionResponse
                 {
                     ConflictId = request.ConflictId,
-                    Status = repeatedConflict.Status,
+                    Status = repeated.Status == "Rejected" ? "Rejected" : repeatedConflict.Status,
                     ResolutionOperationId = repeated.OperationId,
                     ConflictVersion = ReadSnapshot(repeatedConflict).ConflictVersion
                 };
@@ -342,23 +345,24 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 throw new InvalidOperationException("Another conflict for this entity already has a pending decision.");
             }
 
-            if (decision == "rejected")
-            {
-                conflict.Status = "Rejected";
-                conflict.ResolvedAtUtc = now;
-                conflict.ResolvedByUserId = userId;
-                AddAudit(context, conflict, operationId, deviceId, userId, manifestVersion, "Rejected", now);
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return new ConflictResolutionResponse { ConflictId = conflict.Id, Status = conflict.Status, ConflictVersion = snapshot.ConflictVersion };
-            }
-
-            if (decision is not ("server" or "local" or "selected-fields"))
+            if (decision is not ("rejected" or "server" or "local" or "selected-fields"))
             {
                 throw new ArgumentException("The conflict decision is invalid.", nameof(request));
             }
 
-            if (decision == "selected-fields")
+            if (decision == "rejected")
+            {
+                List<OutboxOperation> heldOperations = await context.OutboxOperations
+                    .Where(item => item.SourceId == conflict.SourceId && item.EntityType == conflict.EntityType &&
+                        item.ClientUuid == conflict.ClientUuid && item.Status == "Held" &&
+                        item.OperationType != "ConflictResolution")
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                foreach (OutboxOperation heldOperation in heldOperations)
+                {
+                    heldOperation.Status = "Rejected";
+                }
+            }
+            else if (decision == "selected-fields")
             {
                 if (selected.Length == 0 || selected.Any(field => !snapshot.Patches.Any(patch =>
                         string.Equals(patch.FieldName, field, StringComparison.Ordinal) &&
@@ -377,10 +381,12 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 }
 
                 entity.PayloadJson = local.ToJsonString();
+                entity.SearchTextNormalized = NormalizePayloadSearchText(entity.PayloadJson);
             }
             else if (decision == "server")
             {
                 entity.PayloadJson = snapshot.RemotePayloadJson;
+                entity.SearchTextNormalized = NormalizePayloadSearchText(entity.PayloadJson);
                 entity.DeletedAtUtc = snapshot.RemoteDeletedAtUtc;
                 entity.DeletedByDeviceId = snapshot.RemoteDeletedByDeviceId;
                 entity.RowVersion = snapshot.RemoteRowVersion ?? Guid.NewGuid().ToString("N");
@@ -389,6 +395,9 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 {
                     EnsureCanonicalIdentity(entity.CanonicalId, snapshot.RemoteCanonicalId);
                     entity.CanonicalId = snapshot.RemoteCanonicalId;
+                    await ApplyCanonicalIdentityAsync(
+                        context, entity, snapshot.RemoteCanonicalId,
+                        snapshot.RemoteOccurredAtUtc ?? now, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -443,7 +452,7 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 ClientUuid = entity.ClientUuid,
                 OperationType = "ConflictResolution",
                 EnvelopeJson = envelopeJson,
-                Status = "Pending",
+                Status = decision == "rejected" ? "Rejected" : "Pending",
                 CreatedAtUtc = now
             });
             context.LocalChangeLog.Add(new LocalChangeLogEntry
@@ -458,10 +467,11 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 DeviceId = deviceId,
                 OccurredAtUtc = now
             });
-            AddAudit(context, conflict, operationId, deviceId, userId, manifestVersion, "Committed", now);
-            conflict.Status = "PendingResolution";
+            AddAudit(context, conflict, operationId, deviceId, userId, manifestVersion,
+                decision == "rejected" ? "Rejected" : "Committed", now);
+            conflict.Status = decision == "rejected" ? "Rejected" : "PendingResolution";
             conflict.ResolvedByUserId = userId;
-            conflict.ResolvedAtUtc = null;
+            conflict.ResolvedAtUtc = decision == "rejected" ? now : null;
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new ConflictResolutionResponse
@@ -544,7 +554,6 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
     public async Task RejectAsync(
         LocalStoreDbContext context,
         Guid operationId,
-        DateTimeOffset rejectedAtUtc,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -558,27 +567,11 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         ConflictResolutionDispatch dispatch = ReadDispatch(operation);
         SyncConflict? conflict = await context.SyncConflicts
             .SingleOrDefaultAsync(item => item.Id == dispatch.ConflictId, cancellationToken);
-        SyncEnvelope resolutionEnvelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-            ?? throw new JsonException("The conflict resolution envelope is empty.");
         operation.Status = "Rejected";
-        if (conflict is not null)
-        {
-            List<OutboxOperation> heldOperations = await context.OutboxOperations
-                .Where(item => item.SourceId == conflict.SourceId && item.EntityType == conflict.EntityType &&
-                    item.ClientUuid == conflict.ClientUuid && item.Status == "Held")
-                .ToListAsync(cancellationToken);
-            foreach (OutboxOperation heldOperation in heldOperations)
-            {
-                heldOperation.Status = heldOperation.CreatedAtUtc <= resolutionEnvelope.OccurredAtUtc
-                    ? "Rejected"
-                    : "Pending";
-            }
-        }
-
         if (conflict is not null && conflict.Status == "PendingResolution")
         {
-            conflict.Status = "Rejected";
-            conflict.ResolvedAtUtc = rejectedAtUtc;
+            conflict.Status = "PendingReview";
+            conflict.ResolvedAtUtc = null;
         }
 
         await context.SaveChangesAsync(cancellationToken);
@@ -630,6 +623,50 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             ?? throw new JsonException("The outbox envelope is empty.");
         return TryReadDispatch(envelope)
             ?? throw new JsonException("The outbox operation is not a conflict resolution.");
+    }
+
+    private static async Task ApplyCanonicalIdentityAsync(
+        LocalStoreDbContext context,
+        CachedEntity entity,
+        string canonicalId,
+        DateTimeOffset resolvedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ClientIdentityMappingEntity? mapping = await context.ClientIdentityMap
+            .SingleOrDefaultAsync(item => item.ClientUuid == entity.ClientUuid, cancellationToken)
+            .ConfigureAwait(false);
+        if (mapping is null)
+        {
+            context.ClientIdentityMap.Add(new ClientIdentityMappingEntity
+            {
+                ClientUuid = entity.ClientUuid,
+                EntityType = entity.EntityType,
+                CanonicalId = canonicalId,
+                CreatedAtUtc = entity.CreatedAtUtc,
+                ResolvedAtUtc = resolvedAtUtc
+            });
+            return;
+        }
+
+        if (!string.Equals(mapping.EntityType, entity.EntityType, StringComparison.Ordinal))
+        {
+            throw new DbUpdateConcurrencyException("The client identity mapping is stale.");
+        }
+
+        EnsureCanonicalIdentity(mapping.CanonicalId, canonicalId);
+        mapping.CanonicalId = canonicalId;
+        mapping.ResolvedAtUtc ??= resolvedAtUtc;
+    }
+
+    private static string NormalizePayloadSearchText(string payloadJson)
+    {
+        JsonObject payload = JsonNode.Parse(payloadJson) as JsonObject
+            ?? throw new JsonException("The conflict payload must be a JSON object.");
+        return string.Join(" ", payload.Select(property => property.Value)
+                .OfType<JsonValue>()
+                .Where(value => value.TryGetValue<string>(out _))
+                .Select(value => value.GetValue<string>()))
+            .Trim().ToUpperInvariant();
     }
 
     private static void AddAudit(

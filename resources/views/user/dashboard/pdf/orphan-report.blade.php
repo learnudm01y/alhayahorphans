@@ -199,6 +199,14 @@
     };
 
     $familyMembersVisible = $visible_fields['field_family_members_section'] ?? true;
+
+    $attachmentsVisible = $visible_fields['field_attachments_section'] ?? true;
+    $attachmentSectionColors = [
+        'معلومات المكفول الأساسية' => 'header-blue',
+        'معلومات المعيل التفصيلية' => 'header-pink',
+        'معلومات الوالدين المتوفين' => 'header-black',
+        'أفراد الأسرة' => 'header-gray',
+    ];
     $hasOrphanPhoto = !empty($orphan_photo)
         && !empty($orphan_photo['file_exists'])
         && !empty($orphan_photo['is_image']);
@@ -454,6 +462,16 @@
             color: #888;
             font-size: 8.5pt;
         }
+        .attachment-block {
+            margin-bottom: 3px;
+        }
+        .attachment-person {
+            color: #2878a5;
+            font-weight: bold;
+        }
+        .attachment-missing {
+            color: #b00020;
+        }
         .ltr {
             direction: ltr;
             unicode-bidi: embed;
@@ -596,6 +614,49 @@
         @else
             <div class="empty-members">لا يوجد أفراد أسرة مسجلين</div>
         @endif
+    </section>
+    @endif
+
+    @if($attachmentsVisible && !empty($attachment_sections))
+    <section class="report-section">
+        <h2 class="section-title header-dark">المرفقات والوثائق</h2>
+        @foreach($attachment_sections as $attachmentSection)
+            <div class="attachment-block">
+                <div class="family-block-title {{ $attachmentSectionColors[$attachmentSection['title']] ?? 'header-gray' }}">{{ $attachmentSection['title'] }}</div>
+                <table class="members-table">
+                    <colgroup>
+                        <col style="width:5%;">
+                        <col style="width:43%;">
+                        <col style="width:34%;">
+                        <col style="width:18%;">
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th>م</th>
+                            <th>نوع الوثيقة — اسم الشخص</th>
+                            <th>اسم الملف</th>
+                            <th>تاريخ الإضافة</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($attachmentSection['items'] as $attachment)
+                            <tr>
+                                <td>{{ $loop->iteration }}</td>
+                                <td>
+                                    {{ $attachment['document_type'] ?: 'وثيقة' }}
+                                    <span class="attachment-person">— {{ $attachment['person_name'] ?: 'غير محدد' }}</span>
+                                    @empty($attachment['file_exists'])
+                                        <span class="attachment-missing">(الملف غير متاح)</span>
+                                    @endempty
+                                </td>
+                                <td><span class="ltr">{{ $attachment['file_name'] }}</span></td>
+                                <td><span class="ltr">{{ $attachment['created_at'] }}</span></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endforeach
     </section>
     @endif
 </body>

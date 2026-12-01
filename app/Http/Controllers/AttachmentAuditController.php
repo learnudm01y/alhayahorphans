@@ -684,36 +684,49 @@ class AttachmentAuditController extends Controller
     }
 
     /**
-     * إصلاح بيانات المعيلين لجميع الكفالات المتأثرة دفعة واحدة
-     * (مع إمكانية التحديد بحالة معينة عبر الحقل status: empty_identity أو identity_not_found)
+     * إصلاح بيانات المعيلين دفعة واحدة
+     * نطاق العمل = قائمة sponsorship_ids المرسلة من الجدول المعروض، أو كل نتائج الفحص إن لم تُرسل قائمة
      */
     public function fixAllGuardians(Request $request)
     {
         try {
-            $statusFilter = trim((string) $request->input('status', ''));
+            $request->validate([
+                'sponsorship_ids' => 'nullable|array',
+                'sponsorship_ids.*' => 'integer',
+            ]);
+
             $missing = $this->auditService->findMissingGuardians();
 
             $items = $missing['items'] ?? [];
+            $requestedIds = array_values(array_unique(array_map(
+                'intval',
+                (array) $request->input('sponsorship_ids', [])
+            )));
+            $dropped = 0;
 
-            if ($statusFilter !== '') {
+            if (!empty($requestedIds)) {
                 $items = array_values(array_filter(
                     $items,
-                    fn($item) => ($item['status'] ?? '') === $statusFilter
+                    fn($item) => in_array((int) ($item['sponsorship_id'] ?? 0), $requestedIds, true)
                 ));
-            } else {
-                // الإبقاء على نطاق "إصلاح الكل" السابق دون توسيعه لحالات المطابقة الجديدة
-                // (حالات المطابقة تُصلح فردياً إلى حين إضافة منطق إصلاح خاص بها)
-                $items = array_values(array_filter(
-                    $items,
-                    fn($item) => in_array($item['status'] ?? '', ['empty_identity', 'identity_not_found'], true)
-                ));
+                $dropped = max(0, count($requestedIds) - count($items));
             }
 
             if (empty($items)) {
                 return response()->json([
                     'success' => true,
-                    'message' => 'لا توجد كفالات تحتاج إلى إصلاح',
-                    'data' => ['fixed' => 0, 'needs_manual' => 0, 'skipped' => 0, 'failed' => 0, 'manual_items' => []],
+                    'message' => $dropped > 0
+                        ? "لم تعد الكفالات المرسلة (${dropped}) تحتاج إلى إصلاح في الفحص الحالي"
+                        : 'لا توجد كفالات تحتاج إلى إصلاح',
+                    'data' => [
+                        'attempted' => 0,
+                        'dropped' => $dropped,
+                        'fixed' => 0,
+                        'needs_manual' => 0,
+                        'skipped' => 0,
+                        'failed' => 0,
+                        'manual_items' => [],
+                    ],
                 ]);
             }
 
@@ -731,8 +744,8 @@ class AttachmentAuditController extends Controller
                     continue;
                 }
 
-                // في حالة "تعارض ملف المعيل" نربط بملف المعيل المسجّل في سجل الأسرة (re_people)
-                // وفي حالة "هوية غير موجودة" نستخدمه كأفضلية أولى مع الرجوع للمنطق السابق عند تعذره
+                // "تعارض ملف المعيل" يُربط حتماً بملف سجل الأسرة، و"هوية غير موجودة"/"هوية فارغة" يفضّله مع الرجوع لمنطق المطابقة الآخر.
+                // أما "هوية تخص ملفاً آخر" و"بلا رقم ملف معيل" فتمرّ بلا ملف مفضّل لتُحلّ من هوية المعيل نفسها داخل attemptGuardianFix.
                 $itemStatus = $item['status'] ?? '';
                 $rePeopleGuardianFile = trim((string) ($item['orphan_re_people_guardian_file'] ?? ''));
 
@@ -760,7 +773,7 @@ class AttachmentAuditController extends Controller
                 }
             }
 
-            $message = "تم الإصلاح: {$fixed} | يحتاج إدخالاً يدوياً: {$needsManual}";
+            $message = "المعالَج: " . count($items) . " | تم الإصلاح: {$fixed} | يحتاج إدخالاً يدوياً: {$needsManual}";
 
             if ($skipped > 0) {
                 $message .= " | تم التخطي: {$skipped}";
@@ -770,10 +783,16 @@ class AttachmentAuditController extends Controller
                 $message .= " | فشل: {$failed}";
             }
 
+            if ($dropped > 0) {
+                $message .= " | لم تظهر في الفحص الحالي: {$dropped}";
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => $message,
                 'data' => [
+                    'attempted' => count($items),
+                    'dropped' => $dropped,
                     'fixed' => $fixed,
                     'needs_manual' => $needsManual,
                     'skipped' => $skipped,

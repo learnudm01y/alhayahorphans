@@ -209,8 +209,18 @@
 
         document.addEventListener('DOMContentLoaded', function() {
 
+            // معرّف لكل رفعة: الخادم يبني به اسماً مؤقتاً فريداً. نافذة استكمال
+            // الرفع قبل الحفظ تُطلق كل المهام في نفس الميلي ثانية، فاسم الملف
+            // وحده (أو مع Date.now()) كان يجعل رفعتين تتقاطعان على نفس الملف المؤقت.
+            function makeUploadUid() {
+                if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                    return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+                }
+                return String(Date.now()) + Math.random().toString(36).slice(2, 10);
+            }
+
             // دالة رفع الملف بنظام الأجزاء (Chunks) مع إعادة المحاولة
-            window.uploadFileInChunks = async function(file, fileIdNumber, onProgress) {
+            window.uploadFileInChunks = async function(file, fileIdNumber, onProgress, uploadUid) {
                 const chunkSize = 1024 * 1024; // 1 ميغابايت
                 const totalChunks = Math.ceil(file.size / chunkSize);
                 const safeName = file.name ? file.name.replace(/[^a-zA-Z0-9.-]/g, '_') : 'file';
@@ -226,6 +236,9 @@
                     chunkFormData.append('chunk', chunk);
                     chunkFormData.append('file_name', fileName);
                     chunkFormData.append('file_id_number', fileIdNumber);
+                    if (uploadUid) {
+                        chunkFormData.append('upload_uid', uploadUid);
+                    }
                     chunkFormData.append('chunk_index', i);
                     chunkFormData.append('total_chunks', totalChunks);
 
@@ -241,12 +254,15 @@
                             });
                             if (!response.ok) {
                                 let serverMsg = '';
-                                try { serverMsg = (await response.clone().json()).error || ''; } catch (_) {}
+                                try {
+                                    const body = await response.clone().json();
+                                    serverMsg = body.error || body.message || '';
+                                } catch (_) {}
                                 const err = new Error(serverMsg || ('فشل الرفع، رمز الخطأ: ' + response.status));
                                 if (response.status === 419) {
                                     err.message = 'انتهت صلاحية الجلسة. حدّث الصفحة ثم أعد المحاولة.';
                                     err.noRetry = true;
-                                } else if (response.status === 400 || response.status === 422) {
+                                } else if (response.status === 400 || response.status === 413 || response.status === 422) {
                                     // رفض قاطع من الخادم (بيانات/نوع/حجم) — تكرار المحاولة لن يفيد
                                     err.noRetry = true;
                                 }
@@ -511,6 +527,9 @@
                     currentFileId = idInput.value;
                 }
 
+                // معرّف ثابت للمهمة: إعادة المحاولة تُستأنف على نفس الاسم المؤقت
+                task.uploadUid = task.uploadUid || makeUploadUid();
+
                 window.renderAttachmentTasksUI(personKey);
 
                 // تأخير بسيط لإعطاء الواجهة فرصة للتحديث قبل الرفع
@@ -518,7 +537,7 @@
                     window.uploadFileInChunks(task.processedFile, currentFileId, (progress) => {
                         task.uploadProgress = progress;
                         window.renderAttachmentTasksUI(personKey);
-                    }).then(tempPath => {
+                    }, task.uploadUid).then(tempPath => {
                         task.uploadStatus = 'done';
                         task.tempPath = tempPath;
                         window.renderAttachmentTasksUI(personKey);
@@ -824,11 +843,12 @@
                         return;
                     }
 
-                    // إعداد مؤقت محسن مع تتبع أفضل
-                    const timeoutMs = 120000; // دقيقتان
+                    // مهلة الأداة نفسها 300 ثانية، فأي أقل منها يقصف حواراً صالحاً
+                    // ويترك النتيجة تُرمى بعد finished (كانت دقيقتان هنا).
+                    const timeoutMs = 300000;
                     task.timer = setTimeout(() => {
                         console.error('[processAttachment] انتهى الوقت المحدد لمعالجة الصورة:', id, task.originalFile.name);
-                        updateAttachmentTaskStatus(id, 'failed', null, 'انتهى الوقت المحدد لمعالجة الصورة (دقيقتان). يرجى المحاولة مرة أخرى.');
+                        updateAttachmentTaskStatus(id, 'failed', null, 'انتهى الوقت المحدد لمعالجة الصورة (خمس دقائق). يرجى المحاولة مرة أخرى.');
                         hideProcessingAlert(); // إغلاق التنبيه عند انتهاء المهلة
 
                         if (window.ErrorTracker && window.ErrorTracker.log) {
@@ -904,7 +924,7 @@
                 return attachmentProcessingChain;
             };
 
-            function showCropperModalPromise(file, timeoutMs = 120000, fileType = 'image') {
+            function showCropperModalPromise(file, timeoutMs = 300000, fileType = 'image') {
                 return new Promise((resolve, reject) => {
                     let finished = false;
                     let cropperStarted = false;
@@ -1015,7 +1035,9 @@
                                     if (window.ErrorTracker && window.ErrorTracker.log) {
                                         window.ErrorTracker.log('error', 'cropper-callback-error', error, { file: file.name });
                                     }
-                                    reject(error instanceof Error ? error : new Error(String(error)));
+                                    // '__cancel__' رمز داخلي من الأداة، فلا يصلح نصاً لصاحب البوابة
+                                    const friendly = error === '__cancel__' ? 'تم إلغاء القص' : error;
+                                    reject(friendly instanceof Error ? friendly : new Error(String(friendly)));
                                     return;
                                 }
 

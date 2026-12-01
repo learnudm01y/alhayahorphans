@@ -550,7 +550,7 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
                     {
                         await using LocalStoreDbContext context = _store.CreateContext();
                         await new ConflictQueue(_timeProvider).RejectAsync(
-                            context, delivery.OperationId, _timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                            context, delivery.OperationId, cancellationToken).ConfigureAwait(false);
                         pending = true;
                     }
                 }

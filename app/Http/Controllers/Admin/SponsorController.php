@@ -458,6 +458,11 @@ class SponsorController extends Controller
             $allDbColumns = array_column($fieldsConfig, 'db_column');
             $sectionDbColumns = array_column($sectionFields, 'db_column');
             $settingsTable = (new \App\Models\SponsorFieldSetting())->getTable();
+            // أعمدة التحكم بالأقسام قد تتأخر عن الترحيل في قاعدة الإنتاج
+            $sectionDbColumns = array_values(array_intersect(
+                $sectionDbColumns,
+                Schema::getColumnListing($settingsTable)
+            ));
             $hasDataRelationshipColumn = Schema::hasColumn($settingsTable, 'field_data_relationship');
             $hasLegacyRelationshipColumn = Schema::hasColumn($settingsTable, 'field_relationship');
             $legacyUnmanagedColumns = [

@@ -74,6 +74,17 @@
             <small class="text-muted">أدخل رقم الجوال بهذا الشكل: 0599905588</small>
         </div>
         <div class="col-md-4">
+            <label class="form-label">المؤهل العلمي الوصي (المعيل) <span class="text-primary">(اختياري)</span></label>
+            <select name="data_academic_qualification" class="form-select">
+                <option value="">اختر المؤهل</option>
+                @foreach ($academic_qualification->where('description', '!=', 'Unknown') as $qualification)
+                    <option value="{{ $qualification->id }}" @selected(old('data_academic_qualification') == $qualification->id)>
+                        {{ $qualification->description }}
+                    </option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-md-4">
             <label class="form-label">الحالة الاجتماعية الوصي (المعيل) <span class="text-danger">*</span></label>
             <select name="data_marital_status" class="form-select">
                 <option value="">اختر الحالة</option>

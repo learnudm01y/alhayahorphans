@@ -116,12 +116,15 @@ public sealed class OutboxProcessor
 
                     if (!confirmed)
                     {
-                        await RecordFailureAsync(operation.OperationId, attemptCount, now, cancellationToken).ConfigureAwait(false);
+                        bool remainsPending = await RecordFailureAsync(
+                            operation.OperationId, attemptCount, now, cancellationToken).ConfigureAwait(false);
+                        int remainingCount = operations.Count - index;
                         return new OutboxPassResult
                         {
                             SentCount = sentCount,
-                            PendingCount = operations.Count - index,
-                            NextRetryAtUtc = now + _retryPolicy.GetDelay(attemptCount)
+                            PendingCount = remainsPending ? remainingCount : 0,
+                            DeferredCount = remainsPending ? 0 : remainingCount,
+                            NextRetryAtUtc = remainsPending ? now + _retryPolicy.GetDelay(attemptCount) : null
                         };
                     }
 
@@ -147,8 +150,7 @@ public sealed class OutboxProcessor
                 {
                     await using LocalStoreDbContext context = _store.CreateContext();
                     await new ConflictQueue(_timeProvider).RejectAsync(
-                        context, operation.OperationId,
-                        _timeProvider.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+                        context, operation.OperationId, CancellationToken.None).ConfigureAwait(false);
                     continue;
                 }
                 catch (Exception exception) when (IsRetryableOrPersistenceFailure(exception))
@@ -161,7 +163,6 @@ public sealed class OutboxProcessor
                         CancellationToken.None).ConfigureAwait(false);
                     if (!remainsPending)
                     {
-                        sentCount++;
                         continue;
                     }
 

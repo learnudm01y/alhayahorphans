@@ -41,7 +41,8 @@ public sealed class SafeMergeService
         IReadOnlyList<FieldPatch> localPatches,
         bool remoteDeleted = false,
         string? localCanonicalId = null,
-        string? remoteCanonicalId = null)
+        string? remoteCanonicalId = null,
+        bool localDeleted = false)
     {
         JsonObject basePayload = ParseObject(basePayloadJson);
         JsonObject localPayload = ParseObject(localPayloadJson);
@@ -89,8 +90,15 @@ public sealed class SafeMergeService
                 : new SafeMergeResult("{}", ConflictClass.RemoteOnly, [], false);
         }
 
+        if (localDeleted)
+        {
+            return Hold(localPayloadJson, ConflictClass.DeleteAgainstUpdate, [.. patches.Values]);
+        }
+
         List<FieldPatch> changed = [];
         ConflictClass classification = ConflictClass.None;
+        bool shouldHold = false;
+        JsonObject mergedPayload = (JsonObject)localPayload.DeepClone();
         foreach (FieldPatch patch in patches.Values)
         {
             ConflictClass fieldClass = ConflictClassifier.Classify(patch);
@@ -103,14 +111,17 @@ public sealed class SafeMergeService
             classification = Combine(classification, fieldClass);
             if (fieldClass is ConflictClass.CriticalField or ConflictClass.ConcurrentField)
             {
-                return Hold(localPayloadJson, classification, changed);
+                shouldHold = true;
+                continue;
             }
 
             JsonObject target = fieldClass == ConflictClass.LocalOnly ? localPayload : remotePayload;
-            localPayload[patch.FieldName] = target[patch.FieldName]?.DeepClone();
+            mergedPayload[patch.FieldName] = target[patch.FieldName]?.DeepClone();
         }
 
-        return new SafeMergeResult(localPayload.ToJsonString(), classification, changed, false);
+        return shouldHold
+            ? Hold(localPayloadJson, classification, changed)
+            : new SafeMergeResult(mergedPayload.ToJsonString(), classification, changed, false);
     }
 
     public async Task<bool> ApplyRemoteAsync(
@@ -146,7 +157,7 @@ public sealed class SafeMergeService
         if (localCreated)
         {
             basePayload = new JsonObject();
-            foreach (JsonProperty property in localPayload)
+            foreach (KeyValuePair<string, JsonNode?> property in localPayload)
             {
                 accumulated[property.Key] = new FieldPatch
                 {
@@ -181,12 +192,6 @@ public sealed class SafeMergeService
         }
 
         bool remoteDeleted = string.Equals(change.Operation, "delete", StringComparison.OrdinalIgnoreCase);
-        if (locallyDeleted && !remoteDeleted)
-        {
-            return await HoldRemoteAsync(context, sourceId, change, cached, localOperations, envelopes,
-                ConflictClass.DeleteAgainstUpdate, [.. accumulated.Values], cancellationToken).ConfigureAwait(false);
-        }
-
         SafeMergeResult result = Merge(
             basePayload.ToJsonString(),
             cached.PayloadJson,
@@ -194,10 +199,11 @@ public sealed class SafeMergeService
             [.. accumulated.Values],
             remoteDeleted,
             cached.CanonicalId,
-            change.CanonicalId);
+            change.CanonicalId,
+            locallyDeleted);
         if (result.ShouldHold || hasHeldOperations)
         {
-            return await HoldRemoteAsync(context, sourceId, change, cached, localOperations, envelopes,
+            return await HoldRemoteAsync(context, sourceId, change, localOperations, envelopes,
                 result.ShouldHold ? result.Classification : ConflictClass.ConcurrentField,
                 result.Patches, cancellationToken).ConfigureAwait(false);
         }
@@ -245,7 +251,6 @@ public sealed class SafeMergeService
         LocalStoreDbContext context,
         string sourceId,
         RemoteChange change,
-        CachedEntity cached,
         IReadOnlyList<OutboxOperation> localOperations,
         IReadOnlyList<SyncEnvelope> envelopes,
         ConflictClass classification,
