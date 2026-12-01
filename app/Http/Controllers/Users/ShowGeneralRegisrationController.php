@@ -624,7 +624,8 @@ class ShowGeneralRegisrationController extends Controller
         $fieldSettings = \App\Models\SponsorFieldSetting::where('sponsor_id', $sponsorship->sponsor_id)->first();
 
         $buckets = $this->groupDocumentTypesByScope(
-            $this->getEnabledDocumentTypes($sponsorship->sponsor_id)
+            $this->getEnabledDocumentTypes($sponsorship->sponsor_id),
+            $sponsorship->sponsor_id
         );
         $visibleDocuments = array_reduce($buckets, function ($count, $scopeDocuments) {
             return $count + count($scopeDocuments);
@@ -979,7 +980,7 @@ $groupedFields = $sorted;
         }
 
         // 🆕 خريطة الوثائق لكل نطاق (تُوزَّع على أقسام الصفحة لا في بطاقة واحدة)
-        $attachmentDocTypes = $this->groupDocumentTypesByScope($documentTypes);
+        $attachmentDocTypes = $this->groupDocumentTypesByScope($documentTypes, $sponsorId);
         $attachmentDocTypesPayload = $this->updateAttachmentDocTypesPayload($attachmentDocTypes);
 
         // لا بطاقة مرفق واحدة ظاهرة = لا معنى لعنوان قسم بلا خانة رفع
@@ -4428,19 +4429,65 @@ $groupedFields = $sorted;
      * وأفراد الأسرة فمن أعمدة التوزيع في admin/DocumentType_name لكل الوثائق —
      * لا تُقيَّد بقائمة مستندات الجمعية ولا بأي مفتاح إظهار آخر.
      */
-    private function groupDocumentTypesByScope($documentTypes): array
+    private function groupDocumentTypesByScope($documentTypes, $sponsorId = null): array
     {
         $usable = collect($documentTypes)
             ->filter(fn ($documentType) => (string) $documentType->description !== 'Unknown')
             ->sortBy('id')
             ->values();
 
+        // مفاتيح «مرفقات المعيل/الأفراد/المتوفين»: النطاق المطفي لا يُرجع وثيقة،
+        // فتسقط بطاقته من الواجهة ومن مطالبة الحفظ ومن مسار الرفع معاً.
+        $toggles = $this->attachmentSectionToggles($sponsorId);
+
         return [
             'sponsored' => $usable->filter(fn ($documentType) => $this->documentTypeMatchesScope($documentType, 'sponsored'))->values(),
-            'basic' => $this->updateAttachmentScopeDocumentTypes('basic'),
-            'deceased' => $this->updateAttachmentScopeDocumentTypes('deceased'),
-            'family' => $this->updateAttachmentScopeDocumentTypes('family'),
+            'basic' => $toggles['basic'] ? $this->updateAttachmentScopeDocumentTypes('basic') : collect(),
+            'deceased' => $toggles['deceased'] ? $this->updateAttachmentScopeDocumentTypes('deceased') : collect(),
+            'family' => $toggles['family'] ? $this->updateAttachmentScopeDocumentTypes('family') : collect(),
         ];
+    }
+
+    /** @var array<int, array<string, bool>> */
+    private static array $attachmentSectionTogglesCache = [];
+
+    /**
+     * مفاتيح أقسام المرفقات الثلاثة من sponsor_field_settings. القيمة الغائفة
+     * (لا صف للجمعية أو عمود متأخر عن الترحيل في الإنتاج) = مفعّل، لتبقى
+     * السلوكيات الحالية كما هي حتى يُلغي الأدمن القسم صراحةً.
+     *
+     * @return array{basic: bool, family: bool, deceased: bool}
+     */
+    private function attachmentSectionToggles($sponsorId): array
+    {
+        $sponsorId = (int) $sponsorId;
+        $columns = [
+            'basic' => 'field_guardian_attachments_section',
+            'family' => 'field_family_attachments_section',
+            'deceased' => 'field_deceased_attachments_section',
+        ];
+        $toggles = array_fill_keys(array_keys($columns), true);
+
+        if ($sponsorId <= 0) {
+            return $toggles;
+        }
+        if (isset(self::$attachmentSectionTogglesCache[$sponsorId])) {
+            return self::$attachmentSectionTogglesCache[$sponsorId];
+        }
+
+        $table = (new \App\Models\SponsorFieldSetting())->getTable();
+        $existing = array_values(array_filter($columns, fn (string $column) => Schema::hasColumn($table, $column)));
+
+        if ($existing !== []) {
+            $settings = \App\Models\SponsorFieldSetting::where('sponsor_id', $sponsorId)->first();
+            foreach ($columns as $scope => $column) {
+                if (Schema::hasColumn($table, $column)) {
+                    $toggles[$scope] = $settings ? (bool) ($settings->$column ?? true) : true;
+                }
+            }
+        }
+
+        return self::$attachmentSectionTogglesCache[$sponsorId] = $toggles;
     }
 
     /**
@@ -4539,7 +4586,8 @@ $groupedFields = $sorted;
         }
 
         $documentsByScope = $this->groupDocumentTypesByScope(
-            $this->getEnabledDocumentTypes($sponsorship->sponsor_id)
+            $this->getEnabledDocumentTypes($sponsorship->sponsor_id),
+            $sponsorship->sponsor_id
         );
 
         // علم «الأم حية» يُطبَّق عند العرض فقط: البطاقة المختفية لا تُنشئ خلية رفع،

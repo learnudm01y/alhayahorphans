@@ -126,6 +126,9 @@ class SponsorFieldSetting extends Model
         // Section Control Fields - التحكم في الأقسام
         'field_family_members_section',
         'field_attachments_section',
+        'field_guardian_attachments_section',
+        'field_family_attachments_section',
+        'field_deceased_attachments_section',
         // Image Processing Control - التحكم بمعالجة الصور
         'compress_attachments_images',
         // Local Storage Control - التحكم بالحفظ المحلي
