@@ -579,7 +579,10 @@ class ShowGeneralRegisrationController extends Controller
             ?: $sponsorship->internal_file_number
             ?: ''));
 
-        $status = trim((string) $request?->input('field_mother_status', ''));
+        // النموذج يرسل الحالة داخل fields[...]؛ المفتاح المسطّح يبقى لروابط المعاينة ?field_mother_status=
+        $status = trim((string) ($request?->input('fields.field_mother_status')
+            ?? $request?->input('field_mother_status')
+            ?? ''));
 
         if ($status === '' && $fileIdNumber !== '' && Schema::hasTable('portal_general_registration_field_values')) {
             $status = trim((string) \App\Models\PortalGeneralRegistrationFieldValue::query()
