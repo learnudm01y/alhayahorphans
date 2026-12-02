@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use App\Support\AttachmentIngest;
+use App\Support\DriveAttachmentName;
 use App\Support\PortalSaveProgress;
 
 
@@ -3987,8 +3988,12 @@ $groupedFields = $sorted;
                             $fileIndex++;
                             $extension = strtolower($file->getClientOriginalExtension() ?: '');
                             $documentTypeName = $documentType->pref ?: 'وثيقة';
-                            $driveTimestamp = date('Ymd_His');
-                            $driveFileName = "{$documentType->pref}_{$fileIdNumberAttach}_{$sponsorship->identity_number}_{$driveTimestamp}";
+                            $driveFileName = DriveAttachmentName::make(
+                                $orphanName,
+                                $fileIdNumberAttach,
+                                $sponsorship->identity_number,
+                                $documentType->description ?: $documentTypeName
+                            );
 
                             // رفع الملف عبر Rclone إلى Google Drive (دائماً)
                             $progress->fileStart(($documentType->description ?: $documentTypeName) . ($fileIndex > 1 ? " ({$fileIndex})" : ''));
@@ -4177,9 +4182,16 @@ $groupedFields = $sorted;
                         $extension = strtolower($file->getClientOriginalExtension() ?: '');
                         $baseName = $this->sanitizeDriveName($documentType->description ?: 'وثيقة');
 
-                        // اسم الملف يكون نفس اسم نوع الوثيقة، وإذا كان هناك أكثر من ملف لنفس النوع نضيف رقم
-                        $finalBaseName = $fileIndex === 1 ? $baseName : ($baseName . '_' . $fileIndex);
-                        $filename = $extension ? ($finalBaseName . '.' . $extension) : $finalBaseName;
+                        // اسم نسخة Drive: صاحب الملف + رقم الملف + رقم الهوية + النوع + الوقت + هاش.
+                        // لا يُستخدم محلياً: لا نسخة محلية في هذا المسار (file_path = رابط درايڤ).
+                        $localFileNumber = (string) ($sponsorship->relation_id_number ?: $sponsorship->internal_file_number ?: '');
+                        $filename = DriveAttachmentName::make(
+                            $orphanName,
+                            $localFileNumber === '' ? null : str_pad($localFileNumber, 6, '0', STR_PAD_LEFT),
+                            $sponsorship->identity_number,
+                            ($documentType->description ?: 'وثيقة') . ($fileIndex === 1 ? '' : '_' . $fileIndex),
+                            $extension
+                        );
 
                         $progress->fileStart($baseName . ($fileIndex > 1 ? " ({$fileIndex})" : ''));
                         $uploadResult = $driveService->uploadFile($file->getRealPath(), $filename, $personFolder['id']);

@@ -777,6 +777,61 @@
                 throw new Error('document-compression-failed');
             }
 
+            // سقف ما بعد القص: 250KB للمستند والصورة معاً. التقليص أفضل جهد — إن كان بلوغ
+            // السقف يلزم دقة غير مقروءة تُرفع أصغر نسخة متحققة بدل إسقاط المرفق.
+            const CROPPED_MAX_BYTES = 250 * 1024;
+
+            function jpegCroppedFile(blob, name) {
+                return new File([blob], (name || 'attachment').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
+            }
+
+            async function fitCroppedFileToLimit(file) {
+                if (!file || file.size <= CROPPED_MAX_BYTES) return file;
+
+                let bitmap;
+                try {
+                    bitmap = await createImageBitmap(file);
+                } catch (error) {
+                    console.warn('[fitCroppedFileToLimit] تعذر فك ترميز الملف، سيُرفع كما هو:', error);
+                    return file;
+                }
+
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                if (!context) {
+                    if (bitmap.close) bitmap.close();
+                    return file;
+                }
+                context.imageSmoothingQuality = 'high';
+
+                let smallest = null;
+                try {
+                    // الجودة تُخفَض أولاً عند الدقة الكاملة، ثم يُنتقل للتصغير: المستند يمر
+                    // بعدها على مسار التحسين، والدقة أهم من كل بايت إضافي تحت السقف.
+                    let scale = 1;
+                    for (let step = 0; step < 6; step++) {
+                        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                        // تحت هذا الحد تفقد الوثيقة قابليتها للقراءة، فيتوقف التقليص
+                        if (Math.min(canvas.width, canvas.height) < 420) break;
+                        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                        for (const quality of [0.8, 0.68, 0.56, 0.45]) {
+                            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+                            if (!blob) continue;
+                            if (!smallest || blob.size < smallest.size) smallest = blob;
+                            if (blob.size <= CROPPED_MAX_BYTES) return jpegCroppedFile(blob, file.name);
+                        }
+                        scale *= 0.75;
+                    }
+                } finally {
+                    if (bitmap.close) bitmap.close();
+                }
+
+                console.warn('[fitCroppedFileToLimit] 250KB يلزم دقة أقل من المسموح، فيُرفع الأصغر:',
+                    smallest ? smallest.size : file.size);
+                return smallest ? jpegCroppedFile(smallest, file.name) : file;
+            }
+
             async function processAttachmentInternal(id) {
                 let task;
                 let personKey;
@@ -815,7 +870,9 @@
                 // تحديث الحالة إلى "processing"
                 updateAttachmentTaskStatus(id, 'processing');
 
-                if (task.fileType === 'document') {
+                // بطاقة «وثيقة» تُقص مثلها مثل «صورة»؛ التخطّي فقط لما لا يمكن قصه أصلاً.
+                // فحص الوجه يبقى متخطّياً للوثيقة عبر file._fileType أدناه.
+                if (task.fileType === 'document' && !(task.originalFile.type && task.originalFile.type.startsWith('image/'))) {
                     let uploadFile = task.originalFile;
                     if (uploadFile.size > MAX_UPLOAD_BYTES && uploadFile.type && uploadFile.type.startsWith('image/')) {
                         try {
@@ -861,7 +918,7 @@
                     }, timeoutMs);
 
                     showCropperModalPromise(task.originalFile, timeoutMs, task.fileType)
-                        .then(croppedFile => {
+                        .then(async croppedFile => {
                             // تنظيف المؤقت عند النجاح
                             if (task.timer) {
                                 clearTimeout(task.timer);
@@ -873,7 +930,18 @@
 
                             if (croppedFile && (croppedFile instanceof File || croppedFile instanceof Blob)) {
                                 console.log('[processAttachment] تم قص الصورة بنجاح:', id, croppedFile.name || 'cropped-image');
-                                updateAttachmentTaskStatus(id, 'completed', croppedFile, null);
+
+                                let finalFile = croppedFile;
+                                try {
+                                    finalFile = await fitCroppedFileToLimit(croppedFile);
+                                } catch (fitError) {
+                                    console.warn('[processAttachment] تعذر تقليص الملف المقصوص، يُرفع كما هو:', fitError);
+                                }
+                                if (finalFile !== croppedFile) {
+                                    console.log('[processAttachment] حجم الملف بعد التقليص:', finalFile.size, 'بايت');
+                                }
+
+                                updateAttachmentTaskStatus(id, 'completed', finalFile, null);
                             } else {
                                 console.warn('[processAttachment] فشل في قص الصورة أو تم الإلغاء:', id);
                                 updateAttachmentTaskStatus(id, 'failed', null, 'فشل في قص الصورة أو تم إلغاء العملية');
@@ -888,6 +956,19 @@
 
                             // إخفاء تنبيه الانتظار حتى في حالة الخطأ
                             hideProcessingAlert();
+
+                            // إلغاء المستخدم حوارَ القص قرارٌ لا عطل: المستند يُرفع بأصله كما كان قبل التفعيل.
+                            // الأداة حذفته من allDocs ومن الواجهة (handleAttachmentCancelAndCleanup)،
+                            // فتُعاد للخريطة أولاً وإلا تجاهلها الإكمال ولم يُرفع شيء.
+                            if (error && error.userCancelled && task.fileType === 'document'
+                                && task.originalFile instanceof File) {
+                                console.log('[processAttachment] أُلغي القص، يُرفع المستند بلا قص:', id);
+                                const bucket = allDocs.get(personKey) || [];
+                                if (!bucket.some(t => t.id === id)) bucket.push(task);
+                                allDocs.set(personKey, bucket);
+                                updateAttachmentTaskStatus(id, 'completed', task.originalFile, null);
+                                return;
+                            }
 
                             console.error('[processAttachment] خطأ أثناء معالجة الصورة:', id, error);
                             const errorMessage = error && error.message ? error.message : 'خطأ غير معروف أثناء معالجة الصورة';
@@ -1036,8 +1117,11 @@
                                         window.ErrorTracker.log('error', 'cropper-callback-error', error, { file: file.name });
                                     }
                                     // '__cancel__' رمز داخلي من الأداة، فلا يصلح نصاً لصاحب البوابة
-                                    const friendly = error === '__cancel__' ? 'تم إلغاء القص' : error;
-                                    reject(friendly instanceof Error ? friendly : new Error(String(friendly)));
+                                    const cancelled = error === '__cancel__';
+                                    const friendly = cancelled ? 'تم إلغاء القص' : error;
+                                    const rejection = friendly instanceof Error ? friendly : new Error(String(friendly));
+                                    rejection.userCancelled = cancelled;
+                                    reject(rejection);
                                     return;
                                 }
 

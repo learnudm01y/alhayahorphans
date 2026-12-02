@@ -13,6 +13,7 @@ use App\Models\Attachment;
 use App\Models\GoogleDriveUpload;
 use App\Models\ServerSyncAction;
 use App\Services\RcloneGoogleDriveService;
+use App\Support\DriveAttachmentName;
 
 class ProcessRcloneUploadJob implements ShouldQueue
 {
@@ -103,7 +104,7 @@ class ProcessRcloneUploadJob implements ShouldQueue
                 $this->finalPath,
                 $this->associationName,
                 $this->orphanName,
-                $this->documentTypeName,
+                $this->driveAttachmentBaseName(),
                 $this->extension,
                 1
             );
@@ -201,6 +202,60 @@ class ProcessRcloneUploadJob implements ShouldQueue
             
             throw $e;
         }
+    }
+
+    /**
+     * اسم النسخة على Drive فقط. اسم التخزين المحلي (stored_file_name/file_path)
+     * لا يُمَسّ: كشف «الصورة الشخصية» في تقارير الـPDF يقرأ بادئة اسمه، ومسار
+     * storage/uploads/xxxxxx/ هو هوية الرفع لدى تحسين المستندات وفحص الوجه.
+     */
+    private function driveAttachmentBaseName(): string
+    {
+        try {
+            $attachment = Attachment::find($this->attachmentId);
+            $upload = GoogleDriveUpload::find($this->googleDriveUploadId);
+
+            // رقم الملف = اسم المجلد المكوّن من ٦ أرقام في مسار التخزين.
+            $storagePath = (string) ($attachment?->file_path ?: $this->finalPath);
+            preg_match('#uploads[/\\\\]+(\d{6})[/\\\\]#', $storagePath, $matches);
+
+            return DriveAttachmentName::make(
+                $this->orphanName,
+                $matches[1] ?? null,
+                $attachment?->person_identity_number,
+                $this->driveTypeLabel($attachment, $upload)
+            );
+        } catch (\Throwable $exception) {
+            // الاسم رفاهية: لا يجوز أن يُسقط الرفع أو يحرق المحاولات الخمس.
+            Log::warning('RCLONE_DRIVE_NAME_FALLBACK: ' . $exception->getMessage());
+
+            return DriveAttachmentName::make($this->orphanName, null, null, $this->documentTypeName);
+        }
+    }
+
+    /**
+     * نوع الوثيقة بالعربية. صفحة التحديث ترسل الوصف جاهزاً، أما بقية المسارات
+     * فتحفظ file_type كمعرّف النوع (pref) أو كرقمه، فنرجع إليه.
+     */
+    private function driveTypeLabel(?Attachment $attachment, ?GoogleDriveUpload $upload): string
+    {
+        $description = trim((string) ($upload?->attachment_description ?: ''));
+        if ($description !== '') {
+            return $description;
+        }
+
+        $fileType = trim((string) ($attachment?->file_type ?: ''));
+        if ($fileType !== '') {
+            $documentType = ctype_digit($fileType)
+                ? \App\Models\DocumentType::find((int) $fileType)
+                : \App\Models\DocumentType::where('pref', $fileType)->first();
+            $resolved = trim((string) ($documentType?->description ?: $documentType?->pref ?: ''));
+            if ($resolved !== '') {
+                return $resolved;
+            }
+        }
+
+        return (string) $this->documentTypeName;
     }
 
     /**

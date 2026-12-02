@@ -72,6 +72,18 @@ class UploadToGoogleDriveJob implements ShouldQueue
 
             Log::info("📂 Target Drive Path: {$driveFolderPath}");
 
+            // اسم النسخة على Drive (المكوّنات الفارغة تُحذف تلقائياً: هذا المسار
+            // القديم لا يحمل رقم ملف ولا نوع وثيقة). النسخة المحلية لا تتغير.
+            $attachment = \App\Models\Attachment::find($this->attachmentId);
+            $extension = pathinfo($this->fileName, PATHINFO_EXTENSION);
+            $driveFileName = \App\Support\DriveAttachmentName::make(
+                $orphan,
+                null,
+                $attachment?->person_identity_number,
+                pathinfo($this->fileName, PATHINFO_FILENAME),
+                $extension
+            );
+
             // الرفع إلى Google Drive باستخدام Rclone (المسار الأساسي بدون credentials.json)
             $useRclone = config('services.rclone.enabled', false);
 
@@ -92,14 +104,21 @@ class UploadToGoogleDriveJob implements ShouldQueue
                     'destination' => $destination
                 ]);
 
+                $staged = $fullLocalPath;
                 try {
+                    // rclone ينسخ الاسم الحالي للملف، فنُنسخ نسخة مؤقتة باسم Drive الجديد.
+                    $candidate = sys_get_temp_dir() . '/' . basename($driveFileName);
+                    if (@copy($fullLocalPath, $candidate)) {
+                        $staged = $candidate;
+                    }
+
                     $args = [];
                     if ($rcloneConfig) {
                         $args[] = '--config';
                         $args[] = $rcloneConfig;
                     }
                     $args[] = 'copy';
-                    $args[] = escapeshellarg($fullLocalPath);
+                    $args[] = escapeshellarg($staged);
                     $args[] = escapeshellarg($destination);
 
                     $commandString = "\"{$rclonePath}\" " . implode(' ', $args);
@@ -112,16 +131,20 @@ class UploadToGoogleDriveJob implements ShouldQueue
                         throw new \Exception("Rclone upload failed: {$output}");
                     }
 
-                    Log::info("✅ Rclone upload successful.", ['output' => $output]);
+                    Log::info("✅ Rclone upload successful.", ['output' => $output, 'drive_name' => $driveFileName]);
 
                 } catch (\Illuminate\Process\Exceptions\ProcessTimedOutException $e) {
                     throw new \Exception("Rclone upload timed out after 600 seconds.");
+                } finally {
+                    if ($staged !== $fullLocalPath) {
+                        @unlink($staged);
+                    }
                 }
 
             } else {
                 // المسار الاحتياطي: GoogleDriveService يتطلب credentials.json
                 $googleDriveService = app(\App\Services\GoogleDriveService::class);
-                $fileId = $googleDriveService->uploadToPath($fullLocalPath, $driveFolderPath, $this->fileName);
+                $fileId = $googleDriveService->uploadToPath($fullLocalPath, $driveFolderPath, $driveFileName);
 
                 if (!$fileId) {
                     Log::error("❌ Failed to get File ID from Google Drive Service.");
