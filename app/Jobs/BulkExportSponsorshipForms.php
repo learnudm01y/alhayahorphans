@@ -507,19 +507,14 @@ class BulkExportSponsorshipForms implements ShouldQueue
                             'sponsorship_id' => $sponsorship->id,
                         ]);
                     } elseif (!isset($state['identities'][$identityNumber])) {
-                        // اسم المجلد = اسم الشخص فقط؛ وعند تكرار الاسم لشخص آخر: الاسم (2)
-                        // (الأسماء المستخدمة محفوظة في الحالة عبر كل الدفعات)
                         $personDir = null;
                         if ($this->exportAttachments) {
-                            $baseDirName = $this->sanitizeExportName($personName ?: 'unknown');
-                            $dirName = $baseDirName;
-                            $suffix = 2;
-                            while (isset($state['used_dir_names'][$dirName])) {
-                                $dirName = $baseDirName . ' (' . $suffix++ . ')';
-                            }
-                            $state['used_dir_names'][$dirName] = true;
-
-                            $personDir = $chunkDir . DIRECTORY_SEPARATOR . $dirName;
+                            // المجلد = الاسم + الهوية: بالاسم وحده كان التصادم يُولّد
+                            // «الاسم (2)» داخل التشغيل، وفي كل تشغيل لاحق تُصفَّر حالة
+                            // الأسماء (runId جديد) فيتبدّل الترقيم بين شخصين، فتتفرّع
+                            // ملفات أسرة واحدة بين مجلدين على درايڤ.
+                            $personDir = $chunkDir . DIRECTORY_SEPARATOR
+                                . $this->personDirName($personName, $identityNumber);
                             if (!mkdir($personDir, 0775, true) && !is_dir($personDir)) {
                                 throw new \RuntimeException('تعذّر إنشاء مجلد مرفقات الشخص.');
                             }
@@ -929,7 +924,6 @@ class BulkExportSponsorshipForms implements ShouldQueue
             'chunks' => $chunks,
             'counters' => ['processed' => 0, 'success' => 0, 'failed' => 0, 'attachments_exported' => 0],
             'identities' => [],
-            'used_dir_names' => [],
             'done_chunks' => [],
             'dispatched' => [0],
             'failed_chunks' => [],
@@ -1080,6 +1074,19 @@ class BulkExportSponsorshipForms implements ShouldQueue
                 File::deleteDirectory($dir);
             }
         }
+    }
+
+    /**
+     * مجلد الشخص = الاسم + الهوية. الهوية «0» أو الفارغة مهملات لا تفرّق بين
+     * أشخاص، ولصقها بالاسم يوحي ترقيماً آلياً تشبيهاً بالعدّاد الذي كان هنا.
+     */
+    private function personDirName(string $personName, string $identityNumber): string
+    {
+        $identity = trim($identityNumber);
+        $name = trim($personName);
+
+        return $this->sanitizeExportName($name !== '' ? $name : 'unknown')
+            . ($identity !== '' && $identity !== '0' ? '_' . $this->sanitizeExportName($identity) : '');
     }
 
     private function sanitizeExportName(string $name): string

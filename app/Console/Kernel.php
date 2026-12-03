@@ -246,12 +246,14 @@ class Kernel extends ConsoleKernel
 
             $record->increment('retry_count');
 
+            [$associationName, $orphanName] = $this->driveUploadContext($record);
+
             \App\Jobs\ProcessRcloneUploadJob::dispatch(
                 (int) $record->server_attachment_id,
                 (int) $record->id,
                 $record->local_file_path,
-                'General',
-                'Unknown_' . $record->entity_id,
+                $associationName,
+                $orphanName,
                 pathinfo($record->file_name, PATHINFO_FILENAME),
                 pathinfo($record->file_name, PATHINFO_EXTENSION)
             );
@@ -260,6 +262,67 @@ class Kernel extends ConsoleKernel
                 "♻️ أُعيد تشغيل رفع عالق إلى Drive: سجل #{$record->id}"
             );
         }
+    }
+
+    /**
+     * اسم الجهة واسم المكفول لسجل رفع عالق.
+     *
+     * كان الكنس يرسل 'General' و'Unknown_{entity_id}'، فينشئ على درايڤ مجلدات
+     * لا تنتمي لأي أسرة (وأرقامها توحي بتكرار الأسماء) ثم يكرر نفس الملف تحت
+     * اسم مختلف لو أعيدت المهمة لاحقاً بمسار صحيح.
+     *
+     * entity_type = 'sponsorship' يحمل رقم الكفالة، وبقية الأدوار تحمل هوية
+     * الشخص؛ ونسخة الموبايل لا تملك أيهما موثوقاً، لذلك تُقرأ الهوية من صف
+     * المرفق نفسه. كل هذا اختياري: الفشل يرجع للقيم القديمة ولا يوقف الكنس.
+     */
+    private function driveUploadContext($record): array
+    {
+        $associationName = 'General';
+        $orphanName = 'Unknown_' . $record->entity_id;
+
+        try {
+            $attachment = $record->server_attachment_id
+                ? \App\Models\Attachment::find($record->server_attachment_id)
+                : null;
+            $identity = trim((string) ($attachment?->person_identity_number ?? ''));
+
+            $sponsorship = null;
+
+            if ($record->entity_type === 'sponsorship' && ctype_digit((string) $record->entity_id)) {
+                $sponsorship = \Illuminate\Support\Facades\DB::table('sponsorships')
+                    ->where('id', (int) $record->entity_id)
+                    ->first();
+            }
+
+            if (!$sponsorship && $identity !== '') {
+                $sponsorship = \Illuminate\Support\Facades\DB::table('sponsorships')
+                    ->where('identity_number', $identity)
+                    ->orWhere('guardian_identity_number', $identity)
+                    ->first();
+            }
+
+            $sponsorName = $sponsorship && $sponsorship->sponsor_id
+                ? trim((string) \Illuminate\Support\Facades\DB::table('sponsors')
+                    ->where('id', (int) $sponsorship->sponsor_id)
+                    ->value('sponsor_name'))
+                : '';
+
+            $associationName = $sponsorName
+                ?: trim((string) ($sponsorship->sponsoring_organization ?? ''))
+                ?: $associationName;
+
+            $resolvedOwner = \App\Support\DriveOwnerName::resolve($identity);
+
+            $orphanName = \App\Support\DriveOrphanName::resolve($sponsorship)
+                ?: trim((string) $resolvedOwner)
+                ?: $orphanName;
+        } catch (\Throwable $exception) {
+            \Illuminate\Support\Facades\Log::warning('DRIVE_REDRIVE_CONTEXT_FALLBACK: ' . $exception->getMessage(), [
+                'google_drive_upload_id' => $record->id,
+            ]);
+        }
+
+        return [$associationName, $orphanName];
     }
 
     /**

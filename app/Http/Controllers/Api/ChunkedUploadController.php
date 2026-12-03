@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 use App\Services\GoogleDriveService;
 use App\Models\Attachment;
 use App\Models\GoogleDriveUpload;
+use App\Support\DriveOrphanName;
 
 class ChunkedUploadController extends Controller
 {
@@ -301,7 +302,9 @@ class ChunkedUploadController extends Controller
                 ->first();
 
             $associationName = $sponsorship ? ($sponsorship->sponsor_name ?? 'General') : 'General';
-            $orphanName = $sponsorship ? ($sponsorship->orphan_name ?? 'Unknown_' . $sponsorshipId) : 'Unknown_' . $sponsorshipId;
+            $orphanName = $sponsorship
+                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_' . $sponsorshipId)
+                : 'Unknown_' . $sponsorshipId;
             
             $fileSize = filesize($finalPath);
 
@@ -587,7 +590,9 @@ class ChunkedUploadController extends Controller
                 ->first();
 
             $associationName = $sponsorship ? ($sponsorship->sponsor_name ?? 'General') : 'General';
-            $orphanName = $sponsorship ? ($sponsorship->orphan_name ?? 'Unknown_' . $upload->entity_id) : 'Unknown_' . $upload->entity_id;
+            $orphanName = $sponsorship
+                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_' . $upload->entity_id)
+                : 'Unknown_' . $upload->entity_id;
             
             $extension = pathinfo($fileName, PATHINFO_EXTENSION);
             $documentTypeName = pathinfo($fileName, PATHINFO_FILENAME);

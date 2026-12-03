@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use App\Support\AttachmentIngest;
 use App\Support\DriveAttachmentName;
+use App\Support\DriveOrphanName;
 use App\Support\PortalSaveProgress;
 
 
@@ -3891,7 +3892,7 @@ $groupedFields = $sorted;
                 }
 
                 $organizationName = $sponsorship->sponsor?->sponsor_name ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
-                $orphanName = $sponsorship->orphan_name ?: $sponsorship->identity_number;
+                $orphanName = DriveOrphanName::resolve($sponsorship) ?: (string) $sponsorship->identity_number;
 
                 Log::info('ATTACHMENTS_UPLOAD_START', [
                     'sponsorship_id' => $sponsorship->id,
@@ -4820,7 +4821,7 @@ $groupedFields = $sorted;
             && (bool) config('services.rclone.enabled', false);
         $organizationName = $sponsorship->sponsor?->sponsor_name
             ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
-        $orphanName = $sponsorship->orphan_name ?: $sponsorship->identity_number;
+        $orphanName = DriveOrphanName::resolve($sponsorship) ?: (string) $sponsorship->identity_number;
         $storedAttachmentIds = [];
 
         foreach ($operations as $operation) {
@@ -4910,7 +4911,12 @@ $groupedFields = $sorted;
                     $orphanName,
                     $documentType->description ?: 'وثيقة',
                     pathinfo($operation['file_name'], PATHINFO_EXTENSION),
-                    true
+                    true,
+                    // الاسم الحقيقي من بطاقة صاحبة المرفق (المعيل/المتوفى/الفرد).
+                    // البطاقة تملأ «الاسم» بلقب الدور عند غياب الاسم المسجَّل،
+                    // واللقب ليس اسماً: نُمرّره null فتتولّى المهمة حلّ الاسم من
+                    // هوية المرفق، وإن فشلته بقي الاسم كما هو باسم المكفول.
+                    ($person['name'] ?? '') !== ($person['label'] ?? '') ? trim((string) $person['name']) : null
                 );
             } catch (\Throwable $exception) {
                 // القيد الفريد (local_file_hash + entity_type + entity_id) يرفض

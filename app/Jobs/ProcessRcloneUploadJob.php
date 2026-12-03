@@ -14,6 +14,7 @@ use App\Models\GoogleDriveUpload;
 use App\Models\ServerSyncAction;
 use App\Services\RcloneGoogleDriveService;
 use App\Support\DriveAttachmentName;
+use App\Support\DriveOwnerName;
 
 class ProcessRcloneUploadJob implements ShouldQueue
 {
@@ -45,7 +46,10 @@ class ProcessRcloneUploadJob implements ShouldQueue
         public string $orphanName,
         public string $documentTypeName,
         public string $extension,
-        public bool $keepLocalFile = false
+        public bool $keepLocalFile = false,
+        // اسم صاحب الوثيقة فعلياً (المعيل/المتوفى/فرد الأسرة). وسيط أخير اختياري
+        // حتى تبقى المهام المُسلسلة القديمة بثمانية وسائط صالحة للتفكيك.
+        public ?string $ownerName = null
     ) {}
 
     /**
@@ -220,7 +224,7 @@ class ProcessRcloneUploadJob implements ShouldQueue
             preg_match('#uploads[/\\\\]+(\d{6})[/\\\\]#', $storagePath, $matches);
 
             return DriveAttachmentName::make(
-                $this->orphanName,
+                $this->driveOwnerName($attachment),
                 $matches[1] ?? null,
                 $attachment?->person_identity_number,
                 $this->driveTypeLabel($attachment, $upload)
@@ -229,8 +233,30 @@ class ProcessRcloneUploadJob implements ShouldQueue
             // الاسم رفاهية: لا يجوز أن يُسقط الرفع أو يحرق المحاولات الخمس.
             Log::warning('RCLONE_DRIVE_NAME_FALLBACK: ' . $exception->getMessage());
 
-            return DriveAttachmentName::make($this->orphanName, null, null, $this->documentTypeName);
+            return DriveAttachmentName::make(
+                trim((string) ($this->ownerName ?? '')) ?: $this->orphanName,
+                null,
+                null,
+                $this->documentTypeName
+            );
         }
+    }
+
+    /**
+     * صاحب الوثيقة لا المكفول: شهادة وفاة الأب ليست وثيقة اليتيم. المجلد يبقى
+     * باسم المكفول (مجلد أسرة واحد)، أما الاسم فيحمل صاحب الملف حين نعرفه —
+     * من صفحة التحديث مباشرة، أو من هوية المرفق في بقية المسارات.
+     */
+    private function driveOwnerName(?Attachment $attachment): string
+    {
+        $explicit = trim((string) ($this->ownerName ?? ''));
+        if ($explicit !== '') {
+            return $explicit;
+        }
+
+        $resolved = DriveOwnerName::resolve($attachment?->person_identity_number);
+
+        return $resolved !== null && trim($resolved) !== '' ? trim($resolved) : (string) $this->orphanName;
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Sponsorship;
+use App\Support\DriveOrphanName;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -4461,9 +4462,15 @@ class SponsorshipSyncController extends Controller
             ]);
 
             // Dispatch Google Drive Upload Job
-            $sponsorship = \App\Models\Sponsorship::find($personId);
-            $sponsorName = $sponsorship ? $sponsorship->sponsor_name : 'Unknown_Sponsor';
-            $orphanName = $sponsorship ? $sponsorship->orphan_name : 'Unknown_Orphan';
+            // «person_id» هنا رقم هوية لا مفتاح جدول، فالبحث بالمفتاح وحده كان
+            // يرجع null دائماً: مجلد Unknown_Orphan بدل بيت الأسرة.
+            $sponsorship = Sponsorship::find($personId)
+                ?: Sponsorship::where('identity_number', $personId)->first()
+                ?: Sponsorship::where('identity_number', $recordNumber)->first();
+            $sponsorName = $sponsorship ? ($sponsorship->sponsor_name ?: 'Unknown_Sponsor') : 'Unknown_Sponsor';
+            $orphanName = $sponsorship
+                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_Orphan')
+                : 'Unknown_Orphan';
 
             \App\Jobs\UploadToGoogleDriveJob::dispatch(
                 $attachment->id,
