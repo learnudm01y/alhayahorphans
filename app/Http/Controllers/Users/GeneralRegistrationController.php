@@ -28,13 +28,13 @@ use App\Models\TypeOfAccommodation;
 use App\Models\TypeOfGuarantee;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Models\GuardianBankAccount;
 use App\Services\BankAccountValidationService;
 use App\Services\GuardianFileService;
 use App\Support\AttachmentIngest;
+use App\Support\PortalCache;
 use App\Support\PortalErrorMessages;
 
 class GeneralRegistrationController extends Controller
@@ -302,7 +302,7 @@ class GeneralRegistrationController extends Controller
         $file_id_number = $this->resolveReservedFileNumber();
 
         // (3.3) كاش قوائم النموذج لمدة ساعة (يُبطَل تلقائياً عند تعديل الجداول)
-        $lookups = Cache::remember('portal.lookups', 3600, static function () {
+        $lookups = PortalCache::remember('portal.lookups', 3600, static function () {
             return [
                 'generalSection' => GeneralCategory::all(),
                 'category_of_relationship' => CategoryOfRelation::all(),
@@ -396,8 +396,8 @@ class GeneralRegistrationController extends Controller
         $key = 'public_reg_req:' . $requestId;
         $wantsJson = $request->ajax() || $request->wantsJson();
 
-        if (!Cache::add($key, ['status' => 'processing', 'at' => time()], self::REQUEST_ID_PROCESSING_TTL)) {
-            $existing = Cache::get($key);
+        if (!PortalCache::reserve($key, ['status' => 'processing', 'at' => time()], self::REQUEST_ID_PROCESSING_TTL)) {
+            $existing = PortalCache::get($key);
 
             if (is_array($existing) && ($existing['status'] ?? null) === 'done') {
                 Log::info('♻️ طلب تسجيل مكرر بنفس المعرّف: إعادة النتيجة السابقة دون معالجة', [
@@ -446,7 +446,7 @@ class GeneralRegistrationController extends Controller
         try {
             $response = $this->storeInternal($request);
         } catch (\Throwable $e) {
-            Cache::forget($key);
+            PortalCache::forget($key);
 
             return $this->failUnexpected(
                 $request,
@@ -500,7 +500,7 @@ class GeneralRegistrationController extends Controller
         }
 
         if ($success) {
-            Cache::put($key, array_merge([
+            PortalCache::put($key, array_merge([
                 'status' => 'done',
                 'redirect' => $redirect,
             ], $extra), self::REQUEST_ID_DONE_TTL);
@@ -508,7 +508,7 @@ class GeneralRegistrationController extends Controller
             return;
         }
 
-        Cache::forget($key);
+        PortalCache::forget($key);
         $this->progressFail($failureMessage);
     }
 
@@ -878,9 +878,9 @@ class GeneralRegistrationController extends Controller
             ? trim((string) $request->input('data_id_number')) : '';
         $storeLock = null;
         if ($lockIdentity !== '') {
-            $storeLock = Cache::lock('guardian:' . sha1($lockIdentity), 30);
+            $storeLock = PortalCache::lock('guardian:' . sha1($lockIdentity), 30);
             try {
-                $storeLock->block(5);
+                $storeLock?->block(5);
             } catch (\Illuminate\Contracts\Cache\LockTimeoutException $lockTimeout) {
                 return $this->rejectRegistration(
                     $request,
@@ -889,6 +889,11 @@ class GeneralRegistrationController extends Controller
                     409,
                     $lockTimeout->getMessage()
                 );
+            } catch (\Throwable $lockError) {
+                // القفل حماية إضافية من التزامن، لا شرط للحفظ: تعذّر تأمينه لا يرفض طلباً صحيحاً
+                Log::warning('تعذّر تأمين قفل الحفظ، تم المتابعة بدونه: '
+                    . PortalErrorMessages::maskTechnical($lockError->getMessage()));
+                $storeLock = null;
             }
         }
 

@@ -2222,4 +2222,120 @@ class PublicRegistrationValidationTest extends TestCase
         $this->assertSame(0, DB::table('attachments')->count());
         $this->assertSame([], Storage::disk('public')->allFiles());
     }
+
+    /**
+     * يحوّل مخزن كاش معطوب كلَّ عملية قراءة أو كتابة إلى استثناء، وهو نفس شكل العطل
+     * على السيرفر حين يكون storage/framework/cache/data غير قابل للكتابة: تحذير PHP
+     * من file_put_contents/mkdir يرفع HandleExceptions كاستثناء غير ملتقط.
+     */
+    private function breakCacheBackend(): void
+    {
+        $store = new class implements \Illuminate\Contracts\Cache\Store, \Illuminate\Contracts\Cache\LockProvider {
+            private function fail(string $op): void
+            {
+                throw new \RuntimeException('file_put_contents(): Failed to open stream: Permission denied [' . $op . ']');
+            }
+
+            public function get($key)
+            {
+                $this->fail('get');
+            }
+
+            public function many(array $keys)
+            {
+                $this->fail('many');
+            }
+
+            public function put($key, $value, $seconds)
+            {
+                $this->fail('put');
+            }
+
+            public function putMany(array $values, $seconds)
+            {
+                $this->fail('putMany');
+            }
+
+            public function increment($key, $value = 1)
+            {
+                $this->fail('increment');
+            }
+
+            public function decrement($key, $value = 1)
+            {
+                $this->fail('decrement');
+            }
+
+            public function forever($key, $value)
+            {
+                $this->fail('forever');
+            }
+
+            public function forget($key)
+            {
+                $this->fail('forget');
+            }
+
+            public function flush()
+            {
+                $this->fail('flush');
+            }
+
+            public function getPrefix()
+            {
+                return 'broken:';
+            }
+
+            public function lock($name, $seconds = 0, $owner = null)
+            {
+                $this->fail('lock');
+            }
+
+            public function restoreLock($name, $owner)
+            {
+                $this->fail('restoreLock');
+            }
+        };
+
+        \Illuminate\Support\Facades\Cache::extend('broken', function () use ($store) {
+            return new \Illuminate\Cache\Repository($store);
+        });
+        config([
+            'cache.stores.broken' => ['driver' => 'broken'],
+            'cache.default' => 'broken',
+        ]);
+    }
+
+    public function test_public_registration_saves_even_when_the_cache_backend_is_broken(): void
+    {
+        $this->createPromotionSchema();
+        $this->breakCacheBackend();
+
+        $request = $this->promotionRequest();
+        $request->headers->set('X-Request-Id', str_repeat('a', 24));
+
+        $response = $this->controller->store($request);
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame(1, \App\Models\MemberTransferRequest::count());
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function test_validation_still_returns_field_errors_when_the_cache_backend_is_broken(): void
+    {
+        $this->createPromotionSchema();
+        $this->breakCacheBackend();
+
+        $data = $this->validData();
+        unset($data['data_father_name']);
+        $request = $this->requestFor($data);
+        $request->headers->set('X-Request-Id', str_repeat('b', 24));
+
+        $response = $this->controller->store($request);
+
+        $this->assertSame(422, $response->getStatusCode(), $response->getContent());
+        $payload = $response->getData(true);
+        $this->assertArrayHasKey('data_father_name', $payload['errors']);
+        $this->assertStringNotContainsString('Permission denied', $response->getContent());
+    }
 }

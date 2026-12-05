@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\CivilRegistryPerson;
+use App\Support\PortalCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Collection;
@@ -25,7 +26,7 @@ class CivilRegistryScoutSearchService
     {
         $cacheKey = $this->cachePrefix . 'quick_v3_normalized_' . md5($query . $limit);
 
-        return Cache::remember($cacheKey, $this->cacheTimeout, function () use ($query, $limit, $cacheKey) {
+        return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($query, $limit, $cacheKey) {
             $startTime = microtime(true);
 
             try {
@@ -84,7 +85,7 @@ class CivilRegistryScoutSearchService
     {
         $cacheKey = $this->cachePrefix . 'advanced_' . md5(serialize($filters) . $limit);
 
-        return Cache::remember($cacheKey, $this->cacheTimeout, function () use ($filters, $limit, $cacheKey) {
+        return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($filters, $limit, $cacheKey) {
             $startTime = microtime(true);
 
             try {
@@ -145,7 +146,7 @@ class CivilRegistryScoutSearchService
     {
         $cacheKey = $this->cachePrefix . 'id_' . md5($idNumber);
 
-        return Cache::remember($cacheKey, $this->cacheTimeout, function () use ($idNumber) {
+        return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($idNumber) {
             $startTime = microtime(true);
 
             try {
@@ -186,7 +187,7 @@ class CivilRegistryScoutSearchService
     {
         $cacheKey = $this->cachePrefix . 'name_' . md5($fullName . $limit);
 
-        return Cache::remember($cacheKey, $this->cacheTimeout, function () use ($fullName, $limit) {
+        return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($fullName, $limit) {
             $startTime = microtime(true);
 
             try {
@@ -289,7 +290,7 @@ class CivilRegistryScoutSearchService
     {
         $cacheKey = $this->cachePrefix . 'db_stats';
 
-        return Cache::remember($cacheKey, 3600, function () { // كاش لمدة ساعة
+        return PortalCache::remember($cacheKey, 3600, function () { // كاش لمدة ساعة
             try {
                 // التحقق من الاتصال بقاعدة البيانات
                 $totalRecords = DB::connection('civilregistry')->table('persons')->count();
