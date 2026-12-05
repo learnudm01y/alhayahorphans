@@ -22,7 +22,12 @@ public enum AppLogEvent
     RegistrationRecordRejected,
     RegistrationRecordDeleted,
     RegistrationAttachmentStaged,
-    RegistrationStateRefreshed
+    RegistrationStateRefreshed,
+    SponsorshipRead,
+    SponsorshipSaved,
+    SponsorshipRejected,
+    SponsorshipStateUnavailable,
+    SponsorshipAuditUnavailable
 }
 
 public interface IAppLogger

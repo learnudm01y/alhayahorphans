@@ -92,6 +92,12 @@ class DocumentTests(unittest.TestCase):
             self.assertEqual(image.format, "JPEG")
             return np.array(image.convert("RGB"))
 
+    def test_encoded_enhancement_respects_cropped_file_limit(self):
+        image = np.random.default_rng(123).integers(0, 256, (1800, 1400, 3), dtype=np.uint8)
+        data, size, _, _ = doc.encode_jpeg(image, 3200)
+        self.assertLessEqual(len(data), 250 * 1024)
+        self.assertGreaterEqual(min(size), 420)
+
     def test_shadow_is_reduced_without_erasing_faint_text(self):
         before = self.shadow_page()
         result = self.process(before, osd=(0, "osd_unavailable"))

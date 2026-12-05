@@ -97,17 +97,17 @@ try {
         const task = window.allDocs.get('main')[0];
         return { status: task.status, unchanged: task.processedFile === task.originalFile, cropCalls: window.cropCalls.length, prompts: window.testPrompts.length, tempPath: task.tempPath };
     });
-    assert.deepEqual(documentResult, { status: 'completed', unchanged: true, cropCalls: 0, prompts: 0, tempPath: 'temp_uploads/123456/test.jpg' });
+    assert.deepEqual(documentResult, { status: 'completed', unchanged: true, cropCalls: 1, prompts: 1, tempPath: 'temp_uploads/123456/test.jpg' });
     assert.equal(uploads.length, 1);
     assert.ok(uploads[0].includes(Buffer.from('123456')));
 
     await selectFile('photo', 'portrait.png');
     await waitUploaded('portrait.png');
-    assert.deepEqual(await page.evaluate(() => window.cropCalls), ['image']);
+    assert.deepEqual(await page.evaluate(() => window.cropCalls), ['document', 'image']);
 
     await selectFile('unknown', 'unclassified.png');
     await waitUploaded('unclassified.png');
-    assert.deepEqual(await page.evaluate(() => window.cropCalls), ['image', 'image']);
+    assert.deepEqual(await page.evaluate(() => window.cropCalls), ['document', 'image', 'image']);
 
     await selectFile('identity', 'oversized.png', 'image/png', { noise: true, width: 1800, height: 2200 });
     await waitUploaded('oversized.png');
@@ -123,11 +123,11 @@ try {
         };
     });
     assert.equal(oversized.status, 'completed');
-    assert.ok(oversized.originalSize > 5 * 1024 * 1024, 'synthetic fixture must exceed the server cap');
+    assert.ok(oversized.originalSize > 5 * 1024 * 1024, 'synthetic fixture must exceed the cropped-image cap');
     assert.equal(oversized.replaced, true);
     assert.equal(oversized.mime, 'image/jpeg');
-    assert.ok(oversized.size <= 5 * 1024 * 1024);
-    assert.equal(oversized.cropCalls, 2);
+    assert.ok(oversized.size <= 250 * 1024, `cropped document must stay under 250KB, got ${oversized.size}`);
+    assert.equal(oversized.cropCalls, 4);
 
     const countBeforePdf = await page.evaluate(() => window.allDocs.get('main').length);
     await selectFile('identity', 'blocked.pdf', 'application/pdf');
@@ -137,10 +137,10 @@ try {
     rejectUpload = true;
     await selectFile('identity', 'network-error.png');
     await waitUploaded('network-error.png', 'error');
-    assert.equal(await page.evaluate(() => window.cropCalls.length), 2);
+    assert.equal(await page.evaluate(() => window.cropCalls.length), 5);
     assert.equal(await page.evaluate(() => window.allDocs.get('main').find(task => task.originalFile.name === 'network-error.png').processedFile === window.allDocs.get('main').find(task => task.originalFile.name === 'network-error.png').originalFile), true);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: ['document-auto-upload', 'original-preserved', 'personal-photo-crop-path', 'unknown-type-crop-path', 'oversized-document-compressed', 'pdf-rejected', 'upload-failure-preserves-original'], browserErrors: errors, uploadRequests: uploads.length }));
+    console.log(JSON.stringify({ passed: ['document-card-image-cropped-and-uploaded', 'small-document-bytes-unchanged', 'personal-photo-crop-path', 'unknown-type-crop-path', 'cropped-document-capped-at-250kb', 'non-image-rejected', 'upload-failure-preserves-original'], browserErrors: errors, uploadRequests: uploads.length }));
     if (process.env.DOCUMENT_TEST_SCREENSHOT) await page.screenshot({ path: process.env.DOCUMENT_TEST_SCREENSHOT, fullPage: true });
 } catch (error) {
     console.error(JSON.stringify({ errors, state: await page.evaluate(() => ({ prompts: window.testPrompts, tasks: Array.from(window.allDocs || []), text: document.body.innerText })) }));

@@ -18,34 +18,49 @@ class DocumentEnhancementService
 {
     private const SUPPORTED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'tif', 'tiff'];
 
-    public function enqueue(array $attachmentIds): void
+    public function enqueue(array $attachmentIds, array $driveUploads = []): void
     {
         try {
-            if ($attachmentIds === [] || !$this->schemaReady()) {
+            if ($attachmentIds === []) {
                 return;
             }
             if (DB::transactionLevel() > 0) {
-                DB::afterCommit(fn () => $this->enqueue($attachmentIds));
+                DB::afterCommit(fn () => $this->enqueue($attachmentIds, $driveUploads));
+                return;
+            }
+            if (!$this->schemaReady()) {
+                foreach ($driveUploads as $upload) {
+                    Bus::dispatch($upload);
+                }
                 return;
             }
 
             foreach (Attachment::whereKey($attachmentIds)->get() as $attachment) {
+                $upload = $driveUploads[$attachment->id] ?? null;
                 try {
                     if (!$this->isDocument($attachment) || $this->localPath($attachment->file_path) === null) {
+                        if ($upload) {
+                            Bus::dispatch($upload);
+                        }
                         continue;
                     }
                     $claimed = Attachment::whereKey($attachment->id)
                         ->where('file_path', $attachment->file_path)
                         ->whereNull('document_enhancement_status')
                         ->update(['document_enhancement_status' => 'queued']);
-                    if ($claimed) {
-                        Bus::dispatch(new EnhanceRegistrationDocument($attachment->id, $attachment->file_path));
+                    if ($claimed || $upload) {
+                        $job = new EnhanceRegistrationDocument($attachment->id, $attachment->file_path);
+                        $job->driveUpload = $upload;
+                        Bus::dispatch($job);
                     }
                 } catch (\Throwable $exception) {
                     $this->fail($attachment->id, $attachment->file_path);
                     Log::warning('document-enhancement: enqueue failed', [
                         'attachment_id' => $attachment->id, 'exception' => $exception::class,
                     ]);
+                    if ($upload) {
+                        Bus::dispatch($upload);
+                    }
                 }
             }
         } catch (\Throwable $exception) {
@@ -171,7 +186,7 @@ class DocumentEnhancementService
             $dimensions = @getimagesize($output);
             $bytes = is_file($output) ? filesize($output) : 0;
             if (!$dimensions || ($dimensions['mime'] ?? '') !== 'image/jpeg'
-                || $dimensions[0] * $dimensions[1] > 24000000 || $bytes < 1 || $bytes > 5 * 1024 * 1024) {
+                || $dimensions[0] * $dimensions[1] > 24000000 || $bytes < 1 || $bytes > 250 * 1024) {
                 throw new \RuntimeException('Invalid enhanced document output.');
             }
             clearstatcache(true, $source);
@@ -262,8 +277,9 @@ class DocumentEnhancementService
     {
         // Public registration stores document_types.pref; admin records store the DocumentType id.
         $value = (string) $attachment->file_type;
-        if (DocumentType::where('pref', $value)->where('file_type', 'document')->exists()) {
-            return true;
+        $byPreference = DocumentType::where('pref', $value)->first();
+        if ($byPreference) {
+            return $byPreference->file_type === 'document';
         }
 
         return ctype_digit($value)

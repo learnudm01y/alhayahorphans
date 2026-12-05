@@ -19,6 +19,7 @@ class EnhanceRegistrationDocument implements ShouldQueue
     public $backoff = 60;
     public $timeout = 120;
     public $failOnTimeout = true;
+    public ?ProcessRcloneUploadJob $driveUpload = null;
 
     public function __construct(public int $attachmentId, public string $sourcePath)
     {
@@ -34,12 +35,18 @@ class EnhanceRegistrationDocument implements ShouldQueue
     public function handle(DocumentEnhancementService $documents): void
     {
         $documents->process($this->attachmentId, $this->sourcePath);
+        if ($this->driveUpload) {
+            \Illuminate\Support\Facades\Bus::dispatch($this->driveUpload);
+        }
     }
 
     public function failed(?\Throwable $exception): void
     {
         try {
             app(DocumentEnhancementService::class)->fail($this->attachmentId, $this->sourcePath);
+            if ($this->driveUpload) {
+                \Illuminate\Support\Facades\Bus::dispatch($this->driveUpload);
+            }
         } catch (\Throwable $failure) {
             Log::warning('document-enhancement: failure status unavailable', [
                 'attachment_id' => $this->attachmentId,

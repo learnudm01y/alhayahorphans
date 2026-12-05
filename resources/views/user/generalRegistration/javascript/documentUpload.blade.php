@@ -777,8 +777,6 @@
                 throw new Error('document-compression-failed');
             }
 
-            // سقف ما بعد القص: 250KB للمستند والصورة معاً. التقليص أفضل جهد — إن كان بلوغ
-            // السقف يلزم دقة غير مقروءة تُرفع أصغر نسخة متحققة بدل إسقاط المرفق.
             const CROPPED_MAX_BYTES = 250 * 1024;
 
             function jpegCroppedFile(blob, name) {
@@ -792,19 +790,17 @@
                 try {
                     bitmap = await createImageBitmap(file);
                 } catch (error) {
-                    console.warn('[fitCroppedFileToLimit] تعذر فك ترميز الملف، سيُرفع كما هو:', error);
-                    return file;
+                    throw new Error('تعذر تجهيز الصورة ضمن حد 250KB؛ أعد القص أو اختر صورة أخرى.');
                 }
 
                 const canvas = document.createElement('canvas');
                 const context = canvas.getContext('2d');
                 if (!context) {
                     if (bitmap.close) bitmap.close();
-                    return file;
+                    throw new Error('تعذر معالجة الصورة؛ لم تُرفع نسخة تتجاوز 250KB.');
                 }
                 context.imageSmoothingQuality = 'high';
 
-                let smallest = null;
                 try {
                     // الجودة تُخفَض أولاً عند الدقة الكاملة، ثم يُنتقل للتصغير: المستند يمر
                     // بعدها على مسار التحسين، والدقة أهم من كل بايت إضافي تحت السقف.
@@ -818,7 +814,6 @@
                         for (const quality of [0.8, 0.68, 0.56, 0.45]) {
                             const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
                             if (!blob) continue;
-                            if (!smallest || blob.size < smallest.size) smallest = blob;
                             if (blob.size <= CROPPED_MAX_BYTES) return jpegCroppedFile(blob, file.name);
                         }
                         scale *= 0.75;
@@ -827,9 +822,7 @@
                     if (bitmap.close) bitmap.close();
                 }
 
-                console.warn('[fitCroppedFileToLimit] 250KB يلزم دقة أقل من المسموح، فيُرفع الأصغر:',
-                    smallest ? smallest.size : file.size);
-                return smallest ? jpegCroppedFile(smallest, file.name) : file;
+                throw new Error('تعذر تجهيز صورة مقروءة بحجم 250KB؛ أعد التصوير أو القص.');
             }
 
             async function processAttachmentInternal(id) {
@@ -872,7 +865,7 @@
 
                 // بطاقة «وثيقة» تُقص مثلها مثل «صورة»؛ التخطّي فقط لما لا يمكن قصه أصلاً.
                 // فحص الوجه يبقى متخطّياً للوثيقة عبر file._fileType أدناه.
-                if (task.fileType === 'document' && !(task.originalFile.type && task.originalFile.type.startsWith('image/'))) {
+                if (task.fileType === 'document' && !isImageAttachmentFile(task.originalFile)) {
                     let uploadFile = task.originalFile;
                     if (uploadFile.size > MAX_UPLOAD_BYTES && uploadFile.type && uploadFile.type.startsWith('image/')) {
                         try {
@@ -889,7 +882,7 @@
                     return;
                 }
 
-                if (task.originalFile.type && task.originalFile.type.startsWith('image/')) {
+                if (isImageAttachmentFile(task.originalFile)) {
                     console.log('[processAttachment] 📸 بدء معالجة الصورة:', id, task.originalFile.name);
 
                     // التحقق السريع من توفر أداة القص
@@ -931,12 +924,7 @@
                             if (croppedFile && (croppedFile instanceof File || croppedFile instanceof Blob)) {
                                 console.log('[processAttachment] تم قص الصورة بنجاح:', id, croppedFile.name || 'cropped-image');
 
-                                let finalFile = croppedFile;
-                                try {
-                                    finalFile = await fitCroppedFileToLimit(croppedFile);
-                                } catch (fitError) {
-                                    console.warn('[processAttachment] تعذر تقليص الملف المقصوص، يُرفع كما هو:', fitError);
-                                }
+                                const finalFile = await fitCroppedFileToLimit(croppedFile);
                                 if (finalFile !== croppedFile) {
                                     console.log('[processAttachment] حجم الملف بعد التقليص:', finalFile.size, 'بايت');
                                 }
@@ -957,16 +945,12 @@
                             // إخفاء تنبيه الانتظار حتى في حالة الخطأ
                             hideProcessingAlert();
 
-                            // إلغاء المستخدم حوارَ القص قرارٌ لا عطل: المستند يُرفع بأصله كما كان قبل التفعيل.
-                            // الأداة حذفته من allDocs ومن الواجهة (handleAttachmentCancelAndCleanup)،
-                            // فتُعاد للخريطة أولاً وإلا تجاهلها الإكمال ولم يُرفع شيء.
                             if (error && error.userCancelled && task.fileType === 'document'
                                 && task.originalFile instanceof File) {
-                                console.log('[processAttachment] أُلغي القص، يُرفع المستند بلا قص:', id);
                                 const bucket = allDocs.get(personKey) || [];
                                 if (!bucket.some(t => t.id === id)) bucket.push(task);
                                 allDocs.set(personKey, bucket);
-                                updateAttachmentTaskStatus(id, 'completed', task.originalFile, null);
+                                updateAttachmentTaskStatus(id, 'failed', null, 'لم يكتمل القص؛ بقي الأصل لإعادة المحاولة.');
                                 return;
                             }
 

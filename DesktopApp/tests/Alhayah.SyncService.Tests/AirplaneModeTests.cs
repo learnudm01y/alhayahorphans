@@ -2,6 +2,9 @@ using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
+using Alhayah.SyncService.Connectors;
+using Alhayah.SyncService.Conflicts;
+using Alhayah.SyncService.Identity;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -370,6 +373,217 @@ public sealed class AirplaneModeTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task Sponsorship_RetryAfterRestart_UsesDurableReceiptAndRejectsChangedRequest()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"Alhayah.Sponsorship.Restart.{Guid.NewGuid():N}");
+        SaveEntityRequest save = NewSponsorshipRequest();
+        LocalSession session;
+        try
+        {
+            await using (SyncServiceIpcHarness before = await SyncServiceIpcHarness.CreateAsync(root))
+            {
+                before.PreserveRootOnDispose = true;
+                await before.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+                session = await before.LoginAsync("synthetic-sponsorship", Marker);
+                ReadPayload<SaveEntityResponse>(await before.Client.SendAsync(RepositoryCommands.Save, save, session));
+            }
+            await using SyncServiceIpcHarness after = await SyncServiceIpcHarness.CreateAsync(root);
+            RepositoryEntity replay = ReadPayload<SaveEntityResponse>(await after.Client.SendAsync(RepositoryCommands.Save, save, session)).Entity;
+            Assert.Equal(save.Envelope.Entity.ClientUuid, replay.ClientUuid);
+            SyncServiceResponse collision = await after.Client.SendAsync(RepositoryCommands.Save,
+                save with { PayloadJson = "{\"notes\":\"changed request\"}" }, session);
+            Assert.False(collision.Success);
+            Assert.Equal("operation_id_reused", collision.Error?.Code);
+            await using LocalStoreDbContext context = after.Store.CreateContext();
+            Assert.Equal(1, await context.CachedEntities.CountAsync());
+            Assert.Equal(1, await context.OutboxOperations.CountAsync());
+            Assert.Equal(1, await context.LocalChangeLog.CountAsync());
+            Assert.Equal(1, await context.ClientIdentityMap.CountAsync());
+            SyncEnvelope committed = JsonSerializer.Deserialize<SyncEnvelope>((await context.OutboxOperations.SingleAsync()).EnvelopeJson)!;
+            Assert.Equal("synthetic-before", committed.ExtensionData!["desktopSponsorshipCreatePayload"].GetProperty("identity_number").GetString());
+            Assert.Equal(64, committed.ExtensionData["desktopSaveRequestSha256"].GetString()!.Length);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sponsorship_StalePatchDoesNotWrite_AndCriticalityIsEnforcedByService()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-sponsorship", Marker);
+        SaveEntityRequest create = NewSponsorshipRequest();
+        RepositoryEntity original = ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, create, session)).Entity;
+        SaveEntityRequest update = new()
+        {
+            Envelope = create.Envelope with
+            {
+                OperationId = Guid.NewGuid(), OperationType = SyncOperationType.Update, RowVersion = original.RowVersion,
+                OccurredAtUtc = Start.AddMinutes(1),
+                Patches = [new FieldPatch
+                {
+                    FieldName = "identity_number", BaseValue = JsonSerializer.SerializeToElement("synthetic-before"),
+                    LocalValue = JsonSerializer.SerializeToElement("synthetic-after"), Criticality = FieldCriticality.Mergeable
+                }]
+            },
+            SearchText = "synthetic-after"
+        };
+        RepositoryEntity changed = ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, update, session)).Entity;
+        SyncServiceResponse stale = await h.Client.SendAsync(RepositoryCommands.Save,
+            update with { Envelope = update.Envelope with { OperationId = Guid.NewGuid() } }, session);
+        Assert.Equal("version_mismatch", stale.Error?.Code);
+        await using LocalStoreDbContext context = h.Store.CreateContext();
+        Assert.Equal(2, await context.OutboxOperations.CountAsync());
+        Assert.Equal(2, await context.LocalChangeLog.CountAsync());
+        OutboxOperation stored = await context.OutboxOperations.SingleAsync(item => item.OperationId == update.Envelope.OperationId);
+        FieldPatch patch = Assert.Single(JsonSerializer.Deserialize<SyncEnvelope>(stored.EnvelopeJson)!.Patches);
+        Assert.Equal(FieldCriticality.Critical, patch.Criticality);
+        Assert.Equal("synthetic-before", patch.BaseValue!.Value.GetString());
+        using JsonDocument payload = JsonDocument.Parse(changed.PayloadJson);
+        Assert.Equal("preserve", payload.RootElement.GetProperty("future_field").GetString());
+        Assert.Equal(2, payload.RootElement.GetProperty("sponsors").GetArrayLength());
+        Assert.DoesNotContain(h.LogMessages, message => message.Contains("synthetic-after", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Sponsorship_CriticalConflictKeepsLocalDataAndRequiresReview()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-sponsorship", Marker);
+        SaveEntityRequest save = NewSponsorshipRequest();
+        RepositoryEntity local = ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session)).Entity;
+        await using (LocalStoreDbContext context = h.Store.CreateContext())
+        {
+            ConflictQueue queue = new(TimeProvider.System);
+            await queue.HoldAsync(context, new HoldConflictRequest
+            {
+                EntityType = EntityTypes.Sponsorship, ClientUuid = local.ClientUuid, ConflictClass = ConflictClass.CriticalField,
+                RemotePayloadJson = "{\"identity_number\":\"synthetic-remote\"}", RemoteRowVersion = "remote-row",
+                Patches = [new FieldPatch
+                {
+                    FieldName = "identity_number", BaseValue = JsonSerializer.SerializeToElement("synthetic-base"),
+                    LocalValue = JsonSerializer.SerializeToElement("synthetic-before"),
+                    RemoteValue = JsonSerializer.SerializeToElement("synthetic-remote"), Criticality = FieldCriticality.Critical
+                }]
+            }, CancellationToken.None);
+        }
+        EntityStateResponse state = ReadPayload<EntityStateResponse>(await h.Client.SendAsync(RepositoryCommands.EntityState,
+            new EntityStateRequest { SourceId = LaravelSource, EntityType = EntityTypes.Sponsorship, ClientUuid = local.ClientUuid }, session));
+        Assert.True(state.HasConflict);
+        Assert.Equal(SyncStateCodes.Conflict, state.SyncState);
+        Assert.Equal("CriticalField", state.ConflictClass);
+        await using LocalStoreDbContext stored = h.Store.CreateContext();
+        Assert.Equal(local.PayloadJson, (await stored.CachedEntities.SingleAsync()).PayloadJson);
+        Assert.Equal("Held", (await stored.OutboxOperations.SingleAsync()).Status);
+        Assert.Equal("PendingReview", (await stored.SyncConflicts.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Sponsorship_PendingReferenceResolvesWithoutDuplicatingCacheOrRetry()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-sponsorship", Marker);
+        SaveEntityRequest sponsor = NewCreateRequest(Guid.NewGuid(), Guid.NewGuid());
+        sponsor = sponsor with { Envelope = sponsor.Envelope with { Entity = sponsor.Envelope.Entity with { EntityType = "laravel.sponsors" } } };
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, sponsor, session));
+        SaveEntityRequest save = NewSponsorshipRequest();
+        save = save with { Envelope = save.Envelope with { Entity = save.Envelope.Entity with
+        {
+            References = [new EntityReference
+            {
+                FieldName = "sponsor_id", TargetEntityType = "laravel.sponsors",
+                TargetClientUuid = sponsor.Envelope.Entity.ClientUuid, Kind = EntityReferenceKind.Field
+            }]
+        } } };
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session));
+        EntityStateRequest query = new() { ClientUuid = save.Envelope.Entity.ClientUuid, EntityType = EntityTypes.Sponsorship, SourceId = LaravelSource };
+        EntityStateResponse pending = ReadPayload<EntityStateResponse>(await h.Client.SendAsync(RepositoryCommands.EntityState, query, session));
+        Assert.Equal(IdentityStateCodes.PendingReference, Assert.Single(pending.References).State);
+        ClientIdentityMapStore identities = new(h.Store, TimeProvider.System);
+        await identities.ApplyPushResultsAsync([new LaravelPushOperationResult
+        {
+            OperationId = sponsor.Envelope.OperationId, ClientUuid = sponsor.Envelope.Entity.ClientUuid,
+            CanonicalId = "73", RowVersion = "server-row-1", BaseVersion = 1, Status = "applied"
+        }], CancellationToken.None);
+        EntityStateResponse resolved = ReadPayload<EntityStateResponse>(await h.Client.SendAsync(RepositoryCommands.EntityState, query, session));
+        Assert.Equal("73", Assert.Single(resolved.References).TargetCanonicalId);
+        Assert.Equal(IdentityStateCodes.Ready, resolved.References[0].State);
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session));
+        await using LocalStoreDbContext context = h.Store.CreateContext();
+        Assert.Equal(2, await context.CachedEntities.CountAsync());
+        Assert.Equal(2, await context.ClientIdentityMap.CountAsync());
+        Assert.Equal(2, await context.OutboxOperations.CountAsync());
+        Assert.Equal(2, await context.LocalChangeLog.CountAsync());
+        SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>((await context.OutboxOperations.SingleAsync(
+            item => item.OperationId == save.Envelope.OperationId)).EnvelopeJson)!;
+        Assert.Equal(save.Envelope.Entity.ClientUuid, envelope.Entity.ClientUuid);
+        Assert.Equal("73", Assert.Single(envelope.Entity.References).TargetCanonicalId);
+    }
+
+    [Theory]
+    [InlineData(null, null, false, false)]
+    [InlineData("cursor-initial", null, false, false)]
+    [InlineData("cursor-8", 8L, false, true)]
+    [InlineData("cursor-8", 8L, true, false)]
+    public async Task Sponsorship_LastSourcePullRequiresACommittedCheckpoint(string? cursor, long? changeId, bool reconciliation, bool known)
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-sponsorship", Marker);
+        SaveEntityRequest save = NewSponsorshipRequest();
+        RepositoryEntity row = ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session)).Entity;
+        DateTimeOffset pulledAt = Start.AddDays(-2);
+        await using (LocalStoreDbContext context = h.Store.CreateContext())
+        {
+            context.SyncCheckpoints.Add(new SyncCheckpoint
+            {
+                SourceId = LaravelSource, Channel = "changes", Cursor = cursor, LastCommittedChangeId = changeId,
+                ReconciliationRequired = reconciliation, UpdatedAtUtc = pulledAt
+            });
+            await context.SaveChangesAsync();
+        }
+        EntityStateResponse state = ReadPayload<EntityStateResponse>(await h.Client.SendAsync(RepositoryCommands.EntityState,
+            new EntityStateRequest { SourceId = LaravelSource, EntityType = EntityTypes.Sponsorship, ClientUuid = row.ClientUuid }, session));
+        Assert.Equal(row.RowVersion, state.RowVersion);
+        Assert.Equal(known ? pulledAt : (DateTimeOffset?)null, state.LastSuccessfulSourcePullAtUtc);
+        Assert.NotEqual(row.UpdatedAtUtc, state.LastSuccessfulSourcePullAtUtc);
+    }
+
+    [Fact]
+    public async Task Sponsorship_ForeignSourceAndLoggedOutRequestsCannotReadOrReplay()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-sponsorship", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-sponsorship", Marker);
+        SaveEntityRequest save = NewSponsorshipRequest();
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session));
+        SyncServiceResponse foreign = await h.Client.SendAsync(RepositoryCommands.Save,
+            save with { Envelope = save.Envelope with { SourceId = new SyncSourceId("laravel:other") } }, session);
+        Assert.Equal("unauthorized", foreign.Error?.Code);
+        ReadPayload<AcknowledgedResponse>(await h.Client.SendAsync(SyncServiceCommands.Logout, new EmptyRequest(), session));
+        Assert.False((await h.Client.SendAsync(RepositoryCommands.Save, save, session)).Success);
+        Assert.False((await h.Client.SendAsync(RepositoryCommands.Read,
+            new ReadEntityRequest { SourceId = LaravelSource, EntityType = EntityTypes.Sponsorship, ClientUuid = save.Envelope.Entity.ClientUuid }, session)).Success);
+        Assert.False((await h.Client.SendAsync(RepositoryCommands.EntityState,
+            new EntityStateRequest { SourceId = LaravelSource, EntityType = EntityTypes.Sponsorship, ClientUuid = save.Envelope.Entity.ClientUuid }, session: null)).Success);
+    }
+
+    private static SaveEntityRequest NewSponsorshipRequest()
+    {
+        SaveEntityRequest create = NewCreateRequest(Guid.NewGuid(), Guid.NewGuid());
+        return create with
+        {
+            Envelope = create.Envelope with { Entity = create.Envelope.Entity with { EntityType = EntityTypes.Sponsorship } },
+            PayloadJson = "{\"identity_number\":\"synthetic-before\",\"future_field\":\"preserve\",\"sponsors\":[7,9]}"
+        };
     }
 
     [Fact]

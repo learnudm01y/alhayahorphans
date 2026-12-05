@@ -583,7 +583,9 @@ public sealed class RegistrationTests
                 new BackupClient(harness.Client, NullAppLogger.Instance),
                 new RestoreClient(harness.Client, NullAppLogger.Instance)),
             new ConflictReviewViewModel(new ConflictReviewClient(harness.Client, harness.Authentication, NullAppLogger.Instance)),
-            registration);
+            registration,
+            new SponsorshipViewModel(new SponsorshipService(new SponsorshipRepository(harness.Client), harness.Authentication,
+                new AuditService(harness.Client), NullAppLogger.Instance)));
 
         await main.NavigateToRegistrationCommand.ExecuteAsync(null);
 

@@ -370,7 +370,9 @@ class ShowGeneralRegisrationController extends Controller
             'sponsored',
             'الشخص المكفول',
             $sponsorship->orphan_name,
-            $sponsorship->identity_number,
+            $sponsorship->person_type === 'family_member'
+                ? ($request?->input('fields.field_identity_number') ?: $sponsorship->identity_number)
+                : $sponsorship->identity_number,
             true
         );
 
@@ -379,7 +381,8 @@ class ShowGeneralRegisrationController extends Controller
             'guardian',
             'المعيل',
             $sponsorship->guardian_name,
-            $sponsorship->guardian_identity_number,
+            $request?->input('fields.field_data_id_number')
+                ?: ($request?->input('fields.field_guardian_identity_number') ?: $sponsorship->guardian_identity_number),
             true
         );
 
@@ -393,27 +396,26 @@ class ShowGeneralRegisrationController extends Controller
         // المسارين معاً — صف dead_people القديم والمفتاح الاشتقاقي البديل.
         $motherDeathAllowed = (bool) ($context['show_mother_death_fields'] ?? true);
 
-        if ($deadPeople) {
-            $fatherName = trim(implode(' ', array_filter([
-                $deadPeople->father_first_name,
-                $deadPeople->father_second_name,
-                $deadPeople->father_third_name,
-                $deadPeople->father_last_name,
-            ])));
+        if ($deadPeople || $request) {
+            $parentName = function (string $parent) use ($request, $deadPeople): string {
+                $parts = [];
+                foreach (['first_name', 'second_name', 'third_name', 'last_name'] as $part) {
+                    $parts[] = $request?->input("names.{$parent}.{$part}",
+                        $request?->input("fields.field_{$parent}_{$part}", $deadPeople->{"{$parent}_{$part}"} ?? ''))
+                        ?? $deadPeople->{"{$parent}_{$part}"} ?? '';
+                }
 
-            $motherName = trim(implode(' ', array_filter([
-                $deadPeople->mother_first_name,
-                $deadPeople->mother_second_name,
-                $deadPeople->mother_third_name,
-                $deadPeople->mother_last_name,
-            ])));
+                return trim(implode(' ', array_filter($parts)));
+            };
+            $fatherName = $parentName('father');
+            $motherName = $parentName('mother');
 
             $addPerson(
                 'deceased_father',
                 'deceased',
                 'الأب المتوفى',
                 $fatherName,
-                $this->resolveDeceasedParentIdentity($deadPeople->father_id, $fileIdNumber, $fatherName, '90'),
+                $this->resolveDeceasedParentIdentity($request?->input('fields.field_father_id', $deadPeople->father_id ?? null) ?? $deadPeople->father_id ?? null, $fileIdNumber, $fatherName, '90'),
                 true
             );
             $addPerson(
@@ -422,7 +424,7 @@ class ShowGeneralRegisrationController extends Controller
                 'الأم المتوفاة',
                 $motherName,
                 $motherDeathAllowed
-                    ? $this->resolveDeceasedParentIdentity($deadPeople->mother_id, $fileIdNumber, $motherName, '91')
+                    ? $this->resolveDeceasedParentIdentity($request?->input('fields.field_mother_id', $deadPeople->mother_id ?? null) ?? $deadPeople->mother_id ?? null, $fileIdNumber, $motherName, '91')
                     : null,
                 true
             );
@@ -444,8 +446,8 @@ class ShowGeneralRegisrationController extends Controller
             $submitted = is_array($submittedMembers) && isset($submittedMembers[$index])
                 ? $submittedMembers[$index]
                 : [];
-            $identity = $submitted['person_id']
-                ?? $submitted['identity_number']
+            $identity = $submitted['identity_number']
+                ?? $submitted['person_id']
                 ?? $member->person_id
                 ?? null;
             $name = trim(implode(' ', array_filter([
@@ -676,7 +678,10 @@ class ShowGeneralRegisrationController extends Controller
                     continue;
                 }
 
-                if (isset($covered[$person['key']][(string) $documentType->id])) {
+                if (isset($covered[$person['key']][(string) $documentType->id])
+                    || isset($covered[$person['key']][(string) $documentType->pref])
+                    || isset($covered[$person['identity']][(string) $documentType->id])
+                    || isset($covered[$person['identity']][(string) $documentType->pref])) {
                     continue;
                 }
 
@@ -2074,9 +2079,17 @@ $groupedFields = $sorted;
             }
 
             $actualSize = (int) filesize($finalPath);
-            if ($actualSize < 1
-                || $actualSize > 50 * 1024 * 1024
-                || !$this->detectAttachmentExtension($finalPath, self::UPDATE_ATTACHMENT_EXTRA_MIMES)) {
+            if ($actualSize < 1 || $actualSize > 50 * 1024 * 1024) {
+                @unlink($finalPath);
+                return response()->json(['success' => false, 'error' => 'حجم الملف المستلم غير مسموح'], 422);
+            }
+            // ملف ناقص يبقى رأس PDF صالحاً، فلا يكشفه فحص المحتوى: الحجم المعلن من
+            // نفس كائن File الذي تُقطع منه الأجزاء، لذا فارقُه يعني رفعة مبتورة.
+            if ($declaredSize > 0 && $actualSize !== $declaredSize) {
+                @unlink($finalPath);
+                return response()->json(['success' => false, 'error' => 'حجم الملف المستلم لا يطابق حجمه الأصلي، أعد رفع الملف.'], 409);
+            }
+            if (!$this->detectAttachmentExtension($finalPath, self::UPDATE_ATTACHMENT_EXTRA_MIMES)) {
                 @unlink($finalPath);
                 return response()->json(['success' => false, 'error' => 'نوع محتوى الملف أو حجمه غير مسموح'], 422);
             }
@@ -2087,6 +2100,10 @@ $groupedFields = $sorted;
                 'path' => 'temp_uploads/' . $fileIdNumber . '/' . $safeFileName,
             ]);
         } catch (\Throwable $e) {
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                throw $e;
+            }
+
             Log::error('UPDATE_ATTACHMENT_CHUNK_FAILED', [
                 'user_id' => Auth::id(),
                 'sponsorship_id' => $request->input('sponsorship_id'),
@@ -2105,6 +2122,8 @@ $groupedFields = $sorted;
         // تتبّع التقدّم (اختياري): يعمل فقط إذا أرسل المتصفح progress_token
         $progress = new PortalSaveProgress(PortalSaveProgress::sanitizeToken($request->input('progress_token')));
         $progress->update(2, 'جاري استلام البيانات...');
+        $copiedAttachmentPaths = [];
+        $committed = false;
 
         try {
             $user = Auth::user();
@@ -2274,8 +2293,9 @@ $groupedFields = $sorted;
             }
 
             $skippedUpdateAttachments = [];
+            $uploadFileIdNumber = (string) ($sponsorship->relationData?->file_id_number
+                ?: $sponsorship->relation_id_number ?: $sponsorship->internal_file_number ?: $sponsorship->identity_number);
             DB::beginTransaction();
-            $stagedAttachmentOperations = $this->prepareUpdateAttachmentUploads($sponsorship, $request, null, $skippedUpdateAttachments);
             $progress->update(10, 'جاري إنشاء وحفظ بيانات الاستمارة...');
 
             // 🆕 التحقق من وجود بيانات مركزية - إذا لم تكن موجودة، نُنشئها
@@ -3529,6 +3549,7 @@ $groupedFields = $sorted;
 
                 // أسماء حقول الفورم -> أعمدة جدول re_people
                 $familyColumnMap = [
+                    'identity_number' => 'person_id',
                     'first_name' => 'first_name',
                     'second_name' => 'second_name',
                     'third_name' => 'third_name',
@@ -3569,7 +3590,15 @@ $groupedFields = $sorted;
 
                     // ✅ قاعدة عدم التكرار: نفس الملف + نفس الهوية = الفرد نفسه
                     // (يغطي الحالة التي يضيف فيها المستخدم صفاً جديداً بهوية موجودة مسبقاً)
-                    $memberPersonId = trim((string) ($memberData['person_id'] ?? $memberData['identity_number'] ?? ''));
+                    $memberPersonId = trim((string) ($memberData['identity_number'] ?? $memberData['person_id'] ?? ''));
+                    if ($fileIdForFamilyMembers && !empty($memberData['id']) && !DB::table('re_people')
+                        ->where('id', $memberData['id'])
+                        ->where('registration_id', $fileIdForFamilyMembers)
+                        ->exists()) {
+                        throw ValidationException::withMessages([
+                            "family_members.{$memberIndex}.id" => 'فرد الأسرة غير تابع لهذا الملف. أعد تحميل الصفحة وتحقق من بيانات الأسرة.',
+                        ]);
+                    }
                     $existingFamilyMember = null;
                     if ($fileIdForFamilyMembers && preg_match('/^\d{9}$/', $memberPersonId)) {
                         $existingFamilyMember = DB::table('re_people')
@@ -3694,7 +3723,7 @@ $groupedFields = $sorted;
                         $hasName = !empty($memberData['first_name']) || !empty($memberData['second_name']) ||
                                    !empty($memberData['third_name']) || !empty($memberData['last_name']);
 
-                        $personId = trim($memberData['person_id'] ?? $memberData['identity_number'] ?? '');
+                        $personId = $memberPersonId;
                         if (!preg_match('/^\d{9}$/', $personId)) {
                             $skippedFamilyMembers[] = [
                                 'index' => $memberIndex,
@@ -3775,6 +3804,7 @@ $groupedFields = $sorted;
 
                         DB::table('re_people')
                             ->where('id', $memberData['id'])
+                            ->where('registration_id', $fileIdForFamilyMembers)
                             ->update($memberUpdates);
 
                         Log::info('FAMILY_MEMBER_UPDATED', [
@@ -4287,8 +4317,10 @@ $groupedFields = $sorted;
                 ]);
             }
 
-            // ✅ تحديث حالة الكفالة بعد حفظ البيانات
-            // لا نصل إلى هنا إلا إذا تم حفظ بيانات فعلاً (fields_count > 0 و storedCount > 0)
+            $sponsorship->load('relationData.deadPepole');
+            $stagedAttachmentOperations = $this->prepareUpdateAttachmentUploads(
+                $sponsorship, $request, null, $skippedUpdateAttachments, $uploadFileIdNumber
+            );
             $progress->update(92, 'جاري تحديث حالة الكفالة...');
             $sponsorship->sponsorship_status_id = 2; // 2 = تدقيق
             $sponsorship->save();
@@ -4303,8 +4335,23 @@ $groupedFields = $sorted;
                 'mapped_re_people' => count($mappedToRePeople),
             ]);
 
+            $copiedAttachmentPaths = $this->finalizeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
             DB::commit();
-            $this->finalizeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
+            $committed = true;
+            try {
+                $this->completeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
+                foreach ($request->input('attachment_uploads', []) as $upload) {
+                    $tempPath = $this->resolveUpdateAttachmentTempPath($upload['temp_path'], $upload['stored_file_name'], $uploadFileIdNumber);
+                    if ($tempPath) {
+                        $this->deleteTempUploadIfEmpty($tempPath);
+                    }
+                }
+            } catch (\Throwable $exception) {
+                Log::error('UPDATE_ATTACHMENT_POST_COMMIT_FAILED', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
             $progress->update(95, 'جاري إنشاء تقرير الاستمارة...');
 
             // فشل إنشاء التقرير بعد اعتماد المعاملة لا يعني فشل حفظ البيانات.
@@ -4358,15 +4405,14 @@ $groupedFields = $sorted;
             return $thankYouRedirect;
 
         } catch (\Throwable $e) {
-            // ✅ رسائل HTTP (403/404/422) يجب أن تصل للعميل كما هي
-            // بدل تحويلها إلى رسالة خطأ عام داخل الجلسة
+            if (!$committed) {
+                if (DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
+                Storage::disk('public')->delete($copiedAttachmentPaths);
+            }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
                 throw $e;
-            }
-
-            // 🆕 البند 12: لا نلغي معاملة غير موجودة أصلاً (الخطأ قد يقع قبل beginTransaction)
-            if (DB::transactionLevel() > 0) {
-                DB::rollBack();
             }
 
             Log::error('UPDATE_SPONSORSHIP_ERROR', [
@@ -4544,15 +4590,16 @@ $groupedFields = $sorted;
             $image = $manager->read($absolutePath);
             $image->scaleDown(1920, 1920);
 
-            if ($extension === 'png') {
-                $image->toPng();
-            } elseif ($extension === 'webp') {
-                $image->toWebp(85);
-            } else {
-                $image->toJpeg(85);
+            $encoded = match ($extension) {
+                'png' => $image->toPng(),
+                'webp' => $image->toWebp(85),
+                default => $image->toJpeg(85),
+            };
+            if (strlen((string) $encoded) >= filesize($absolutePath)) {
+                return;
             }
-
-            $image->save($absolutePath);
+            $encoded->save($absolutePath);
+            clearstatcache(true, $absolutePath);
 
             Log::info('UPDATE_ATTACHMENT_IMAGE_COMPRESSED', [
                 'file' => basename($absolutePath),
@@ -4594,7 +4641,8 @@ $groupedFields = $sorted;
         $sponsorship,
         Request $request,
         $familyMembers = null,
-        array &$skippedAttachments = []
+        array &$skippedAttachments = [],
+        ?string $uploadFileIdNumber = null
     ): array {
         $stagedUploads = $request->input('attachment_uploads', []);
         if (!is_array($stagedUploads) || empty($stagedUploads)) {
@@ -4654,7 +4702,7 @@ $groupedFields = $sorted;
             $tempPath = $this->resolveUpdateAttachmentTempPath(
                 (string) ($stagedUpload['temp_path'] ?? ''),
                 (string) ($stagedUpload['stored_file_name'] ?? ''),
-                $fileIdNumber
+                $uploadFileIdNumber ?? $fileIdNumber
             );
 
             if (!$tempPath) {
@@ -4676,6 +4724,16 @@ $groupedFields = $sorted;
             if ($fileSize <= 0 || $fileSize > 50 * 1024 * 1024 || !$extension) {
                 $errors["attachment_uploads.{$index}.temp_path"] = $label
                     . 'حجم الملف أو نوع محتواه غير مسموح (الحد 50MB ويُسمح بالصور وPDF والفيديو).';
+                continue;
+            }
+
+            $isImage = in_array($extension, array_diff(array_values(self::ATTACHMENT_MIME_EXTENSIONS), ['pdf']), true);
+            if ((string) $documentType->file_type === 'image' && !$isImage) {
+                $errors["attachment_uploads.{$index}.temp_path"] = $label . 'بطاقة الصورة تقبل صورة فقط.';
+                continue;
+            }
+            if ($isImage && $fileSize > 250 * 1024) {
+                $errors["attachment_uploads.{$index}.temp_path"] = $label . 'يجب ألا يتجاوز حجم الصورة بعد القص 250 كيلوبايت.';
                 continue;
             }
 
@@ -4715,7 +4773,6 @@ $groupedFields = $sorted;
             if (isset($seenAttachments[$dedupKey])) {
                 $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
                     'duplicate_in_request', 'المرفق مكرر داخل الطلب نفسه.');
-                $this->deleteTempUploadIfEmpty($tempPath);
                 continue;
             }
             $seenAttachments[$dedupKey] = true;
@@ -4726,7 +4783,6 @@ $groupedFields = $sorted;
                 ->exists()) {
                 $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
                     'duplicate_in_db', 'المرفق مسجّل مسبقاً في النظام.');
-                $this->deleteTempUploadIfEmpty($tempPath);
                 continue;
             }
 
@@ -4755,10 +4811,11 @@ $groupedFields = $sorted;
             try {
                 $attachment = Attachment::create($payload);
             } catch (QueryException $exception) {
-                if ((string) $exception->getCode() === '23000') {
+                if ((string) $exception->getCode() === '23000' && $hasFileHash && $fileHash
+                    && Attachment::where('person_identity_number', $person['identity'])
+                        ->where('file_type', $fileType)->where('file_hash', $fileHash)->exists()) {
                     $this->recordUpdateAttachmentSkip($skippedAttachments, $index, $person, $fileType,
                         'duplicate_in_db', 'المرفق مسجّل مسبقاً في النظام.');
-                    $this->deleteTempUploadIfEmpty($tempPath);
                     continue;
                 }
                 throw $exception;
@@ -4810,7 +4867,51 @@ $groupedFields = $sorted;
         ]);
     }
 
-    private function finalizeUpdateAttachmentUploads($sponsorship, array $operations): void
+    private function finalizeUpdateAttachmentUploads($sponsorship, array $operations): array
+    {
+        $disk = Storage::disk('public');
+        $copiedPaths = [];
+
+        try {
+            foreach ($operations as $operation) {
+                $sourcePath = $disk->path($operation['temp_path']);
+                $destinationPath = $disk->path($operation['final_path']);
+                $directory = dirname($destinationPath);
+                if (!is_file($sourcePath)) {
+                    throw new \RuntimeException('الملف المؤقت لم يعد موجوداً، أعد رفعه.');
+                }
+                if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+                    throw new \RuntimeException('تعذر إنشاء مجلد التخزين للمرفق.');
+                }
+
+                // الإنشاء الحصري يمنع استبدال ملف سابق أو حذفه عند التراجع.
+                $destination = @fopen($destinationPath, 'xb');
+                if ($destination === false) {
+                    throw new \RuntimeException('تعذر إنشاء الملف في التخزين النهائي.');
+                }
+                $copiedPaths[] = $operation['final_path'];
+                $source = @fopen($sourcePath, 'rb');
+                try {
+                    if ($source === false || stream_copy_to_stream($source, $destination) !== (int) filesize($sourcePath)
+                        || !fflush($destination)) {
+                        throw new \RuntimeException('تعذر نسخ الملف كاملاً إلى التخزين النهائي.');
+                    }
+                } finally {
+                    if (is_resource($source)) {
+                        fclose($source);
+                    }
+                    fclose($destination);
+                }
+            }
+        } catch (\Throwable $exception) {
+            $disk->delete($copiedPaths);
+            throw $exception;
+        }
+
+        return $copiedPaths;
+    }
+
+    private function completeUpdateAttachmentUploads($sponsorship, array $operations): void
     {
         if (empty($operations)) {
             return;
@@ -4823,46 +4924,10 @@ $groupedFields = $sorted;
             ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
         $orphanName = DriveOrphanName::resolve($sponsorship) ?: (string) $sponsorship->identity_number;
         $storedAttachmentIds = [];
+        $driveUploads = [];
 
         foreach ($operations as $operation) {
-            $sourcePath = $disk->path($operation['temp_path']);
             $destinationPath = $disk->path($operation['final_path']);
-            $destinationDirectory = dirname($destinationPath);
-
-            try {
-                if (!is_dir($destinationDirectory) && !@mkdir($destinationDirectory, 0755, true) && !is_dir($destinationDirectory)) {
-                    throw new \RuntimeException('تعذر إنشاء مجلد التخزين للمرفق.');
-                }
-
-                if (!is_file($sourcePath)) {
-                    throw new \RuntimeException('الملف المؤقت لم يعد موجوداً.');
-                }
-
-                if (!@rename($sourcePath, $destinationPath)) {
-                    if (!@copy($sourcePath, $destinationPath)) {
-                        throw new \RuntimeException('تعذر نقل الملف إلى التخزين النهائي.');
-                    }
-                    @unlink($sourcePath);
-                }
-            } catch (\Throwable $exception) {
-                // ⚠️ المعاملة أُغلقت بـ commit بالفعل قبل هذه الدالة. لو تركنا
-                // الاستثناء يخرج، تتوقف بقية المرفقات ولن يُنشأ تقرير الاستمارة
-                // رغم أن بيانات الكفيل حُفظت. لذا: نتراجع عن صف المرفق الفاشل
-                // (الجديد فقط، لا موجود سابق) ونكمل، والخطأ يُسجَّل للمراجعة.
-                Attachment::where('id', $operation['attachment_id'])->delete();
-
-                Log::error('UPDATE_ATTACHMENT_FINALIZE_FAILED', [
-                    'sponsorship_id' => $sponsorship->id,
-                    'attachment_id' => $operation['attachment_id'],
-                    'file_name' => $operation['file_name'],
-                    'error' => $exception->getMessage(),
-                ]);
-
-                continue;
-            }
-
-            // الملف نُقل، فمجلد الرفع المؤقت الخاص به صار فارغاً غالباً:
-            // يُحذف الآن (البقية الخاملة يتكفل بها الكنس الدوري أسفل الدالة).
             $this->deleteTempUploadIfEmpty($operation['temp_path']);
 
             $storedAttachmentIds[] = $operation['attachment_id'];
@@ -4903,7 +4968,7 @@ $groupedFields = $sorted;
                     'server_attachment_id' => $operation['attachment_id'],
                 ]);
 
-                ProcessRcloneUploadJob::dispatch(
+                $driveUploads[$operation['attachment_id']] = new ProcessRcloneUploadJob(
                     $operation['attachment_id'],
                     $driveUpload->id,
                     $destinationPath,
@@ -4932,10 +4997,8 @@ $groupedFields = $sorted;
             }
         }
 
-        // نفس ما تفعله بوابة التسجيل: المرفقات المحفوظة تُرسل لتحسين المستندات،
-        // ثم تُكنس مجلدات الرفع المؤقت التي أصبحت فارغة بعد النقل.
         if ($storedAttachmentIds !== []) {
-            app(\App\Services\DocumentEnhancementService::class)->enqueue($storedAttachmentIds);
+            app(\App\Services\DocumentEnhancementService::class)->enqueue($storedAttachmentIds, $driveUploads);
             $this->sweepEmptyTempUploadDirs();
         }
     }

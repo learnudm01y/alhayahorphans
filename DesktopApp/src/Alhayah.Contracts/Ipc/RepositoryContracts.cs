@@ -317,6 +317,12 @@ public sealed record EntityStateResponse
 
     [JsonPropertyName("provenance")]
     public EntityStateProvenance? Provenance { get; init; }
+
+    [JsonPropertyName("rowVersion")]
+    public string? RowVersion { get; init; }
+
+    [JsonPropertyName("lastSuccessfulSourcePullAtUtc")]
+    public DateTimeOffset? LastSuccessfulSourcePullAtUtc { get; init; }
 }
 
 public sealed record EntityStateReference

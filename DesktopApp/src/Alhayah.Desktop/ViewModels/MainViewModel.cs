@@ -8,7 +8,8 @@ public enum AppSection
     Dashboard,
     ConnectionSettings,
     ConflictReview,
-    Registration
+    Registration,
+    Sponsorship
 }
 
 public sealed class MainViewModel : ViewModelBase
@@ -22,12 +23,15 @@ public sealed class MainViewModel : ViewModelBase
         IDesktopIpcClient ipcClient,
         ConnectionSettingsViewModel connectionSettings,
         ConflictReviewViewModel conflictReview,
-        RegistrationViewModel registration)
+        RegistrationViewModel registration,
+        SponsorshipViewModel sponsorship)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         ConnectionSettings = connectionSettings ?? throw new ArgumentNullException(nameof(connectionSettings));
         ConflictReview = conflictReview ?? throw new ArgumentNullException(nameof(conflictReview));
         Registration = registration ?? throw new ArgumentNullException(nameof(registration));
+        Sponsorship = sponsorship ?? throw new ArgumentNullException(nameof(sponsorship));
+        NavigateToSponsorshipCommand = new AsyncRelayCommand(NavigateToSponsorshipAsync);
         conflictReview.ConflictDetected += (_, _) =>
         {
             SelectedSection = AppSection.ConflictReview;
@@ -54,6 +58,7 @@ public sealed class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsSettingsSelected));
             OnPropertyChanged(nameof(IsConflictReviewSelected));
             OnPropertyChanged(nameof(IsRegistrationSelected));
+            OnPropertyChanged(nameof(IsSponsorshipSelected));
         }
     }
 
@@ -66,6 +71,18 @@ public sealed class MainViewModel : ViewModelBase
     public ConflictReviewViewModel ConflictReview { get; }
 
     public RegistrationViewModel Registration { get; }
+
+    public SponsorshipViewModel Sponsorship { get; }
+
+    public bool IsSponsorshipSelected => SelectedSection == AppSection.Sponsorship;
+
+    public AsyncRelayCommand NavigateToSponsorshipCommand { get; }
+
+    private async Task NavigateToSponsorshipAsync()
+    {
+        SelectedSection = AppSection.Sponsorship;
+        await Sponsorship.LoadAsync();
+    }
 
     public bool IsConflictReviewSelected => SelectedSection == AppSection.ConflictReview;
 

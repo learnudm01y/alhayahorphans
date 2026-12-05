@@ -7,6 +7,7 @@ using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
+using Alhayah.LocalData.Services;
 using Alhayah.SyncService.Connectors;
 using Alhayah.SyncService.Cursors;
 using Alhayah.SyncService.Identity;
@@ -107,6 +108,68 @@ public sealed class LaravelConnectorTests
         Assert.Equal(operationId, operation.GetProperty("operationId").GetGuid());
         Assert.Equal($"desktop:{operationId:N}", operation.GetProperty("idempotencyKey").GetString());
         Assert.Equal("fieldPatches", operation.EnumerateObject().Single(property => property.Name == "fieldPatches").Name);
+    }
+
+    [Fact]
+    public async Task SponsorshipCreate_RetryUsesCommittedPayloadInsteadOfNewerCache()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        int calls = 0;
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => ++calls == 1
+            ? JsonResponse("{\"retry_after\":0}", (HttpStatusCode)429)
+            : JsonResponse(PushResultJson(operationId, clientUuid)));
+        SyncEnvelope seed = SynchronizationTestHarness.CreateEnvelope(SourceId, operationId, clientUuid);
+        SyncEnvelope envelope = seed with
+        {
+            Entity = seed.Entity with { EntityType = EntityTypes.Sponsorship },
+            ExtensionData = new Dictionary<string, JsonElement>
+            {
+                ["desktopSponsorshipCreatePayload"] = JsonSerializer.SerializeToElement(new { notes = "committed-create" })
+            }
+        };
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            CachedEntity entity = await new UnitOfWork(context).CreateAsync(envelope, "{\"notes\":\"committed-create\"}",
+                "synthetic", new LocalAuditContext(null, LocalPermissions.Save, 1));
+            entity.PayloadJson = "{\"notes\":\"newer-local-edit\"}";
+            await context.SaveChangesAsync();
+        }
+        LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([envelope], CancellationToken.None);
+        Assert.Equal("applied", Assert.Single(result.Results).Status);
+        Assert.Equal(2, fixture.Handler.Requests.Count);
+        Assert.Equal(fixture.Handler.Requests[0].BodyText, fixture.Handler.Requests[1].BodyText);
+        using JsonDocument body = JsonDocument.Parse(fixture.Handler.Requests[0].BodyText!);
+        JsonElement operation = body.RootElement.GetProperty("operations")[0];
+        Assert.Equal("committed-create", operation.GetProperty("payload").GetProperty("notes").GetString());
+        Assert.False(operation.TryGetProperty("desktopSponsorshipCreatePayload", out _));
+        Assert.False(operation.TryGetProperty("desktopSaveRequestSha256", out _));
+    }
+
+    [Fact]
+    public async Task SponsorshipCreate_MissingCommittedSnapshotDoesNotFallBackToMutableCache()
+    {
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse("{}"));
+        SyncEnvelope seed = SynchronizationTestHarness.CreateEnvelope(SourceId, Guid.NewGuid(), Guid.NewGuid());
+        SyncEnvelope envelope = seed with { Entity = seed.Entity with { EntityType = EntityTypes.Sponsorship } };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Connector.PushBatchAsync([envelope], CancellationToken.None));
+        Assert.Empty(fixture.Handler.Requests);
+    }
+
+    [Fact]
+    public async Task SponsorshipUpdate_WithoutServerBaseVersionStaysPendingInsteadOfInventingAVersion()
+    {
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse("{}"));
+        SyncEnvelope seed = SynchronizationTestHarness.CreateEnvelope(SourceId, Guid.NewGuid(), Guid.NewGuid());
+        SyncEnvelope envelope = seed with
+        {
+            OperationType = SyncOperationType.Update, BaseVersion = null,
+            Entity = seed.Entity with { EntityType = EntityTypes.Sponsorship, CanonicalId = "42" }
+        };
+        LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([envelope], CancellationToken.None);
+        Assert.Equal(envelope.OperationId, Assert.Single(result.PendingOperationIds));
+        Assert.Empty(result.Results);
+        Assert.Empty(fixture.Handler.Requests);
     }
 
     [Fact]

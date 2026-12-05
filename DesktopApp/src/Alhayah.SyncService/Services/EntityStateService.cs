@@ -115,9 +115,17 @@ public sealed class EntityStateService
             ? await BuildAttachmentSummaryAsync(context, sourceId, entity, cancellationToken).ConfigureAwait(false)
             : EmptySummary();
 
+        SyncCheckpoint? checkpoint = await context.SyncCheckpoints.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.SourceId == sourceId && item.Channel == "changes", cancellationToken)
+            .ConfigureAwait(false);
+
         return new EntityStateResponse
         {
             ClientUuid = entity.ClientUuid,
+            RowVersion = entity.RowVersion,
+            LastSuccessfulSourcePullAtUtc = sourceId.StartsWith("laravel:", StringComparison.Ordinal) &&
+                checkpoint is { ReconciliationRequired: false, LastCommittedChangeId: not null, Cursor: not null }
+                ? checkpoint.UpdatedAtUtc : null,
             CanonicalId = entity.CanonicalId ?? mapping?.CanonicalId,
             IdentityState = resolution switch
             {

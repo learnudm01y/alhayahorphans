@@ -244,7 +244,7 @@ class DocumentEnhancementTest extends TestCase
         yield 'empty preference' => ['', false];
         yield 'missing classification' => ['unclassified', false];
         yield 'classification is not itself a preference' => ['document', false];
-        yield 'numeric ID of a document row' => ['7', true];
+        yield 'numeric image preference wins over document ID' => ['7', false];
         yield 'image ID collides with document preference' => ['13', true];
         yield 'admin document ID without preference' => ['12', true];
         yield 'admin image ID' => ['8', false];
@@ -487,6 +487,154 @@ class DocumentEnhancementTest extends TestCase
         Queue::assertPushed(EnhanceRegistrationDocument::class, 1);
         Process::assertRanTimes(fn () => true, 1);
         $this->assertWorkRemoved();
+    }
+
+    private function driveJob(Attachment $attachment): \App\Jobs\ProcessRcloneUploadJob
+    {
+        if (!Schema::hasTable('google_drive_uploads')) {
+            Schema::create('google_drive_uploads', function (Blueprint $table): void {
+                $table->id();
+                foreach (['local_file_path', 'local_file_hash', 'file_name', 'mime_type', 'upload_status', 'entity_type', 'entity_id', 'attachment_type', 'attachment_description', 'device_id', 'google_drive_file_id', 'google_drive_path'] as $column) {
+                    $table->string($column)->nullable();
+                }
+                foreach (['file_size_bytes', 'upload_progress', 'uploaded_by', 'retry_count', 'server_attachment_id'] as $column) {
+                    $table->unsignedBigInteger($column)->nullable();
+                }
+                $table->boolean('synced_to_server')->default(false);
+                $table->timestamps();
+            });
+            Schema::create('offline_upload_statuses', function (Blueprint $table): void {
+                $table->id();
+                $table->unsignedBigInteger('user_id')->nullable();
+                $table->string('file_name');
+                $table->string('status');
+                $table->string('google_drive_file_id')->nullable();
+                $table->timestamps();
+            });
+        }
+        $upload = \App\Models\GoogleDriveUpload::create([
+            'file_name' => $attachment->stored_file_name, 'upload_status' => 'pending',
+            'attachment_description' => 'وثيقة الهوية', 'server_attachment_id' => $attachment->id,
+        ]);
+
+        return new \App\Jobs\ProcessRcloneUploadJob(
+            $attachment->id, $upload->id, Storage::disk('public')->path(substr($attachment->file_path, 8)),
+            'Test organization', 'Test family', 'وثيقة الهوية', 'png', true, 'Test owner'
+        );
+    }
+
+    public function test_update_completion_does_not_dispatch_drive_ahead_of_enhancement(): void
+    {
+        config(['services.rclone.enabled' => true]);
+        $attachment = $this->attachment();
+        $this->driveJob($attachment);
+        $sponsorship = (object) [
+            'id' => 123, 'identity_number' => '111111111', 'orphan_name' => 'Test family',
+            'sponsoring_organization' => 'Test',
+            'sponsor' => (object) ['google_drive_enabled' => true, 'sponsor_name' => 'Test'],
+        ];
+        $operation = [
+            'attachment_id' => $attachment->id, 'final_path' => substr($attachment->file_path, 8),
+            'temp_path' => 'temp_uploads/123456/nonexistent.png', 'file_name' => $attachment->stored_file_name,
+            'file_size' => $attachment->file_size, 'mime_type' => 'image/png',
+            'person' => ['role' => 'sponsored', 'identity' => '111111111', 'drive_eligible' => true, 'name' => 'Test owner', 'label' => 'Sponsored'],
+            'document_type' => \App\Models\DocumentType::find(7),
+        ];
+        $controller = app(\App\Http\Controllers\Users\ShowGeneralRegisrationController::class);
+        (new \ReflectionMethod($controller, 'completeUpdateAttachmentUploads'))->invoke($controller, $sponsorship, [$operation]);
+        Queue::assertNotPushed(\App\Jobs\ProcessRcloneUploadJob::class);
+        Queue::assertPushed(EnhanceRegistrationDocument::class, fn ($job) => $job->driveUpload instanceof \App\Jobs\ProcessRcloneUploadJob);
+    }
+
+    public function test_drive_dispatch_waits_for_enhanced_bytes(): void
+    {
+        $attachment = $this->attachment();
+        $drive = $this->driveJob($attachment);
+        $this->documents->enqueue([$attachment->id], [$attachment->id => $drive]);
+        Queue::assertNotPushed(\App\Jobs\ProcessRcloneUploadJob::class);
+        $enhance = Queue::pushed(EnhanceRegistrationDocument::class)->first();
+        $this->fakeEnhanced();
+        unserialize(serialize($enhance))->handle($this->documents);
+        Queue::assertPushed(\App\Jobs\ProcessRcloneUploadJob::class, function ($job): bool {
+            return file_get_contents($job->finalPath) === $this->enhancedBytes;
+        });
+    }
+
+    public function test_drive_uses_original_only_after_terminal_enhancement_failure(): void
+    {
+        $attachment = $this->attachment();
+        $drive = $this->driveJob($attachment);
+        $this->documents->enqueue([$attachment->id], [$attachment->id => $drive]);
+        $enhance = Queue::pushed(EnhanceRegistrationDocument::class)->first();
+        $payload = serialize($enhance);
+        $this->fakeProcess('invalid-json', null);
+        $failure = null;
+        try {
+            $enhance->handle($this->documents);
+        } catch (RuntimeException $exception) {
+            $failure = $exception;
+        }
+        $this->assertInstanceOf(RuntimeException::class, $failure);
+        Queue::assertNotPushed(\App\Jobs\ProcessRcloneUploadJob::class);
+        unserialize($payload)->failed($failure);
+        $this->assertSame('failed', $attachment->fresh()->document_enhancement_status);
+        Queue::assertPushed(\App\Jobs\ProcessRcloneUploadJob::class, fn ($job) => file_get_contents($job->finalPath) === $this->originalBytes);
+    }
+
+    public function test_non_document_and_missing_schema_still_dispatch_drive(): void
+    {
+        $attachment = $this->attachment(['file_type' => 'photo']);
+        $drive = $this->driveJob($attachment);
+        $this->documents->enqueue([$attachment->id], [$attachment->id => $drive]);
+        Queue::assertNotPushed(EnhanceRegistrationDocument::class);
+        Queue::assertPushed(\App\Jobs\ProcessRcloneUploadJob::class, 1);
+        Schema::table('attachments', fn (Blueprint $table) => $table->dropColumn('document_enhancement_status'));
+        $this->documents->enqueue([$attachment->id], [$attachment->id => $drive]);
+        Queue::assertPushed(\App\Jobs\ProcessRcloneUploadJob::class, 2);
+    }
+
+    public function test_enhancement_cannot_expand_a_cropped_file_beyond_250_kib(): void
+    {
+        $attachment = $this->queuedAttachment();
+        $this->fakeProcess(json_encode($this->metadata()), str_pad($this->enhancedBytes, 250 * 1024 + 1, 'x'));
+        $failure = null;
+        try {
+            $this->job($attachment)->handle($this->documents);
+        } catch (RuntimeException $exception) {
+            $failure = $exception;
+        }
+        $this->assertInstanceOf(RuntimeException::class, $failure);
+        $this->assertSame($this->originalBytes, Storage::disk('public')->get(substr($attachment->file_path, 8)));
+    }
+
+    public function test_serialized_drive_retry_keeps_remote_name_after_remote_success_and_database_failure(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $attachment = $this->attachment();
+        $job = $this->driveJob($attachment);
+        $payload = serialize($job);
+        $names = [];
+        $rclone = \Mockery::mock(\App\Services\RcloneGoogleDriveService::class);
+        $rclone->shouldReceive('uploadFile')->twice()->andReturnUsing(function ($path, $organization, $family, $name) use (&$names): array {
+            $names[] = $name;
+            return ['success' => true, 'remote_path' => 'drive/'.$name.'.png'];
+        });
+        DB::unprepared("CREATE TRIGGER reject_drive_completion BEFORE UPDATE ON google_drive_uploads WHEN NEW.upload_status = 'completed' BEGIN SELECT RAISE(ABORT, 'simulated acknowledgement failure'); END");
+        $failure = null;
+        try {
+            unserialize($payload)->handle($rclone);
+        } catch (\Exception $exception) {
+            $failure = $exception;
+        }
+        $this->assertNotNull($failure);
+        $this->assertSame('pending', \App\Models\GoogleDriveUpload::find($job->googleDriveUploadId)->upload_status);
+        DB::unprepared('DROP TRIGGER reject_drive_completion');
+        unserialize($payload)->handle($rclone);
+        $this->assertCount(2, $names);
+        $this->assertSame($names[0], $names[1]);
+        $this->assertSame('completed', \App\Models\GoogleDriveUpload::find($job->googleDriveUploadId)->upload_status);
+        $this->assertSame($attachment->file_path, $attachment->fresh()->file_path);
+        $this->assertSame($attachment->stored_file_name, $attachment->fresh()->stored_file_name);
     }
 
     public static function unchangedResults(): iterable

@@ -21,7 +21,7 @@ else:
     cv2.setNumThreads(1)
     cv2.ocl.setUseOpenCL(False)
 
-MAX_JPEG_BYTES = 5_000_000
+MAX_JPEG_BYTES = 250 * 1024
 FORMATS = {"JPEG", "PNG", "WEBP", "TIFF", "BMP"}
 
 

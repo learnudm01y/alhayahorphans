@@ -112,18 +112,30 @@
                                     <td>
                                         <div>{{ $source ? $source->display_name : '—' }}</div>
                                         <small class="text-muted">ملف {{ str_pad((string) $row->source_file_id_number, 6, '0', STR_PAD_LEFT) }}</small>
+                                        @if($source && $source->record_id)
+                                            <div class="mt-1">
+                                                <a href="{{ route('admin.records.management.show', $source->record_id) }}"
+                                                   class="btn btn-outline-info btn-sm" target="_blank" rel="noopener" title="عرض سجل ملف المصدر">
+                                                    <i class="fas fa-eye"></i> عرض السجل
+                                                </a>
+                                            </div>
+                                        @endif
                                     </td>
                                     <td>
+                                        @php $targetRecordId = $row->data_id ?: ($target ? $target->record_id : null); @endphp
                                         <div>{{ $target ? $target->display_name : ($isPromotion ? $memberName : '—') }}</div>
                                         @if($isPromotion && !$row->data_id)
                                             <small class="text-muted d-block">لم يُنشأ ملف المعيل بعد؛ الإنشاء عند الموافقة فقط.</small>
                                         @endif
-                                        <small class="text-muted">
-                                            ملف {{ str_pad((string) $row->file_id_number, 6, '0', STR_PAD_LEFT) }}
-                                            @if($row->data_id)
-                                                · <a href="{{ route('admin.records.management.show', $row->data_id) }}">عرض السجل</a>
-                                            @endif
-                                        </small>
+                                        <small class="text-muted">ملف {{ str_pad((string) $row->file_id_number, 6, '0', STR_PAD_LEFT) }}</small>
+                                        @if($targetRecordId)
+                                            <div class="mt-1">
+                                                <a href="{{ route('admin.records.management.show', $targetRecordId) }}"
+                                                   class="btn btn-outline-info btn-sm" target="_blank" rel="noopener" title="عرض سجل ملف الهدف">
+                                                    <i class="fas fa-eye"></i> عرض السجل
+                                                </a>
+                                            </div>
+                                        @endif
                                     </td>
                                     <td>
                                         @switch($row->status)

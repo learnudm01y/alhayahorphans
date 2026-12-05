@@ -1,0 +1,91 @@
+<UserControl x:Class="Alhayah.Desktop.Views.SponsorshipView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FlowDirection="RightToLeft" FontFamily="{StaticResource AppFontFamily}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="الكفالات والمستحقات" FontSize="{StaticResource TitleFontSize}" FontWeight="SemiBold" />
+            <TextBlock Text="تحرير الكفالة محليًا؛ المبالغ لا تُستنتج من مدة الكفالة أو حالتها." Margin="0,6,0,12"
+                       Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Left" Content="بحث محلي" Command="{Binding SearchCommand}" Padding="14,6" Margin="8,0,0,0" />
+            <TextBox Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" Padding="8"
+                     AutomationProperties.Name="البحث في الكفالات المحلية" />
+        </DockPanel>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button Content="فتح المحدد" Command="{Binding OpenCommand}" Padding="10,6" />
+                    <Button Content="كفالة جديدة" Command="{Binding NewCommand}" Padding="10,6" Margin="8,0,0,0" />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedRecord}"
+                         AutomationProperties.Name="الكفالات المحفوظة محليًا">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="6">
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding FileNumber}" Foreground="{StaticResource TextMutedBrush}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="16">
+                        <ItemsControl ItemsSource="{Binding Fields}" IsEnabled="{Binding IsEditorEnabled}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,12">
+                                        <TextBlock Text="{Binding Label}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Padding="7"
+                                                 AutomationProperties.Name="{Binding Label}"
+                                                 Visibility="{Binding IsText, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <StackPanel Visibility="{Binding IsLookup, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Left" Content="إزالة المرجع" Command="{Binding ClearLookupCommand}" Margin="8,0,0,0" />
+                                                <ComboBox ItemsSource="{Binding Options}" DisplayMemberPath="Label"
+                                                          SelectedItem="{Binding SelectedLookup}" AutomationProperties.Name="{Binding Label}" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Value, StringFormat='القيمة الأصلية: {0}'}" Margin="0,4,0,0"
+                                                       Foreground="{StaticResource TextMutedBrush}" />
+                                            <TextBlock Text="{Binding LookupMessage}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                    <StackPanel Orientation="Horizontal" Margin="0,12">
+                        <Button Content="حفظ محلي / إعادة نفس الطلب" Command="{Binding SaveCommand}" Padding="14,8" />
+                        <Button Content="تحديث الحالة المحلية" Command="{Binding RefreshStateCommand}" Padding="14,8" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding StateText}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding ProvenanceText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding LastSyncText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding ReferencesText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding RelationshipsText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <Border Padding="12" Margin="0,12,0,0" Background="{StaticResource SurfaceBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+                        <TextBlock Text="{Binding FinancialText}" TextWrapping="Wrap" />
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <TextBlock Grid.Row="3" Text="{Binding StatusMessage}" Margin="0,12,0,0"
+                   Foreground="{StaticResource SecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+</UserControl>

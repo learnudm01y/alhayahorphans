@@ -63,9 +63,10 @@ class MemberTransferRequestController extends Controller
             ->unique();
 
         $guardians = Data::whereIn('file_id_number', $fileNumbers)
-            ->get(['file_id_number', 'data_first_name', 'data_father_name', 'data_grand_father_name', 'data_family_name'])
+            ->get(['id', 'file_id_number', 'data_first_name', 'data_father_name', 'data_grand_father_name', 'data_family_name'])
             ->map(function ($guardian) use ($transferService) {
                 return (object) [
+                    'record_id' => (int) $guardian->id,
                     'file_id_number' => (int) $guardian->file_id_number,
                     'display_name' => $transferService->guardianFullName($guardian) ?: '—',
                 ];

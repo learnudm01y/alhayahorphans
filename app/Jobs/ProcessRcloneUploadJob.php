@@ -22,6 +22,7 @@ class ProcessRcloneUploadJob implements ShouldQueue
 
     public $tries = 5; // Retry up to 5 times on failure
     public $timeout = 3600; // Allow 1 hour for huge files
+    private ?string $remoteBaseName = null;
 
     /**
      * ⚠️ بدون $backoff كانت المحاولات الخمس تنطلق متتالية بلا أي تأخير، فأي
@@ -50,7 +51,9 @@ class ProcessRcloneUploadJob implements ShouldQueue
         // اسم صاحب الوثيقة فعلياً (المعيل/المتوفى/فرد الأسرة). وسيط أخير اختياري
         // حتى تبقى المهام المُسلسلة القديمة بثمانية وسائط صالحة للتفكيك.
         public ?string $ownerName = null
-    ) {}
+    ) {
+        $this->remoteBaseName = $this->driveAttachmentBaseName();
+    }
 
     /**
      * Execute the job.
@@ -108,7 +111,7 @@ class ProcessRcloneUploadJob implements ShouldQueue
                 $this->finalPath,
                 $this->associationName,
                 $this->orphanName,
-                $this->driveAttachmentBaseName(),
+                $this->remoteBaseName ??= $this->driveAttachmentBaseName(),
                 $this->extension,
                 1
             );

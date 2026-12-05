@@ -48,6 +48,9 @@ public partial class App : Application
         services.AddSingleton<IRegistrationService, RegistrationService>();
         services.AddSingleton<ConflictReviewViewModel>();
         services.AddSingleton<RegistrationViewModel>();
+        services.AddSingleton<SponsorshipRepository>();
+        services.AddSingleton<ISponsorshipService, SponsorshipService>();
+        services.AddSingleton<SponsorshipViewModel>();
         services.AddTransient<ConnectionSettingsViewModel>();
         services.AddTransient<MainViewModel>();
         services.AddTransient<MainWindow>();

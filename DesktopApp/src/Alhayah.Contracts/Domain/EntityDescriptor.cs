@@ -15,6 +15,7 @@ public static class EntityTypes
     public const string Family = "laravel.data";
     public const string Orphan = "laravel.re_people";
     public const string Attachment = "laravel.attachments";
+    public const string Sponsorship = "laravel.sponsorships";
 }
 
 public sealed record EntityDescriptor

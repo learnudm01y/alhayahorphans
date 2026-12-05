@@ -88,7 +88,7 @@
             if (statsHtml !== undefined) { elStats.innerHTML = statsHtml; }
         }
 
-        function showError(message) {
+        function showError(message, detail) {
             stopPolling();
             busy = false;
             card.classList.add('psp-error');
@@ -96,6 +96,7 @@
             elMsg.textContent = message || 'حدث خطأ غير متوقع أثناء الحفظ. يرجى المحاولة مرة أخرى.';
             elStats.innerHTML = '';
             setSubmitDisabled(false);
+            form.dispatchEvent(new CustomEvent('portal-save-error', {detail: detail || {}}));
         }
 
         function setSubmitDisabled(disabled) {
@@ -205,16 +206,31 @@
                 showError('انقطع الاتصال أثناء الرفع. تحقق من الإنترنت وحاول مرة أخرى.');
             };
             xhr.onabort = function () { showError('تم إلغاء العملية.'); };
+            xhr.timeout = 300000;
+            xhr.ontimeout = function () {
+                showError('لم يصل تأكيد الحفظ خلال المهلة؛ بقيت المسودة على الجهاز. تحقق من حالة بياناتك قبل إعادة المحاولة.');
+            };
 
-            xhr.onload = function () {
+            xhr.onload = async function () {
                 stopPolling();
                 var data = null;
                 try { data = JSON.parse(xhr.responseText); } catch (e) { /* ليس JSON */ }
 
                 if (xhr.status >= 200 && xhr.status < 300) {
-                    if (data && data.success === false) { return showError(data.message); }
-                    render(100, (data && data.message) || 'تم الحفظ بنجاح', '');
-                    var target = (data && data.redirect) || (xhr.responseURL && xhr.responseURL !== window.location.href ? xhr.responseURL : null);
+                    if (!data || data.success !== true) { return showError((data && data.message) || 'لم يصل تأكيد حفظ صالح من الخادم؛ بقيت المسودة على الجهاز.'); }
+                    var cleanup = [];
+                    form.dispatchEvent(new CustomEvent('portal-save-success', {detail: {
+                        data: data, waitUntil: function (promise) { cleanup.push(Promise.resolve(promise)); }
+                    }}));
+                    var cleanupResults = await Promise.allSettled(cleanup);
+                    render(100, data.message || 'تم الحفظ بنجاح', '');
+                    var target = data.redirect || (xhr.responseURL && xhr.responseURL !== window.location.href ? xhr.responseURL : null);
+                    if (cleanupResults.some(function (result) { return result.status === 'rejected'; })) {
+                        card.classList.add('psp-error');
+                        elTitle.textContent = 'تم حفظ البيانات';
+                        elMsg.textContent = 'حُفظت البيانات على الخادم، لكن تعذر حذف المسودة المحلية. احذفها من هذا الجهاز بعد التأكد من البيانات.';
+                        return;
+                    }
                     setTimeout(function () {
                         if (target) { window.location.href = target; } else { window.location.reload(); }
                     }, 400);
@@ -228,7 +244,7 @@
                     else if (xhr.status === 401 || xhr.status === 403) { msg = 'غير مصرّح لك بتنفيذ هذه العملية. أعد تسجيل الدخول.'; }
                     else { msg = 'حدث خطأ في الخادم (' + xhr.status + '). يرجى المحاولة مرة أخرى.'; }
                 }
-                showError(msg);
+                showError(msg, {status: xhr.status, data: data});
             };
 
             xhr.send(fd);

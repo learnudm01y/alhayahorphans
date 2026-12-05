@@ -594,7 +594,7 @@ window.showCropperModal = async function(file, callback) {
   // ببوابة التسجيل، وصفحة التحديث تستخدم المحرّك بدونها — فالبديل المحلي لازم.
   const isImage = typeof isImageAttachmentFile === 'function'
     ? isImageAttachmentFile(file)
-    : (String(file.type || '').startsWith('image/') || /\.(heic|heif)$/i.test(String(file.name || '')));
+    : (String(file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|ico|jfif|heic|heif)$/i.test(String(file.name || '')));
 
   if (!isImage) {
     console.error('[showCropperModal] الملف ليس صورة:', file.type);
@@ -662,6 +662,22 @@ window.showCropperModal = async function(file, callback) {
   let cropperReady = false;
   let timeoutTimer = null;
   let objectUrl = null;
+  let modalHidden = true;
+  let finished = false;
+  const deliver = callback;
+  callback = function (processed, reason) {
+    if (finished) return;
+    finished = true;
+    const complete = function () {
+      cleanup();
+      deliver(processed, reason);
+    };
+    if (modalHidden) complete();
+    else {
+      elements.modal.addEventListener('hidden.bs.modal', complete, {once: true});
+      bootstrap.Modal.getInstance(elements.modal)?.hide();
+    }
+  };
 
   // وظائف مساعدة
   function enableControls(enable = true) {
@@ -753,7 +769,10 @@ window.showCropperModal = async function(file, callback) {
   }
 
   // تنظيف عند إغلاق المودال
-  elements.modal.addEventListener('hidden.bs.modal', cleanup, { once: true });
+  elements.modal.addEventListener('hidden.bs.modal', function () {
+    modalHidden = true;
+    cleanup();
+  }, {once: true});
 
   // مهلة زمنية (5 دقائق)
   timeoutTimer = setTimeout(() => {
@@ -1165,27 +1184,29 @@ window.showCropperModal = async function(file, callback) {
         statusText.innerHTML = '<small>جاري تحويل الصورة...</small>';
       }
 
-      // تحويل canvas إلى blob
-      const blob = await new Promise((resolve, reject) => {
-        canvas.toBlob((blob) => {
-          if (blob) {
-            resolve(blob);
-          } else {
-            reject(new Error('فشل في تحويل الصورة'));
-          }
-        }, file.type, 0.9);
-      });
-
-      console.log('[CropButton] تم تحويل canvas إلى blob:', blob.size, 'bytes');
-
-      // إنشاء اسم ملف جديد مع إشارة أنه مقصوص
-      const originalName = file.name.replace(/\.[^/.]+$/, '');
-      const extension = file.name.match(/\.[^/.]+$/)?.[0] || '.jpg';
-      const croppedFileName = `${originalName}_cropped${extension}`;
-
-      // إنشاء ملف جديد
+      const maxCroppedBytes = 250 * 1024;
+      let blob = null;
+      let outputCanvas = canvas;
+      for (let step = 0; step < 8; step++) {
+        for (const quality of [0.9, 0.8, 0.68, 0.56, 0.45]) {
+          blob = await new Promise(resolve => outputCanvas.toBlob(resolve, 'image/jpeg', quality));
+          if (blob && blob.size <= maxCroppedBytes) break;
+        }
+        if (blob && blob.size <= maxCroppedBytes) break;
+        const width = Math.round(outputCanvas.width * 0.8);
+        const height = Math.round(outputCanvas.height * 0.8);
+        if (Math.min(width, height) < 420) break;
+        outputCanvas = document.createElement('canvas');
+        outputCanvas.width = width;
+        outputCanvas.height = height;
+        outputCanvas.getContext('2d').drawImage(canvas, 0, 0, width, height);
+      }
+      if (!blob || blob.size > maxCroppedBytes) {
+        throw new Error('تعذر تجهيز صورة مقروءة بحجم 250KB؛ أعد التصوير أو حدد مساحة أصغر.');
+      }
+      const croppedFileName = file.name.replace(/\.[^/.]+$/, '') + '_cropped.jpg';
       const croppedFile = new File([blob], croppedFileName, {
-        type: file.type,
+        type: 'image/jpeg',
         lastModified: Date.now()
       });
       // نقل _fileType من الملف الأصلي للملف المقصوص
@@ -1249,6 +1270,9 @@ window.showCropperModal = async function(file, callback) {
           console.log('[CropButton] الملف صغير بما فيه الكفاية، لا حاجة للضغط');
         }
       }
+
+      if (finalFile.size > maxCroppedBytes) finalFile = croppedFile;
+      finalFile._fileType = fileType;
 
       // تحديث شريط التقدم - انتهاء المعالجة
       if (progressBar && statusText) {
@@ -1337,6 +1361,7 @@ window.showCropperModal = async function(file, callback) {
     elements.modal.removeEventListener('shown.bs.modal', modalShownHandler);
   });
 
+  modalHidden = false;
   modal.show();
 };
 
@@ -1624,16 +1649,17 @@ document.addEventListener('DOMContentLoaded', function() {
 
         let done = false;
         let cropping = false;
-        let everShown = false;
-        let poller = null;
         let watchdog = null;
         const cropBtn = document.getElementById('cropperCropBtn');
         const markCropping = function () { cropping = true; };
+        const onHidden = function () {
+          if (!cropping) queueMicrotask(function () { finish(null, '__cancel__'); });
+        };
 
         const finish = function (processed, reason) {
           if (done) return;
           done = true;
-          if (poller) clearInterval(poller);
+          modal.removeEventListener('hidden.bs.modal', onHidden);
           if (watchdog) clearTimeout(watchdog);
           if (cropBtn) cropBtn.removeEventListener('click', markCropping);
           release();
@@ -1647,21 +1673,10 @@ document.addEventListener('DOMContentLoaded', function() {
           finish(null, 'انتهى وقت القص');
         }, WATCHDOG_MS);
 
-        // إغلاق المودال بالـX أو ESC لا ينادي الـcallback؛ بلا هذا الرصد
-        // يتجمّد الطابور وتتعطل كل الصور التالية.
-        // تحويل HEIC قد يؤخّر فتح المودال، فلا يُعقل إخلاؤه قبل أن يظهر مرة.
-        poller = setInterval(function () {
-          if (done || cropping) return;
-          if (!everShown) {
-            if (modal.classList.contains('show')) everShown = true;
-            return;
-          }
-          if (!modal.classList.contains('show')) {
-            finish(null, '__cancel__');
-          }
-        }, 1000);
-
-        openCropper(file, finish);
+        modal.addEventListener('hidden.bs.modal', onHidden);
+        Promise.resolve(openCropper(file, finish)).catch(function (error) {
+          finish(null, error.message || 'تعذر فتح أداة القص');
+        });
       });
     }).catch(function (err) {
       console.error('[showCropperModal] فشل في حوار القص:', err);

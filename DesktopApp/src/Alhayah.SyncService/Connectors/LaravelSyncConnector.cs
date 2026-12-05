@@ -877,7 +877,7 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
         CancellationToken cancellationToken)
     {
         Guid[] creates = envelopes
-            .Where(envelope => envelope.OperationType == SyncOperationType.Create)
+            .Where(envelope => envelope.OperationType == SyncOperationType.Create && envelope.Entity.EntityType != EntityTypes.Sponsorship)
             .Select(envelope => envelope.Entity.ClientUuid)
             .ToArray();
         Dictionary<Guid, JsonElement> payloads = new();
@@ -960,7 +960,15 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
 
         if (envelope.OperationType == SyncOperationType.Create)
         {
-            if (!createPayloads.TryGetValue(envelope.Entity.ClientUuid, out JsonElement payload))
+            JsonElement payload;
+            if (envelope.Entity.EntityType == EntityTypes.Sponsorship)
+            {
+                if (envelope.ExtensionData is null ||
+                    !envelope.ExtensionData.TryGetValue("desktopSponsorshipCreatePayload", out payload) ||
+                    payload.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException("A sponsorship create requires its committed request snapshot.");
+            }
+            else if (!createPayloads.TryGetValue(envelope.Entity.ClientUuid, out payload))
             {
                 throw new InvalidOperationException("A create operation requires its cached local payload.");
             }
@@ -1068,6 +1076,12 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
 
     private static bool IsReady(SyncEnvelope envelope)
     {
+        if (envelope.Entity.EntityType == EntityTypes.Sponsorship &&
+            envelope.OperationType != SyncOperationType.Create && envelope.BaseVersion is null)
+        {
+            return false;
+        }
+
         if (envelope.Entity.References.Any(reference => !reference.IsDeleted && string.IsNullOrWhiteSpace(reference.TargetCanonicalId)))
         {
             return false;

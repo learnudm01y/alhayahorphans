@@ -76,6 +76,14 @@
                     </StackPanel>
                 </Button>
 
+                <Button Command="{Binding NavigateToSponsorshipCommand}" Style="{StaticResource NavigationButtonStyle}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="20" Height="20" Margin="0,0,10,0" Data="{StaticResource SponsorshipIcon}"
+                              Stroke="{StaticResource SecondaryBrush}" StrokeThickness="1.7" Stretch="Uniform" />
+                        <TextBlock VerticalAlignment="Center" Text="الكفالات والمستحقات" />
+                    </StackPanel>
+                </Button>
+
                 <Button Command="{Binding NavigateToConflictsCommand}"
                         Style="{StaticResource NavigationButtonStyle}">
                     <StackPanel Orientation="Horizontal">
@@ -143,6 +151,11 @@
                 <Grid x:Name="RegistrationPanel"
                       Visibility="{Binding IsRegistrationSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <ContentControl x:Name="RegistrationHost" />
+                </Grid>
+
+                <Grid x:Name="SponsorshipPanel"
+                      Visibility="{Binding IsSponsorshipSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ContentControl x:Name="SponsorshipHost" />
                 </Grid>
 
                 <Grid x:Name="ConflictReviewPanel"

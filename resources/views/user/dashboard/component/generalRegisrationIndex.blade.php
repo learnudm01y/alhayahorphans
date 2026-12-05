@@ -225,6 +225,11 @@
 <div class="container py-4">
     @if(isset($sponsorship) && $sponsorship)
         {{-- Form --}}
+        <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2" id="update-draft-banner">
+            <div><div id="update-draft-status" role="status" aria-live="polite">جاري فحص المسودة المحفوظة على هذا الجهاز...</div>
+                <small>المسودة خاصة بهذا المتصفح. فتح الصفحة من جديد يحتاج اتصالاً. لا تمسح بيانات المتصفح قبل الحفظ النهائي.</small></div>
+            <button type="button" class="btn btn-sm btn-outline-danger" id="update-draft-clear">حذف المسودة من الجهاز</button>
+        </div>
         <form method="POST" action="{{ route('user.update-sponsorship-data') }}" id="sponsorshipForm" enctype="multipart/form-data" novalidate>
             @csrf
             <input type="hidden" name="sponsorship_id" value="{{ $sponsorship->id }}">
@@ -2362,7 +2367,232 @@
         const updateAttachmentUploadUrl = '{{ route("user.generalRegistration.uploadChunk") }}';
         const updateAttachmentClientLogUrl = '{{ route("client.log") }}';
         const updateAttachmentSponsorshipId = {{ (int) $sponsorship->id }};
+        const updateDraftUserId = {{ (int) auth()->id() }};
         const updateAttachmentFiles = new WeakMap();
+        let updateDraftStore = null;
+        let updateDraftRestoring = true;
+        let updateDraftStopped = false;
+        let updateDraftFailed = false;
+        let updateDraftPending = 0;
+        let updateDraftRevision = 0;
+        let updateDraftFingerprint = '';
+        let updateDraftPreservedFields = [];
+        let updateDraftPreservedRows = [];
+        let updateDraftUnplaced = [];
+        let updateDraftReady = Promise.resolve();
+
+        function showUpdateDraftStatus(message, warning = false) {
+            const status = document.getElementById('update-draft-status');
+            if (status) {
+                status.textContent = message;
+                status.className = warning ? 'text-danger fw-bold' : 'text-success';
+            }
+        }
+
+        function captureUpdateDraft() {
+            const form = document.getElementById('sponsorshipForm');
+            const fields = Array.from(form.elements).filter(function (element) {
+                return window.PortalUpdateDraft.fieldAllowed(element.name) && !['file', 'password'].includes(element.type);
+            }).map(function (element) {
+                return {name: element.name, value: element.multiple
+                    ? Array.from(element.selectedOptions).map(option => option.value) : element.value,
+                    checked: ['checkbox', 'radio'].includes(element.type) ? element.checked : undefined};
+            });
+            const familyRows = Array.from(form.querySelectorAll('.family-member-card')).map(function (card) {
+                const field = card.querySelector('[name^="family_members["]');
+                return {index: Number(field.name.match(/^family_members\[(\d+)\]/)[1]), id: card.dataset.memberId};
+            });
+            const attachments = [];
+            form.querySelectorAll('.update-attachment-input').forEach(function (input) {
+                (updateAttachmentFiles.get(input) || []).filter(item => !item.removed).forEach(function (item) {
+                    attachments.push({id: item.uploadUid, personKey: input.dataset.personKey,
+                        docTypeId: input.dataset.docTypeId, needsCrop: !!item.needsCrop, file: item.file});
+                });
+            });
+            return {fields: fields.concat(updateDraftPreservedFields), familyRows: familyRows.concat(updateDraftPreservedRows),
+                attachments: attachments.concat(updateDraftUnplaced)};
+        }
+
+        function saveUpdateDraft() {
+            if (updateDraftRestoring || updateDraftStopped || !updateDraftStore) return Promise.resolve(false);
+            const snapshot = captureUpdateDraft();
+            const fingerprint = JSON.stringify({...snapshot, attachments: snapshot.attachments.map(function (item) {
+                return {...item, file: {name: item.file.name, size: item.file.size, type: item.file.type, lastModified: item.file.lastModified}};
+            })});
+            if (fingerprint === updateDraftFingerprint) return Promise.resolve(!updateDraftFailed);
+            updateDraftFingerprint = fingerprint;
+            const revision = ++updateDraftRevision;
+            updateDraftPending++;
+            showUpdateDraftStatus('جاري حفظ التغييرات والمرفقات على الجهاز...');
+            return updateDraftStore.save(snapshot).then(function () {
+                if (revision === updateDraftRevision && !updateDraftStopped) {
+                    updateDraftFailed = false;
+                    showUpdateDraftStatus(updateDraftUnplaced.length
+                        ? 'حُفظت المسودة؛ بعض المرفقات تخص بطاقات غير متاحة حالياً ولن تُرسل.'
+                        : 'حُفظت المسودة والمرفقات على هذا الجهاز' + (navigator.onLine ? '.' : ' — لا يوجد اتصال بالإنترنت.'), !!updateDraftUnplaced.length);
+                }
+                return true;
+            }).catch(function () {
+                updateDraftFailed = true;
+                updateDraftFingerprint = '';
+                showUpdateDraftStatus('تعذر حفظ أحدث التغييرات على الجهاز؛ قد تكون المساحة ممتلئة. لا تغلق الصفحة قبل الحفظ النهائي أو توفير مساحة.', true);
+                return false;
+            }).finally(function () { updateDraftPending--; });
+        }
+
+        function restoreUpdateDraft(draft) {
+            const form = document.getElementById('sponsorshipForm');
+            const container = document.getElementById('family-members-container');
+            if (container) {
+                container.replaceChildren();
+                familyMemberIndex = 0;
+                draft.familyRows.forEach(function (row) {
+                    familyMemberIndex = row.index;
+                    addFamilyMember();
+                    const card = container.lastElementChild;
+                    card.dataset.memberId = row.id;
+                    if (!String(row.id).startsWith('new-')) card.querySelector('[name$="[is_new]"]')?.remove();
+                });
+                familyMemberIndex = Math.max(0, ...draft.familyRows.map(row => row.index + 1));
+            } else {
+                updateDraftPreservedRows = draft.familyRows;
+            }
+            draft.fields.forEach(function (field) {
+                if (!window.PortalUpdateDraft.fieldAllowed(field.name)) return;
+                let elements = Array.from(form.elements).filter(element => element.name === field.name);
+                const family = field.name.match(/^family_members\[(\d+)\]\[(id|person_id)\]$/);
+                if (!elements.length && family && container) {
+                    const card = Array.from(container.querySelectorAll('.family-member-card')).find(function (row) {
+                        return row.querySelector('[name^="family_members[' + family[1] + ']"]');
+                    });
+                    if (card) {
+                        const hidden = document.createElement('input');
+                        hidden.type = 'hidden';
+                        hidden.name = field.name;
+                        card.appendChild(hidden);
+                        elements = [hidden];
+                    }
+                }
+                if (!elements.length) updateDraftPreservedFields.push(field);
+                elements.forEach(function (element) {
+                    if (element.type === 'file' || element.type === 'password') return;
+                    if (element.tagName === 'SELECT') {
+                        const values = element.multiple ? (field.value || []) : [field.value];
+                        values.forEach(function (value) {
+                            if (value !== '' && !Array.from(element.options).some(option => option.value === value)) {
+                                element.add(new Option('قيمة محفوظة في المسودة: ' + value, value));
+                            }
+                        });
+                    }
+                    if (element.multiple) {
+                        Array.from(element.options).forEach(option => { option.selected = (field.value || []).includes(option.value); });
+                    } else if (element.type === 'radio') {
+                        if (element.value === field.value) element.checked = !!field.checked;
+                    } else {
+                        element.value = field.value;
+                        if (element.type === 'checkbox') element.checked = !!field.checked;
+                    }
+                });
+            });
+            draft.attachments.forEach(function (saved) {
+                const input = Array.from(form.querySelectorAll('.update-attachment-input')).find(function (element) {
+                    return element.dataset.personKey === saved.personKey && element.dataset.docTypeId === saved.docTypeId;
+                });
+                if (!input) {
+                    updateDraftUnplaced.push(saved);
+                    return;
+                }
+                const items = updateAttachmentFiles.get(input) || [];
+                const item = queueUpdateAttachment(items, saved.file);
+                item.uploadUid = saved.id;
+                item.needsCrop = !!saved.needsCrop;
+                updateAttachmentFiles.set(input, items);
+                renderUpdateAttachmentFileList(input);
+            });
+            updateMotherFieldsVisibility();
+            const treatment = form.elements.namedItem('fields[field_receives_treatment]');
+            const disease = form.elements.namedItem('fields[field_family_sick_member]');
+            if (treatment) toggleTreatmentCost(treatment.value);
+            if (disease) toggleFamilyDiseaseCost(disease.value);
+        }
+
+        function resumeUpdateDraftUploads() {
+            if (updateDraftRestoring || updateAttachmentSubmitting || !navigator.onLine) return;
+            collectUpdateAttachmentItems().forEach(function (entry) {
+                if (entry.item.needsCrop || entry.item.status === 'uploaded' || entry.item.status === 'uploading') return;
+                retryUpdateAttachmentUpload(entry.input, entry.item);
+            });
+        }
+
+        async function initializeUpdateDraft(form) {
+            form.inert = true;
+            try {
+                updateDraftStore = await window.PortalUpdateDraft.open(updateDraftUserId + ':' + updateAttachmentSponsorshipId);
+                const draft = await updateDraftStore.load();
+                if (draft) restoreUpdateDraft(draft);
+                showUpdateDraftStatus(draft ? 'استُعيدت المسودة والمرفقات من هذا الجهاز؛ لم يتم إرسال حفظ نهائي.' : 'الحفظ المؤقت تلقائي على هذا الجهاز عند تعديل البيانات أو اختيار المرفقات.');
+                updateDraftRestoring = false;
+                if (draft) await saveUpdateDraft();
+                resumeUpdateDraftUploads();
+            } catch (_) {
+                updateDraftFailed = true;
+                updateDraftStopped = true;
+                showUpdateDraftStatus('تعذر فتح المسودة المحلية. لا تغلق الصفحة قبل الحفظ النهائي؛ لم تُحذف المسودة السابقة.', true);
+            } finally {
+                updateDraftRestoring = false;
+                form.inert = false;
+            }
+            form.addEventListener('input', saveUpdateDraft);
+            form.addEventListener('change', saveUpdateDraft);
+            setInterval(saveUpdateDraft, 2000);
+            document.addEventListener('visibilitychange', function () { if (document.hidden) saveUpdateDraft(); });
+            window.addEventListener('online', resumeUpdateDraftUploads);
+            window.addEventListener('beforeunload', function (event) {
+                if (updateDraftFailed || (!updateDraftStopped && updateDraftPending)) {
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            });
+            form.addEventListener('portal-save-error', function (event) {
+                updateAttachmentSubmitting = false;
+                form.inert = false;
+                Swal.close();
+                if (event.detail.status === 422) {
+                    collectUpdateAttachmentItems().forEach(function (entry) {
+                        entry.item.tempPath = null;
+                        entry.item.storedFileName = null;
+                        entry.item.uploadPromise = null;
+                        entry.item.status = 'pending';
+                        entry.item.progress = 0;
+                    });
+                }
+                form.querySelectorAll('.update-attachment-input').forEach(renderUpdateAttachmentFileList);
+            });
+            form.addEventListener('portal-save-success', function (event) {
+                updateDraftStopped = true;
+                updateDraftFailed = false;
+                updateAttachmentSubmitting = false;
+                Swal.close();
+                if (updateDraftStore) event.detail.waitUntil(updateDraftStore.clear());
+            });
+            document.getElementById('update-draft-clear')?.addEventListener('click', async function () {
+                if (updateAttachmentSubmitting || !updateDraftStore) return;
+                const result = await Swal.fire({icon: 'warning', title: 'حذف المسودة من الجهاز؟',
+                    text: 'ستُحذف البيانات والمرفقات غير المحفوظة من هذه المسودة وتُعاد الصفحة إلى بيانات الخادم.',
+                    showCancelButton: true, confirmButtonText: 'حذف المسودة', cancelButtonText: 'إلغاء'});
+                if (!result.isConfirmed) return;
+                const wasStopped = updateDraftStopped;
+                updateDraftStopped = true;
+                try {
+                    await updateDraftStore.clear();
+                    updateDraftFailed = false;
+                    window.location.reload();
+                } catch (_) {
+                    updateDraftStopped = wasStopped;
+                    showUpdateDraftStatus('تعذر حذف المسودة؛ لم تُعد تحميل الصفحة.', true);
+                }
+            });
+        }
         let updateAttachmentSequence = 0;
         let updateAttachmentSubmitting = false;
         // رفعة واحدة في الوقت نفسه: الاختيار المتعدد لعدة ملفات كان سيُطلق
@@ -2384,7 +2614,7 @@
             });
         }
 
-        const updateAttachmentImageExtensions = /\.(jpe?g|png|gif|webp|bmp|avif|tiff?)$/i;
+        const updateAttachmentImageExtensions = /\.(jpe?g|png|gif|webp|heic|heif|bmp|avif|tiff?)$/i;
         const updateAttachmentVideoExtensions = /\.(mp4|avi|mov|wmv|webm|m4v)$/i;
         const updateAttachmentTypeIcons = {
             pdf: 'bi-file-earmark-pdf text-danger',
@@ -2599,20 +2829,6 @@
             return items[items.length - 1];
         }
 
-        // مثل صفحة التسجيل الخارجية: الرفع يبدأ لحظة قبول الملف (بعد القص وفحص الوجه)
-        // لا عند الضغط على حفظ. الإبقاء على الرفع عند الحفظ كشبقة أمان فقط.
-        function queueAndUploadUpdateAttachment(input, items, file) {
-            // البطاقة قد تُخفى أثناء انتظار القص، فلا يُقبل لها ملف بعد الإخفاء.
-            if (typeof isElementVisible === 'function' && !isElementVisible(input.closest('.update-attachment-card'))) {
-                return null;
-            }
-            const item = queueUpdateAttachment(items, file);
-            updateAttachmentFiles.set(input, items);
-            renderUpdateAttachmentFileList(input);
-            scheduleUpdateAttachmentUpload(input, item);
-            return item;
-        }
-
         function scheduleUpdateAttachmentUpload(input, item) {
             if (item.removed || item.status === 'uploaded') {
                 return Promise.resolve();
@@ -2621,12 +2837,12 @@
                 return item.uploadPromise;
             }
             const task = updateUploadGate.then(function () {
-                if (item.removed) {
+                if (item.removed || item.needsCrop || !input.isConnected
+                    || !isElementVisible(input.closest('.update-attachment-card'))) {
                     return null;
                 }
                 return uploadUpdateAttachmentItem(input, item);
             });
-            item.uploadPromise = task;
             // البوابة لا تُحمَّل بالفشل، وإلا توقفت كل رفعات البطاقات التالية.
             updateUploadGate = task.catch(function () { return null; });
             const surfaced = task.catch(function (error) {
@@ -2647,8 +2863,9 @@
             });
             // البدء عند الاختيار وزر إعادة المحاولة لا ينتظران الوعد: بلا هذا الفرع
             // يتحوّل كل فشل رفع إلى unhandled rejection في قائمة الأخطاء.
-            surfaced.catch(function () { return null; });
-            return surfaced;
+            item.uploadPromise = surfaced.finally(function () { item.uploadPromise = null; });
+            item.uploadPromise.catch(function () { return null; });
+            return item.uploadPromise;
         }
 
         function retryUpdateAttachmentUpload(input, item) {
@@ -2672,70 +2889,66 @@
             });
         }
 
+        async function cropUpdateAttachmentItem(input, item) {
+            if (item.removed || item.cropping || !item.needsCrop || updateAttachmentSubmitting) return;
+            if (typeof window.showCropperModal !== 'function') {
+                item.uploadError = 'أداة القص غير جاهزة؛ بقيت الصورة في المسودة.';
+                renderUpdateAttachmentFileList(input);
+                return;
+            }
+            item.cropping = true;
+            renderUpdateAttachmentFileList(input);
+            try {
+                const result = await runUpdateAttachmentCropper(item.file, input.dataset.fileType || 'document');
+                if (item.removed || !input.isConnected) return;
+                if (!result.file || result.file.size > 250 * 1024) {
+                    item.uploadError = result.file ? 'الصورة بعد القص تتجاوز 250KB؛ أعد القص.'
+                        : (result.reason === '__cancel__' ? '' : result.reason || 'تعذر إكمال القص؛ أعد المحاولة.');
+                    return;
+                }
+                if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                item.previewUrl = null;
+                item.file = result.file;
+                item.needsCrop = false;
+                item.uploadError = null;
+                await saveUpdateDraft();
+                scheduleUpdateAttachmentUpload(input, item);
+            } finally {
+                item.cropping = false;
+                renderUpdateAttachmentFileList(input);
+            }
+        }
+
         async function handleUpdateAttachmentSelection(input) {
+            const selected = Array.from(input.files || []);
+            input.value = '';
+            if (updateAttachmentSubmitting || updateDraftRestoring) return;
             const allowedExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'avif', 'tif', 'tiff', 'pdf', 'mp4', 'avi', 'mov', 'wmv', 'webm'];
             const items = updateAttachmentFiles.get(input) || [];
+            const added = [];
             const rejected = [];
-            const unapproved = [];
-            const fileType = (input.getAttribute('data-file-type') || 'document').trim();
-            const selected = Array.from(input.files || []);
-
-            input.value = '';
-
             for (const file of selected) {
                 const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-                if (file.size <= 0 || file.size > 50 * 1024 * 1024 || !allowedExtensions.includes(extension)) {
+                const isPicture = getUpdateAttachmentKind({mime: file.type, name: file.name}) === 'image';
+                if (file.size <= 0 || file.size > 50 * 1024 * 1024 || !allowedExtensions.includes(extension)
+                    || (input.dataset.fileType === 'image' && !isPicture)) {
                     rejected.push(file.name);
                     continue;
                 }
-
-                const isPicture = file.type.startsWith('image/') || extension === 'heic' || extension === 'heif';
-                if (!isPicture) {
-                    queueAndUploadUpdateAttachment(input, items, file);
-                    continue;
-                }
-
-                if (typeof window.showCropperModal !== 'function') {
-                    // بلا محرّك قص لا يوجد فحص وجه، والرفض صارم في هذا القرار.
-                    // المستندات الصور تبقى بلا قص، والصور الشخصية لا تُقبل.
-                    if (fileType === 'image') {
-                        unapproved.push(file.name + ' — أداة القص غير جاهزة');
-                    } else {
-                        queueAndUploadUpdateAttachment(input, items, file);
-                    }
-                    continue;
-                }
-
-                const result = await runUpdateAttachmentCropper(file, fileType);
-                if (!result.file) {
-                    // إلغاء المستخدم حوارَ القص قرارٌ، لا رفض فحص: لا يُدرج في القائمة
-                    if (result.reason !== '__cancel__') {
-                        unapproved.push(file.name + (result.reason ? ' — ' + result.reason : ''));
-                    }
-                    continue;
-                }
-                queueAndUploadUpdateAttachment(input, items, result.file);
+                const item = queueUpdateAttachment(items, file);
+                item.needsCrop = isPicture;
+                added.push(item);
             }
-
-            // المصفوفة القديمة قد تحتوي عناصر أُلغيت أثناء الانتظار، فلا تُعاد للخريطة كما هي.
-            updateAttachmentFiles.set(input, items.filter(function (entry) {
-                return !entry.removed;
-            }));
-
-            if (rejected.length > 0 || unapproved.length > 0) {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'ملفات غير مقبولة',
-                    html: (rejected.length > 0
-                        ? 'يجب أن يكون الملف صورة أو PDF أو فيديو وألا يتجاوز 50MB:<br>'
-                            + escapeUpdateAttachmentHtml(rejected.join('، ')) + '<br><br>'
-                        : '')
-                        + (unapproved.length > 0
-                            ? 'لم تُقبل هذه الملفات بعد القص وفحص الوجه:<br>'
-                                + escapeUpdateAttachmentHtml(unapproved.join('، '))
-                            : ''),
-                    confirmButtonText: 'حسناً'
-                });
+            updateAttachmentFiles.set(input, items);
+            renderUpdateAttachmentFileList(input);
+            await saveUpdateDraft();
+            for (const item of added) {
+                if (item.needsCrop) await cropUpdateAttachmentItem(input, item);
+                else scheduleUpdateAttachmentUpload(input, item);
+            }
+            if (rejected.length) {
+                Swal.fire({icon: 'warning', title: 'ملفات غير مقبولة',
+                    text: 'بطاقة الصورة تقبل الصور فقط، وحد الملف 50MB: ' + rejected.join('، '), confirmButtonText: 'حسناً'});
             }
         }
 
@@ -2756,10 +2969,10 @@
                     previewUrl: kind === 'image' ? getUpdateAttachmentObjectUrl(item) : '',
                     url: '',
                     progress: item.progress,
-                    statusText: getUpdateAttachmentStatusText(item.status),
+                    statusText: item.needsCrop ? (item.cropping ? 'جاري القص' : 'بانتظار إكمال القص') : getUpdateAttachmentStatusText(item.status),
                     canRemove: !updateAttachmentSubmitting && item.status !== 'uploading'
                 });
-                if (item.status === 'failed') {
+                if (item.needsCrop || item.status === 'failed') {
                     const footer = tile.querySelector('.attachment-tile-footer');
                     if (item.uploadError) {
                         // السبب مرئي لا tooltip فقط: «فشل الرفع» وحده لا يُقال لصاحب البوابة
@@ -2775,9 +2988,11 @@
                     retryButton.type = 'button';
                     retryButton.className = 'btn btn-sm btn-outline-danger py-0 px-1 ms-1 attachment-tile-retry';
                     retryButton.title = item.uploadError || 'أعد المحاولة';
-                    retryButton.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+                    retryButton.textContent = item.needsCrop ? 'إكمال القص' : 'إعادة الرفع';
+                    retryButton.disabled = updateAttachmentSubmitting || !!item.cropping;
                     retryButton.addEventListener('click', function () {
-                        retryUpdateAttachmentUpload(input, item);
+                        if (item.needsCrop) cropUpdateAttachmentItem(input, item);
+                        else retryUpdateAttachmentUpload(input, item);
                     });
                     if (footer) {
                         const removeButton = footer.querySelector('.attachment-tile-remove');
@@ -2801,15 +3016,13 @@
                         });
                         updateAttachmentFiles.set(input, remaining);
                         renderUpdateAttachmentFileList(input);
+                        saveUpdateDraft();
                     });
                 }
                 list.appendChild(tile);
             });
         }
 
-        // «حالة الأم» تتحكم ببطاقة الأم المتوفية في نفس اللحظة: الإخفاء يُلغي ما
-        // رُفع لها في هذه الجلسة لأن الخادم لا يطالب بشيء لبطاقة مخفية، والإظهار
-        // يعيد البطاقات المبنية أصلاً فلا يحتاج إعادة تحميل الصفحة.
         function syncUpdateMotherAttachmentCards(show) {
             document.querySelectorAll('[data-person-key="deceased_mother"]').forEach(function (el) {
                 if (el.classList.contains('person-attachment-group') || el.classList.contains('update-attachment-card')
@@ -2818,22 +3031,7 @@
                 }
             });
 
-            if (show) {
-                return;
-            }
-
-            document.querySelectorAll('.update-attachment-input[data-person-key="deceased_mother"]').forEach(function (input) {
-                (updateAttachmentFiles.get(input) || []).forEach(function (item) {
-                    item.removed = true;
-                    if (item.previewUrl) {
-                        URL.revokeObjectURL(item.previewUrl);
-                        item.previewUrl = null;
-                    }
-                });
-                updateAttachmentFiles.set(input, []);
-                input.value = '';
-                renderUpdateAttachmentFileList(input);
-            });
+            if (show) resumeUpdateDraftUploads();
         }
 
         function updateUpdateAttachmentItem(input, item) {
@@ -2871,8 +3069,11 @@
         async function sendUpdateAttachmentChunk(formData, meta) {
             let lastError = null;
             for (let attempt = 0; attempt < 3; attempt++) {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 45000);
                 try {
                     const response = await fetch(updateAttachmentUploadUrl, {
+                        signal: controller.signal,
                         method: 'POST',
                         body: formData,
                         headers: {
@@ -2901,10 +3102,14 @@
                     }
                     return result;
                 } catch (error) {
-                    lastError = error instanceof Error ? error : new Error(String(error));
+                    lastError = error?.name === 'AbortError'
+                        ? new Error('انتهت مهلة رفع الملف؛ بقيت النسخة على الجهاز لإعادة المحاولة.')
+                        : (error instanceof Error ? error : new Error(String(error)));
                     if (lastError.noRetry) {
                         break;
                     }
+                } finally {
+                    clearTimeout(timeout);
                 }
             }
             if (!lastError) {
@@ -2994,8 +3199,9 @@
         function collectUpdateAttachmentItems() {
             const pending = [];
             document.querySelectorAll('.update-attachment-input').forEach(function (input) {
+                if (!isElementVisible(input.closest('.update-attachment-card'))) return;
                 (updateAttachmentFiles.get(input) || []).forEach(function (item) {
-                    pending.push({input: input, item: item});
+                    if (!item.removed) pending.push({input: input, item: item});
                 });
             });
             return pending;
@@ -3028,9 +3234,15 @@
         }
 
         async function processUpdateAttachmentUploadsAndSubmit(form) {
+            if (updateAttachmentSubmitting || updateDraftRestoring) return;
             const items = collectUpdateAttachmentItems();
+            if (items.some(entry => entry.item.needsCrop || entry.item.cropping)) {
+                Swal.fire({icon: 'warning', title: 'القص غير مكتمل', text: 'أكمل قص الصور أو أزلها قبل الحفظ النهائي.'});
+                return;
+            }
             const status = document.getElementById('update-upload-status');
             updateAttachmentSubmitting = true;
+            form.inert = true;
             form.querySelectorAll('[type="submit"]').forEach(function (button) {
                 button.disabled = true;
             });
@@ -3058,20 +3270,11 @@
                     status.className = 'alert alert-success';
                     status.textContent = 'اكتمل رفع جميع المرفقات، جاري حفظ بيانات الاستمارة.';
                 }
-                Swal.fire({
-                    title: 'جاري الحفظ...',
-                    text: 'يرجى الانتظار',
-                    icon: 'info',
-                    allowOutsideClick: false,
-                    allowEscapeKey: false,
-                    showConfirmButton: false,
-                    didOpen: function () {
-                        Swal.showLoading();
-                    }
-                });
+                Swal.close();
                 form.submit();
             } catch (error) {
                 updateAttachmentSubmitting = false;
+                form.inert = false;
                 form.querySelectorAll('[type="submit"]').forEach(function (button) {
                     button.disabled = false;
                 });
@@ -3099,6 +3302,7 @@
             const form = document.getElementById('sponsorshipForm');
 
             if (form) {
+                updateDraftReady = initializeUpdateDraft(form);
                 form.addEventListener('submit', function(e) {
                     e.preventDefault();
                     if (updateAttachmentSubmitting) {
@@ -3548,6 +3752,7 @@
                 renderUpdateAttachmentPerson(getUpdateAttachmentPerson(newAttachmentTarget.dataset.personKey), newAttachmentTarget);
             }
             familyMemberIndex++;
+            saveUpdateDraft();
         }
 
         function removeFamilyMember(button) {
@@ -3564,6 +3769,7 @@
                 if (result.isConfirmed) {
                     const card = button.closest('.family-member-card');
                     card.remove();
+                    saveUpdateDraft();
 
                     // إعادة ترقيم الأفراد
                     const allCards = document.querySelectorAll('.family-member-card');
@@ -3819,6 +4025,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 @include('user.generalRegistration.javascript.cropper')
 
+<script src="{{ asset('js/portal-update-draft.js') }}"></script>
 <script src="{{ asset('js/portal-save-progress.js') }}"></script>
 
 @endsection
