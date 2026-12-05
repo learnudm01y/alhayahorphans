@@ -1089,6 +1089,166 @@ class PublicRegistrationValidationTest extends TestCase
         $this->assertDatabaseHas('data', ['file_id_number' => 999, 'data_id_number' => '222222222']);
     }
 
+    public function test_guardian_as_member_approval_adopts_legacy_membership_in_target_file(): void
+    {
+        $this->createGuardianAsMemberFixture();
+        $transfer = $this->queueGuardianAsMember();
+
+        // حالة الإنتاج: الفرد أُضيف لملف الهدف بمسارٍ سابق لتأسيس طابور الموافقات.
+        DB::table('re_people')->insert([
+            'registration_id' => 123456,
+            'person_id' => '222222222',
+            'first_name' => 'علي بقديم',
+            'sponsorship_status' => 5,
+            'person_age' => '46',
+            'person_health_status' => 1,
+            'person_note' => 'ملاحظة قائمة',
+            'created_at' => '2026-01-21 06:00:20',
+        ]);
+        $legacyId = DB::table('re_people')->where('person_id', '222222222')->value('id');
+        $this->assertNotNull($legacyId);
+
+        DB::table('dead_people')->insert([
+            're_file_id' => 123456, 'father_id' => '901643254', 'father_first_name' => 'المتوفاة',
+        ]);
+        DB::table('dead_people')->insert([
+            're_file_id' => 999, 'father_id' => '901643254', 'father_first_name' => 'المتوفاة',
+        ]);
+        Storage::disk('public')->put('uploads/999/222222222.jpg', 'identity-222222222');
+        DB::table('attachments')->insert([
+            'person_identity_number' => '222222222',
+            'record_number' => '000999',
+            'stored_file_name' => '222222222.jpg',
+            'file_path' => 'uploads/999/222222222.jpg',
+            'file_type' => 'identity',
+        ]);
+
+        $response = (new \App\Http\Controllers\Admin\MemberTransferRequestController)->approve(
+            Request::create('/', 'POST'),
+            $transfer,
+            app(\App\Services\FamilyMemberTransferService::class)
+        );
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertStringContainsString('استُخدم سجل الفرد القائم', $response->getData(true)['message']);
+
+        $rows = DB::table('re_people')->where('person_id', '222222222')->get();
+        $this->assertCount(1, $rows, 'the pre-existing target membership must be reused, not duplicated');
+        $member = $rows->first();
+        $this->assertSame($legacyId, $member->id);
+        $this->assertEquals(123456, $member->registration_id);
+        // لقطة التسجيل تفوز فيما تحمل بيانات عنه، والقيم الفارغة لا تمحو ما هو قائم.
+        $this->assertSame('علي', $member->first_name);
+        $this->assertSame('بيانات الفرد المطلوب ضمّه', $member->person_note);
+        $this->assertSame(5, (int) $member->sponsorship_status);
+        $this->assertSame('46', (string) $member->person_age);
+        $this->assertSame('1', (string) $member->person_health_status);
+        $this->assertSame('2026-01-21 06:00:20', (string) $member->created_at);
+
+        $this->assertDatabaseHas('re_people', ['registration_id' => 123456, 'person_id' => '444444444']);
+        $this->assertSame(0, DB::table('re_people')->where('registration_id', 999)->count());
+        $this->assertDatabaseMissing('data', ['file_id_number' => 999]);
+        $this->assertSame(0, DB::table('dead_people')->where('re_file_id', 999)->count());
+        $this->assertSame(1, DB::table('dead_people')->where('re_file_id', 123456)->count());
+        $this->assertDatabaseHas('attachments', [
+            'person_identity_number' => '222222222',
+            'record_number' => '123456',
+        ]);
+        $this->assertTrue(Storage::disk('public')->exists('uploads/999/222222222.jpg'));
+        $this->assertSame('approved', $transfer->fresh()->status);
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function test_guardian_as_member_approval_adopts_membership_already_in_source_file(): void
+    {
+        $this->createGuardianAsMemberFixture();
+        $transfer = $this->queueGuardianAsMember();
+        DB::table('re_people')->insert([
+            'registration_id' => 999,
+            'person_id' => '222222222',
+            'first_name' => 'علي بقديم',
+            'sponsorship_status' => 5,
+        ]);
+        $legacyId = DB::table('re_people')->where('person_id', '222222222')->value('id');
+
+        $response = (new \App\Http\Controllers\Admin\MemberTransferRequestController)->approve(
+            Request::create('/', 'POST'),
+            $transfer,
+            app(\App\Services\FamilyMemberTransferService::class)
+        );
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $rows = DB::table('re_people')->where('person_id', '222222222')->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame($legacyId, $rows->first()->id);
+        $this->assertEquals(123456, $rows->first()->registration_id);
+        $this->assertSame('علي', $rows->first()->first_name);
+        $this->assertSame(5, (int) $rows->first()->sponsorship_status);
+        $this->assertDatabaseHas('re_people', ['registration_id' => 123456, 'person_id' => '444444444']);
+        $this->assertDatabaseMissing('data', ['file_id_number' => 999]);
+        $this->assertSame('approved', $transfer->fresh()->status);
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function test_guardian_as_member_approval_blocks_two_memberships_in_target_file(): void
+    {
+        $this->createGuardianAsMemberFixture();
+        $transfer = $this->queueGuardianAsMember();
+        foreach (['أول', 'ثانٍ'] as $label) {
+            DB::table('re_people')->insert([
+                'registration_id' => 123456,
+                'person_id' => '222222222',
+                'first_name' => 'ارتباط '.$label,
+            ]);
+        }
+        $before = DB::table('re_people')->where('person_id', '222222222')->orderBy('id')
+            ->get(['id', 'registration_id', 'first_name']);
+
+        $response = (new \App\Http\Controllers\Admin\MemberTransferRequestController)->approve(
+            Request::create('/', 'POST'),
+            $transfer,
+            app(\App\Services\FamilyMemberTransferService::class)
+        );
+
+        $this->assertSame(422, $response->getStatusCode(), $response->getContent());
+        $this->assertStringContainsString('غير واضح', $response->getData(true)['message']);
+        $this->assertSame('pending', $transfer->fresh()->status);
+        $this->assertEquals($before, DB::table('re_people')->where('person_id', '222222222')->orderBy('id')
+            ->get(['id', 'registration_id', 'first_name']));
+        $this->assertDatabaseHas('data', ['file_id_number' => 999, 'data_id_number' => '222222222']);
+        $this->assertDatabaseHas('re_people', ['registration_id' => 999, 'person_id' => '444444444']);
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function test_guardian_as_member_approval_blocks_membership_in_both_files_at_once(): void
+    {
+        $this->createGuardianAsMemberFixture();
+        $transfer = $this->queueGuardianAsMember();
+        DB::table('re_people')->insert([
+            'registration_id' => 123456, 'person_id' => '222222222', 'first_name' => 'صف الهدف',
+        ]);
+        DB::table('re_people')->insert([
+            'registration_id' => 999, 'person_id' => '222222222', 'first_name' => 'صف المصدر',
+        ]);
+        $before = DB::table('re_people')->where('person_id', '222222222')->orderBy('id')
+            ->get(['id', 'registration_id', 'first_name']);
+
+        $response = (new \App\Http\Controllers\Admin\MemberTransferRequestController)->approve(
+            Request::create('/', 'POST'),
+            $transfer,
+            app(\App\Services\FamilyMemberTransferService::class)
+        );
+
+        $this->assertSame(422, $response->getStatusCode(), $response->getContent());
+        $this->assertStringContainsString('غير واضح', $response->getData(true)['message']);
+        $this->assertSame('pending', $transfer->fresh()->status);
+        $this->assertEquals($before, DB::table('re_people')->where('person_id', '222222222')->orderBy('id')
+            ->get(['id', 'registration_id', 'first_name']));
+        $this->assertDatabaseHas('data', ['file_id_number' => 999, 'data_id_number' => '222222222']);
+        $this->assertDatabaseHas('re_people', ['registration_id' => 999, 'person_id' => '444444444']);
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
     public function test_guardian_as_member_approval_rejects_a_changed_source_file(): void
     {
         $this->createGuardianAsMemberFixture();

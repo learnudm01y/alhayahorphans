@@ -110,7 +110,8 @@ class MemberTransferRequestController extends Controller
 
                 return response()->json([
                     'success' => true,
-                    'message' => 'تم نقل المعيل «' . $moved['person_id'] . '» وأسرته ووفياته إلى ملف ' . $moved['to_file'] . ' وحُذف ملفه الأصلي مع حفظ المرفقات.',
+                    'message' => 'تم نقل المعيل «' . $moved['person_id'] . '» وأسرته ووفياته إلى ملف ' . $moved['to_file'] . ' وحُذف ملفه الأصلي مع حفظ المرفقات.'
+                        . ($moved['membership_reused'] ? ' استُخدم سجل الفرد القائم في ملف الهدف وحُدِّث ببيانات اللقطة بدل إنشاء سجل مكرر.' : ''),
                     'remaining_pending' => $moved['remaining_pending'],
                     'can_accept_file' => $moved['remaining_pending'] === 0,
                 ]);

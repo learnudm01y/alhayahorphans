@@ -150,23 +150,36 @@ class FamilyMemberTransferService
             $targetCandidates = $this->guardianFileService->fileCandidates((string) $target->file_id_number);
             $normalizedSource = $this->guardianFileService->normalizeFileNumber((string) $source->file_id_number);
             $normalizedTarget = $this->guardianFileService->normalizeFileNumber((string) $target->file_id_number);
+            $normalizeFile = fn ($fileNumber): string => $this->guardianFileService->normalizeFileNumber((string) $fileNumber);
             $lockedMembers = RePeople::where('person_id', (string) $locked->identity_number)
                 ->orWhereIn('registration_id', $sourceCandidates)
                 ->orWhereIn('registration_id', $targetCandidates)
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
-            $existingMemberships = $lockedMembers->filter(fn (RePeople $member): bool => trim((string) $member->person_id)
-                === trim((string) $locked->identity_number));
-            if ($existingMemberships->isNotEmpty()) {
-                throw new \RuntimeException('أصبح هذا الشخص مرتبطاً بملف أسرة؛ لم يتم إنشاء ارتباط مكرر.');
+            $requestIdentity = trim((string) $locked->identity_number);
+            $memberships = $lockedMembers->filter(
+                static fn (RePeople $member): bool => trim((string) $member->person_id) === $requestIdentity
+            );
+            $targetMemberships = $memberships->filter(static fn (RePeople $member): bool =>
+                $normalizeFile($member->registration_id) === $normalizedTarget);
+            $sourceMemberships = $memberships->filter(static fn (RePeople $member): bool =>
+                $normalizeFile($member->registration_id) === $normalizedSource);
+            $foreignCount = $memberships->count() - $targetMemberships->count() - $sourceMemberships->count();
+
+            // ارتباط واحد في أحد ملفّي العملية يُعاد استخدامه بدل الرفض: الصف الأقدم من
+            // مسار ما قبل الطابور هو مقصود التحويل، وإنشاء صف ثانٍ له هو التكرار الحقيقي.
+            if ($foreignCount > 0 || $targetMemberships->count() > 1 || $sourceMemberships->count() > 1
+                || ($targetMemberships->isNotEmpty() && $sourceMemberships->isNotEmpty())) {
+                throw new \RuntimeException('ارتباط هذا الشخص بملف أسرة غير واضح: يحتاج توحيداً يدوياً قبل التحويل.');
             }
+            $adoptedMembership = $targetMemberships->first() ?: $sourceMemberships->first();
 
             $sourceMembers = $lockedMembers->filter(fn (RePeople $member): bool =>
-                $this->guardianFileService->normalizeFileNumber((string) $member->registration_id) === $normalizedSource
-            );
+                $normalizeFile($member->registration_id) === $normalizedSource
+            )->reject(static fn (RePeople $member): bool => $adoptedMembership && $member->id === $adoptedMembership->id);
             $targetMembers = $lockedMembers->filter(fn (RePeople $member): bool =>
-                $this->guardianFileService->normalizeFileNumber((string) $member->registration_id) === $normalizedTarget
+                $normalizeFile($member->registration_id) === $normalizedTarget
             );
             $targetIdentities = $targetMembers->pluck('person_id')
                 ->push($locked->identity_number, $target->data_id_number)
@@ -188,7 +201,18 @@ class FamilyMemberTransferService
             $memberData = $locked->member_snapshot ?: [];
             unset($memberData['request_type'], $memberData['registration_id']);
             $memberData['registration_id'] = $target->file_id_number;
-            $member = RePeople::create($memberData);
+            if ($adoptedMembership) {
+                // اللقطة لا تحمل كل الأعمدة، والكتابة الفارغة فوق قيمة قائمة تمحو بيانات حقيقية.
+                foreach ($memberData as $column => $value) {
+                    if ($adoptedMembership->isFillable($column) && $value !== null && trim((string) $value) !== '') {
+                        $adoptedMembership->{$column} = $value;
+                    }
+                }
+                $member = $adoptedMembership;
+                $member->save();
+            } else {
+                $member = RePeople::create($memberData);
+            }
 
             foreach ($sourceMembers as $sourceMember) {
                 $sourceMember->registration_id = $target->file_id_number;
@@ -246,6 +270,7 @@ class FamilyMemberTransferService
                 'source_file' => $source->file_id_number,
                 'target_file' => $target->file_id_number,
                 'moved_members' => $sourceMembers->count(),
+                'membership_reused' => $adoptedMembership !== null,
                 'deceased' => $deceasedCounts,
                 'attachments' => $attachmentsMoved,
                 'enhanced_attachments' => $enhancedAttachmentsMoved,
@@ -259,6 +284,7 @@ class FamilyMemberTransferService
                 'to_file' => $this->formatFileNumber($target->file_id_number),
                 'guardian_name' => $this->guardianFullName($target),
                 'remaining_pending' => $remainingPending,
+                'membership_reused' => $adoptedMembership !== null,
             ];
         });
     }
