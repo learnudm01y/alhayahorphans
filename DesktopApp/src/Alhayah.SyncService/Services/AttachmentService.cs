@@ -53,7 +53,7 @@ public sealed class AttachmentService
     {
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(authenticated);
-        string sourceId = EnsureSource(stage.SourceId, authenticated);
+        string sourceId = EnsureSource(stage.SourceId, authenticated, LocalPermissions.Save);
         if (stage.AttachmentClientUuid == Guid.Empty || stage.OwnerClientUuid == Guid.Empty || stage.OperationId == Guid.Empty)
         {
             throw new SyncServiceException("invalid_request");
@@ -196,7 +196,7 @@ public sealed class AttachmentService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(list);
-        string sourceId = EnsureSource(list.SourceId, authenticated);
+        string sourceId = EnsureSource(list.SourceId, authenticated, LocalPermissions.Read);
         if (list.OwnerClientUuid == Guid.Empty || Array.IndexOf(OwnerEntityTypes, list.EntityType) < 0)
         {
             throw new SyncServiceException("invalid_request");
@@ -211,7 +211,7 @@ public sealed class AttachmentService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(open);
-        string sourceId = EnsureSource(open.SourceId, authenticated);
+        string sourceId = EnsureSource(open.SourceId, authenticated, LocalPermissions.Read);
         if (open.AttachmentClientUuid == Guid.Empty)
         {
             throw new SyncServiceException("invalid_request");
@@ -555,10 +555,13 @@ public sealed class AttachmentService
         return actual;
     }
 
-    private static string EnsureSource(string sourceId, AuthenticatedSession authenticated)
+    private static string EnsureSource(
+        string sourceId,
+        AuthenticatedSession authenticated,
+        string permission)
     {
         string validated = new SyncSourceId(sourceId).Value;
-        if (!string.Equals(authenticated.Manifest.SourceId, validated, StringComparison.Ordinal))
+        if (!authenticated.HasPermission(validated, permission))
         {
             throw new SyncServiceException("unauthorized");
         }

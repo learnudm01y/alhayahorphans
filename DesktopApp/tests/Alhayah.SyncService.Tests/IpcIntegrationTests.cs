@@ -70,6 +70,113 @@ public sealed class IpcIntegrationTests
     }
 
     [Fact]
+    public async Task Query_WithSignedLocalSourceGrant_ReadsOnlyGrantedSource()
+    {
+        await using SyncServiceIpcHarness harness = await SyncServiceIpcHarness.CreateAsync();
+        LocalSourcePermissionGrant grant = new()
+        {
+            SourceId = "local:synthetic",
+            Permissions = [LocalPermissions.Query]
+        };
+        await harness.SeedUserWithGrantsAsync(
+            "synthetic-cross-source-user",
+            "synthetic-password",
+            [grant],
+            TestPermissions.All);
+        LocalSession session = await harness.LoginAsync("synthetic-cross-source-user", "synthetic-password");
+        Guid entitlementId = Guid.NewGuid();
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            context.CachedEntities.Add(new CachedEntity
+            {
+                ClientUuid = entitlementId,
+                SourceId = "local:synthetic",
+                EntityType = "AidEntitlement",
+                CanonicalId = $"local:{entitlementId:D}",
+                PayloadJson = "{\"sponsorshipClientUuid\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"amount\":80,\"currencyCode\":\"ILS\",\"status\":\"eligible\"}",
+                SearchTextNormalized = "SYNTHETIC ENTITLEMENT",
+                RowVersion = "1",
+                CreatedAtUtc = DateTimeOffset.Parse("2026-12-01T00:00:00Z"),
+                UpdatedAtUtc = DateTimeOffset.Parse("2026-12-01T00:00:00Z")
+            });
+            await context.SaveChangesAsync();
+        }
+
+        SyncServiceResponse response = await harness.Client.SendAsync(
+            RepositoryCommands.Query,
+            new QueryEntitiesRequest
+            {
+                SourceId = "local:synthetic",
+                EntityType = "AidEntitlement",
+                Skip = 0,
+                Take = 50
+            },
+            session);
+
+        Assert.True(response.Success, response.Error?.Code);
+        EntityListResponse result = ReadPayload<EntityListResponse>(response);
+        Assert.Equal(entitlementId, Assert.Single(result.Items).ClientUuid);
+        LocalSourcePermissionGrant returnedGrant = Assert.Single(session.SourceGrants);
+        Assert.Equal("local:synthetic", returnedGrant.SourceId);
+        Assert.Equal(new[] { LocalPermissions.Query }, returnedGrant.Permissions);
+    }
+
+    [Fact]
+    public async Task Query_WithoutGrantOrExactGrantedPermission_IsDenied()
+    {
+        await using SyncServiceIpcHarness harness = await SyncServiceIpcHarness.CreateAsync();
+        await harness.SeedUserAsync("synthetic-no-grant", "synthetic-password", TestPermissions.All);
+        LocalSession noGrant = await harness.LoginAsync("synthetic-no-grant", "synthetic-password");
+        QueryEntitiesRequest query = new()
+        {
+            SourceId = "local:synthetic",
+            EntityType = "AidEntitlement",
+            Skip = 0,
+            Take = 50
+        };
+
+        SyncServiceResponse missingGrant = await harness.Client.SendAsync(RepositoryCommands.Query, query, noGrant);
+        await using SyncServiceIpcHarness readOnlyHarness = await SyncServiceIpcHarness.CreateAsync();
+        await readOnlyHarness.SeedUserWithGrantsAsync(
+            "synthetic-read-only-grant",
+            "synthetic-password",
+            [new LocalSourcePermissionGrant { SourceId = "local:synthetic", Permissions = [LocalPermissions.Read] }],
+            TestPermissions.All);
+        LocalSession readOnly = await readOnlyHarness.LoginAsync("synthetic-read-only-grant", "synthetic-password");
+        SyncServiceResponse missingPermission = await readOnlyHarness.Client.SendAsync(RepositoryCommands.Query, query, readOnly);
+
+        Assert.False(missingGrant.Success);
+        Assert.Equal("unauthorized", missingGrant.Error?.Code);
+        Assert.False(missingPermission.Success);
+        Assert.Equal("unauthorized", missingPermission.Error?.Code);
+    }
+
+    [Fact]
+    public async Task Login_WithGrantExpandingPrimaryPermissions_IsRejected()
+    {
+        await using SyncServiceIpcHarness harness = await SyncServiceIpcHarness.CreateAsync();
+        await harness.SeedUserWithGrantsAsync(
+            "synthetic-expanded-grant",
+            "synthetic-password",
+            [new LocalSourcePermissionGrant { SourceId = "local:synthetic", Permissions = [LocalPermissions.Query] }],
+            LocalPermissions.Read);
+
+        SyncServiceResponse response = await harness.Client.SendAsync(
+            SyncServiceCommands.Login,
+            new LoginRequest
+            {
+                UserName = "synthetic-expanded-grant",
+                Password = "synthetic-password",
+                DeviceId = "synthetic-device",
+                SourceId = "laravel:synthetic"
+            },
+            session: null);
+
+        Assert.False(response.Success);
+        Assert.Equal("unauthorized", response.Error?.Code);
+    }
+
+    [Fact]
     public async Task BackupAndRestore_ThroughNamedPipe_PreserveSavedEntity()
     {
         await using SyncServiceIpcHarness harness = await SyncServiceIpcHarness.CreateAsync();

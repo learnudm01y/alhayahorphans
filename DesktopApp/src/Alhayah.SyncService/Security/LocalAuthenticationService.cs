@@ -118,6 +118,9 @@ public sealed record LocalPermissionManifest
     [JsonPropertyName("permissions")]
     public required IReadOnlyList<string> Permissions { get; init; }
 
+    [JsonPropertyName("sourceGrants")]
+    public IReadOnlyList<LocalSourcePermissionGrant> SourceGrants { get; init; } = [];
+
     [JsonPropertyName("manifestVersion")]
     public required long ManifestVersion { get; init; }
 
@@ -180,7 +183,8 @@ public sealed class SignedPermissionManifestValidator : IDisposable
                 !IsSourceId(manifest.SourceId) ||
                 manifest.Permissions.Count == 0 ||
                 manifest.Permissions.Distinct(StringComparer.Ordinal).Count() != manifest.Permissions.Count ||
-                manifest.Permissions.Any(permission => !AllowedPermissions.Contains(permission)))
+                manifest.Permissions.Any(permission => !AllowedPermissions.Contains(permission)) ||
+                !HasValidSourceGrants(manifest))
             {
                 return null;
             }
@@ -194,6 +198,34 @@ public sealed class SignedPermissionManifestValidator : IDisposable
     }
 
     public void Dispose() => _authority.Dispose();
+
+    private static bool HasValidSourceGrants(LocalPermissionManifest manifest)
+    {
+        if (manifest.SourceGrants is null)
+        {
+            return false;
+        }
+
+        HashSet<string> sources = new(StringComparer.Ordinal);
+        foreach (LocalSourcePermissionGrant? grant in manifest.SourceGrants)
+        {
+            if (grant is null ||
+                !IsSourceId(grant.SourceId) ||
+                string.Equals(grant.SourceId, manifest.SourceId, StringComparison.Ordinal) ||
+                !sources.Add(grant.SourceId) ||
+                grant.Permissions is null ||
+                grant.Permissions.Count == 0 ||
+                grant.Permissions.Distinct(StringComparer.Ordinal).Count() != grant.Permissions.Count ||
+                grant.Permissions.Any(permission =>
+                    !AllowedPermissions.Contains(permission) ||
+                    !manifest.Permissions.Contains(permission, StringComparer.Ordinal)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsSourceId(string sourceId)
     {
@@ -215,6 +247,12 @@ public sealed record AuthenticatedSession(
     LocalPermissionManifest Manifest)
 {
     public bool HasPermission(string permission) => Manifest.Permissions.Contains(permission, StringComparer.Ordinal);
+
+    public bool HasPermission(string sourceId, string permission) =>
+        (string.Equals(Manifest.SourceId, sourceId, StringComparison.Ordinal) && HasPermission(permission)) ||
+        Manifest.SourceGrants.Any(grant =>
+            string.Equals(grant.SourceId, sourceId, StringComparison.Ordinal) &&
+            grant.Permissions.Contains(permission, StringComparer.Ordinal));
 }
 
 public sealed class LocalAuthenticationService
@@ -289,6 +327,7 @@ public sealed class LocalAuthenticationService
                 DeviceId = session.DeviceId,
                 SourceId = manifest.SourceId,
                 Permissions = manifest.Permissions,
+                SourceGrants = manifest.SourceGrants,
                 ManifestVersion = manifest.ManifestVersion,
                 ManifestIssuedAtUtc = manifest.IssuedAtUtc,
                 ExpiresAtUtc = session.ExpiresAtUtc

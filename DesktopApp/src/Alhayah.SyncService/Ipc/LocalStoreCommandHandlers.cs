@@ -217,6 +217,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.ManageSettings, cancellationToken)
             .ConfigureAwait(false);
         ConnectionCheckRequest check = Deserialize<ConnectionCheckRequest>(request);
+        EnsureSource(authenticated, check.SourceId, LocalPermissions.ManageSettings);
         ConnectionCheckResult result = await _channels.CheckConnectionAsync(check.SourceId, cancellationToken)
             .ConfigureAwait(false);
         await RecordAuditAsync(request, authenticated, LocalPermissions.ManageSettings, cancellationToken)
@@ -231,7 +232,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Synchronize, cancellationToken)
             .ConfigureAwait(false);
         SynchronizeNowRequest synchronize = Deserialize<SynchronizeNowRequest>(request);
-        string sourceId = EnsureSource(authenticated, synchronize.SourceId);
+        string sourceId = EnsureSource(authenticated, synchronize.SourceId, LocalPermissions.Synchronize);
         ConnectionSettingsData settings = await _settings.LoadAsync(cancellationToken).ConfigureAwait(false);
         if (!settings.SynchronizationEnabled)
         {
@@ -257,7 +258,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Read, cancellationToken)
             .ConfigureAwait(false);
         ReadEntityRequest read = Deserialize<ReadEntityRequest>(request);
-        EnsureSource(authenticated, read.SourceId);
+        EnsureSource(authenticated, read.SourceId, LocalPermissions.Read);
         await using LocalStoreDbContext context = _store.CreateContext();
         CachedEntity? entity = await new LocalCacheRepository(context).GetAsync(
             read.SourceId,
@@ -275,7 +276,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Search, cancellationToken)
             .ConfigureAwait(false);
         SearchEntitiesRequest search = Deserialize<SearchEntitiesRequest>(request);
-        EnsureSource(authenticated, search.SourceId);
+        EnsureSource(authenticated, search.SourceId, LocalPermissions.Search);
         if (search.Limit is < 1 or > 200)
         {
             throw new ArgumentOutOfRangeException(nameof(search));
@@ -299,7 +300,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Query, cancellationToken)
             .ConfigureAwait(false);
         QueryEntitiesRequest query = Deserialize<QueryEntitiesRequest>(request);
-        EnsureSource(authenticated, query.SourceId);
+        EnsureSource(authenticated, query.SourceId, LocalPermissions.Query);
         if (query.Skip < 0 || query.Take is < 1 or > 200)
         {
             throw new ArgumentOutOfRangeException(nameof(query));
@@ -347,7 +348,7 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.Save, cancellationToken)
             .ConfigureAwait(false);
         SaveEntityRequest save = Deserialize<SaveEntityRequest>(request);
-        EnsureSource(authenticated, save.Envelope.SourceId.Value);
+        EnsureSource(authenticated, save.Envelope.SourceId.Value, LocalPermissions.Save);
         if (!string.Equals(authenticated.Session.DeviceId, save.Envelope.DeviceId, StringComparison.Ordinal))
         {
             throw new SyncServiceException("unauthorized");
@@ -618,10 +619,10 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         AuthenticatedSession authenticated = await AuthorizeAsync(request, LocalPermissions.WriteAudit, cancellationToken)
             .ConfigureAwait(false);
         AuditEventRequest audit = Deserialize<AuditEventRequest>(request);
-        EnsureSource(authenticated, audit.SourceId);
+        EnsureSource(authenticated, audit.SourceId, LocalPermissions.WriteAudit);
         if (!string.Equals(authenticated.Session.DeviceId, audit.DeviceId, StringComparison.Ordinal) ||
             (audit.OfflineUserId is not null && audit.OfflineUserId != authenticated.User.Id) ||
-            !authenticated.HasPermission(audit.PermissionUsed) ||
+            !authenticated.HasPermission(audit.SourceId, audit.PermissionUsed) ||
             audit.OperationId == Guid.Empty ||
             !IsSha256(audit.PayloadSha256))
         {
@@ -709,10 +710,13 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         _secrets.SetUtf8(target, value);
     }
 
-    private static string EnsureSource(AuthenticatedSession authenticated, string sourceId)
+    private static string EnsureSource(
+        AuthenticatedSession authenticated,
+        string sourceId,
+        string permission)
     {
         string validated = new SyncSourceId(sourceId).Value;
-        if (!string.Equals(authenticated.Manifest.SourceId, validated, StringComparison.Ordinal))
+        if (!authenticated.HasPermission(validated, permission))
         {
             throw new SyncServiceException("unauthorized");
         }

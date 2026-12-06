@@ -219,6 +219,136 @@ public sealed class LaravelConnectorTests
     }
 
     [Fact]
+    public async Task PushBatchAsync_AcknowledgedCreateRebasesPendingSuccessorWithTheAckedBaseVersionOnly()
+    {
+        Guid createId = Guid.NewGuid();
+        Guid patchId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        int calls = 0;
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => ++calls switch
+        {
+            1 => JsonResponse(PushResultJson(createId, clientUuid)),
+            2 => JsonResponse(PushResultJson(patchId, clientUuid)),
+            _ => JsonResponse("{}")
+        });
+        await fixture.Harness.SeedCreateAsync(SourceId, createId, clientUuid);
+        string rowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
+        await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        SyncEnvelope successorBeforeAck = await DurableEnvelopeAsync(fixture, patchId);
+        LaravelPushBatchResult blocked = await fixture.Connector.PushBatchAsync([successorBeforeAck], CancellationToken.None);
+        Assert.Equal(patchId, Assert.Single(blocked.PendingOperationIds));
+        Assert.Empty(blocked.Results);
+        Assert.Empty(fixture.Handler.Requests);
+
+        LaravelPushBatchResult created = await fixture.Connector.PushBatchAsync(
+            [await DurableEnvelopeAsync(fixture, createId)],
+            CancellationToken.None);
+        Assert.Equal("applied", Assert.Single(created.Results).Status);
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            CachedEntity cached = await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
+            cached.BaseVersion = "99";
+            cached.RowVersion = "newer-local-row";
+            await context.SaveChangesAsync();
+        }
+
+        SyncEnvelope rebased = await DurableEnvelopeAsync(fixture, patchId);
+        Assert.Equal(1UL, rebased.BaseVersion);
+        Assert.Equal($"canonical-{clientUuid:N}", rebased.Entity.CanonicalId);
+        LaravelPushBatchResult pushed = await fixture.Connector.PushBatchAsync([rebased], CancellationToken.None);
+        Assert.Equal("applied", Assert.Single(pushed.Results).Status);
+        using JsonDocument body = JsonDocument.Parse(fixture.Handler.Requests.Single(request =>
+            request.PathAndQuery.EndsWith("sync/push", StringComparison.Ordinal) &&
+            request.BodyText!.Contains(patchId.ToString(), StringComparison.Ordinal)).BodyText!);
+        JsonElement operation = body.RootElement.GetProperty("operations")[0];
+        Assert.Equal(1UL, operation.GetProperty("baseVersion").GetUInt64());
+        Assert.Equal($"canonical-{clientUuid:N}", operation.GetProperty("canonicalId").GetString());
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_DuplicateAppliedAckDoesNotReReleaseASentCreateOrRegressItsSuccessor()
+    {
+        Guid createId = Guid.NewGuid();
+        Guid patchId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ =>
+            JsonResponse(PushResultJson(createId, clientUuid)));
+        await fixture.Harness.SeedCreateAsync(SourceId, createId, clientUuid);
+        string rowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
+        await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        SyncEnvelope createEnvelope = await DurableEnvelopeAsync(fixture, createId);
+        await fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None);
+        string successorJsonAfterFirstAck = (await ReadOutboxOperationAsync(fixture, patchId)).EnvelopeJson;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            (await context.OutboxOperations.SingleAsync(item => item.OperationId == createId)).Status = "Sent";
+            CachedEntity cached = await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
+            cached.RowVersion = "newer-local-row";
+            cached.BaseVersion = "99";
+            await context.SaveChangesAsync();
+        }
+
+        LaravelPushBatchResult duplicate = await fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None);
+
+        Assert.Equal("applied", Assert.Single(duplicate.Results).Status);
+        Assert.Equal(successorJsonAfterFirstAck, (await ReadOutboxOperationAsync(fixture, patchId)).EnvelopeJson);
+        await using LocalStoreDbContext verification = fixture.Harness.Store.CreateContext();
+        CachedEntity verified = await verification.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
+        Assert.Equal("newer-local-row", verified.RowVersion);
+        Assert.Equal("99", verified.BaseVersion);
+        Assert.Equal("Sent", (await ReadOutboxOperationAsync(fixture, createId)).Status);
+    }
+
+    [Fact]
+    public async Task GeneralCreateRetry_UsesTheDurableCommittedBodyInsteadOfTheNewerCache()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        int calls = 0;
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => ++calls == 1
+            ? JsonResponse("{\"retry_after\":0}", (HttpStatusCode)429)
+            : JsonResponse(PushResultJson(operationId, clientUuid)));
+        await fixture.Harness.SeedCreateAsync(SourceId, operationId, clientUuid);
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            CachedEntity cached = await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
+            cached.PayloadJson = "{\"displayName\":\"Newer local edit\"}";
+            await context.SaveChangesAsync();
+        }
+
+        SyncEnvelope durable = await DurableEnvelopeAsync(fixture, operationId);
+        LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([durable], CancellationToken.None);
+
+        Assert.Equal("applied", Assert.Single(result.Results).Status);
+        Assert.Equal(2, fixture.Handler.Requests.Count);
+        Assert.Equal(fixture.Handler.Requests[0].BodyText, fixture.Handler.Requests[1].BodyText);
+        using JsonDocument body = JsonDocument.Parse(fixture.Handler.Requests[0].BodyText!);
+        JsonElement operation = body.RootElement.GetProperty("operations")[0];
+        Assert.Equal("Synthetic record", operation.GetProperty("payload").GetProperty("displayName").GetString());
+        Assert.False(operation.TryGetProperty("desktopCreatePayloadSnapshot", out _));
+        Assert.False(operation.TryGetProperty("desktopSaveRequestSha256", out _));
+    }
+
+    private static async Task<SyncEnvelope> DurableEnvelopeAsync(ConnectorFixture fixture, Guid operationId) =>
+        JsonSerializer.Deserialize<SyncEnvelope>((await ReadOutboxOperationAsync(fixture, operationId)).EnvelopeJson)!;
+
+    private static async Task<OutboxOperation> ReadOutboxOperationAsync(ConnectorFixture fixture, Guid operationId)
+    {
+        await using LocalStoreDbContext context = fixture.Harness.Store.CreateContext();
+        return await context.OutboxOperations.SingleAsync(item => item.OperationId == operationId);
+    }
+
+    [Fact]
     public async Task PushBatchAsync_WithTimeout_UsesBoundedRetryAndLeavesOperationPending()
     {
         await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => throw new TimeoutException("synthetic timeout"));

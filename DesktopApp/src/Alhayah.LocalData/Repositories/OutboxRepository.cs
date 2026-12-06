@@ -9,10 +9,13 @@ public sealed class OutboxRepository(LocalStoreDbContext context)
 
     public async Task<IReadOnlyList<OutboxOperation>> GetPendingAsync(CancellationToken cancellationToken = default)
     {
-        OutboxOperation[] operations = await _context.OutboxOperations
-            .Where(item => item.Status == "Pending")
-            .OrderBy(item => item.CreatedAtUtc)
-            .ThenBy(item => item.OperationId)
+        OutboxOperation[] operations = await (
+            from operation in _context.OutboxOperations
+            join change in _context.LocalChangeLog on operation.OperationId equals change.OperationId into matched
+            from change in matched.DefaultIfEmpty()
+            where operation.Status == "Pending"
+            orderby change == null ? 1 : 0, change.ChangeId, operation.CreatedAtUtc, operation.OperationId
+            select operation)
             .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
         return operations;

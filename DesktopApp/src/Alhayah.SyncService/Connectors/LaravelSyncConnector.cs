@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
+using Alhayah.LocalData.Repositories;
 using Alhayah.SyncService.Conflicts;
 using Alhayah.SyncService.Cursors;
 using Alhayah.SyncService.Identity;
@@ -277,6 +278,16 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             }
         }
 
+        HashSet<Guid> causallyBlocked = await LoadCausallyBlockedOperationIdsAsync(ready, cancellationToken)
+            .ConfigureAwait(false);
+        if (causallyBlocked.Count > 0)
+        {
+            pending.AddRange(ready
+                .Where(envelope => causallyBlocked.Contains(envelope.OperationId))
+                .Select(envelope => envelope.OperationId));
+            ready = [.. ready.Where(envelope => !causallyBlocked.Contains(envelope.OperationId))];
+        }
+
         if (ready.Count == 0)
         {
             return new LaravelPushBatchResult { PendingOperationIds = pending };
@@ -317,6 +328,69 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             Results = payload.Results,
             PendingOperationIds = pending.Distinct().ToArray()
         };
+    }
+
+    /// <summary>
+    /// An operation may only leave this device once every earlier operation of its causal chain
+    /// (source, entity type, client UUID) reached a terminal state. Conflict resolutions are exempt
+    /// because they are the work that releases held chains.
+    /// </summary>
+    private async Task<HashSet<Guid>> LoadCausallyBlockedOperationIdsAsync(
+        IReadOnlyList<SyncEnvelope> envelopes,
+        CancellationToken cancellationToken)
+    {
+        Guid[] submittedIds = [.. envelopes.Select(envelope => envelope.OperationId)];
+        await using LocalStoreDbContext context = _store.CreateContext();
+        List<OutboxOperation> submitted = await context.OutboxOperations
+            .AsNoTracking()
+            .Where(operation => submittedIds.Contains(operation.OperationId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (submitted.Count == 0)
+        {
+            return [];
+        }
+
+        Guid[] clientUuids = [.. submitted.Select(operation => operation.ClientUuid).Distinct()];
+        List<OutboxOperation> unacked = await context.OutboxOperations
+            .AsNoTracking()
+            .Where(operation => clientUuids.Contains(operation.ClientUuid) &&
+                (operation.Status == SyncCommitSequence.PendingStatus || operation.Status == SyncCommitSequence.HeldStatus))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (unacked.Count == 0)
+        {
+            return [];
+        }
+
+        Dictionary<Guid, long> changeIds = await SyncCommitSequence.LoadChangeIdsAsync(
+            context,
+            [.. unacked.Select(operation => operation.OperationId), .. submitted.Select(operation => operation.OperationId)],
+            cancellationToken).ConfigureAwait(false);
+        HashSet<Guid> blocked = [];
+        foreach (OutboxOperation operation in submitted)
+        {
+            if (operation.OperationType == SyncCommitSequence.ConflictResolutionOperationType ||
+                !changeIds.TryGetValue(operation.OperationId, out long changeId))
+            {
+                continue;
+            }
+
+            bool hasUnackedPredecessor = unacked.Any(item =>
+                item.OperationId != operation.OperationId &&
+                item.SourceId == operation.SourceId &&
+                item.EntityType == operation.EntityType &&
+                item.ClientUuid == operation.ClientUuid &&
+                item.OperationType != SyncCommitSequence.ConflictResolutionOperationType &&
+                changeIds.TryGetValue(item.OperationId, out long predecessorChangeId) &&
+                predecessorChangeId < changeId);
+            if (hasUnackedPredecessor)
+            {
+                blocked.Add(operation.OperationId);
+            }
+        }
+
+        return blocked;
     }
 
     public async Task<LaravelAttachmentStatus> UploadAttachmentAsync(
@@ -507,24 +581,20 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
         {
             await _identities.ResolvePendingReferencesAsync(cancellationToken).ConfigureAwait(false);
             bool pending = false;
+            HashSet<Guid> acknowledgedOperationIds = [];
             while (true)
             {
-                List<string> envelopeJson;
+                List<SyncEnvelope> envelopes;
                 await using (LocalStoreDbContext context = _store.CreateContext())
                 {
-                    envelopeJson = await context.OutboxOperations
-                        .AsNoTracking()
-                        .Where(operation => operation.SourceId == SourceId && operation.Status == "Pending")
-                        .OrderBy(operation => operation.CreatedAtUtc)
-                        .Take(100)
-                        .Select(operation => operation.EnvelopeJson)
-                        .ToListAsync(cancellationToken)
+                    OutboxCommitSequence sequence = await SyncCommitSequence
+                        .LoadPendingAsync(context, SourceId, cancellationToken)
                         .ConfigureAwait(false);
+                    envelopes = [.. SyncCommitSequence.SelectSendable(sequence).Take(100).Select(operation =>
+                        JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
+                            ?? throw new JsonException("A pending outbox envelope is empty."))];
                 }
 
-                List<SyncEnvelope> envelopes = envelopeJson.Select(json =>
-                    JsonSerializer.Deserialize<SyncEnvelope>(json)
-                    ?? throw new JsonException("A pending outbox envelope is empty.")).ToList();
                 if (envelopes.Count == 0)
                 {
                     break;
@@ -570,7 +640,12 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
                     break;
                 }
 
-                if (envelopes.Count < 100)
+                // An acknowledgement can release the next operation of the same causal chain, so a short
+                // page still has to be revisited whenever this round acknowledged work for the first time.
+                bool releasedSuccessor = confirmed
+                    .Where(result => string.Equals(result.Status, "applied", StringComparison.OrdinalIgnoreCase))
+                    .Any(result => acknowledgedOperationIds.Add(result.OperationId));
+                if (envelopes.Count < 100 && !releasedSuccessor)
                 {
                     break;
                 }
@@ -877,7 +952,9 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
         CancellationToken cancellationToken)
     {
         Guid[] creates = envelopes
-            .Where(envelope => envelope.OperationType == SyncOperationType.Create && envelope.Entity.EntityType != EntityTypes.Sponsorship)
+            .Where(envelope => envelope.OperationType == SyncOperationType.Create &&
+                envelope.Entity.EntityType != EntityTypes.Sponsorship &&
+                !TryReadCommittedCreatePayload(envelope, out _))
             .Select(envelope => envelope.Entity.ClientUuid)
             .ToArray();
         Dictionary<Guid, JsonElement> payloads = new();
@@ -964,9 +1041,13 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             if (envelope.Entity.EntityType == EntityTypes.Sponsorship)
             {
                 if (envelope.ExtensionData is null ||
-                    !envelope.ExtensionData.TryGetValue("desktopSponsorshipCreatePayload", out payload) ||
+                    !envelope.ExtensionData.TryGetValue(SyncRequestMetadata.SponsorshipCreatePayload, out payload) ||
                     payload.ValueKind != JsonValueKind.Object)
                     throw new InvalidOperationException("A sponsorship create requires its committed request snapshot.");
+            }
+            else if (TryReadCommittedCreatePayload(envelope, out JsonElement committedPayload))
+            {
+                payload = committedPayload;
             }
             else if (!createPayloads.TryGetValue(envelope.Entity.ClientUuid, out payload))
             {
@@ -1073,6 +1154,12 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             throw;
         }
     }
+
+    private static bool TryReadCommittedCreatePayload(SyncEnvelope envelope, out JsonElement payload) =>
+        SyncRequestMetadata.TryReadObjectSnapshot(
+            envelope.ExtensionData,
+            SyncRequestMetadata.CreatePayloadSnapshot,
+            out payload);
 
     private static bool IsReady(SyncEnvelope envelope)
     {

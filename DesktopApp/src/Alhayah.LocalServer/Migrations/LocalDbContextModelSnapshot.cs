@@ -297,6 +297,104 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("aid_operations");
         });
 
+        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.AidEntitlement", entity =>
+        {
+            entity.Property<Guid>("Id")
+                .IsConcurrencyToken()
+                .ValueGeneratedNever()
+                .HasColumnType("TEXT")
+                .HasColumnName("id");
+            entity.Property<Guid>("ConcurrencyToken")
+                .IsConcurrencyToken()
+                .ValueGeneratedNever()
+                .HasColumnType("TEXT")
+                .HasColumnName("concurrency_token");
+            entity.Property<long>("RowVersion")
+                .IsConcurrencyToken()
+                .ValueGeneratedNever()
+                .HasColumnType("INTEGER")
+                .HasColumnName("row_version");
+            entity.Property<DateTimeOffset>("CreatedAtUtc")
+                .HasColumnType("TEXT")
+                .HasColumnName("created_at");
+            entity.Property<DateTimeOffset>("UpdatedAtUtc")
+                .HasColumnType("TEXT")
+                .HasColumnName("updated_at");
+            entity.Property<DateTimeOffset?>("DeletedAtUtc")
+                .HasColumnType("TEXT")
+                .HasColumnName("deleted_at");
+            entity.Property<string>("LastModifiedByDeviceId")
+                .IsRequired()
+                .HasMaxLength(64)
+                .HasColumnType("TEXT")
+                .HasColumnName("last_modified_by_device_id");
+            entity.Property<string>("DeletedByDeviceId")
+                .HasMaxLength(64)
+                .HasColumnType("TEXT")
+                .HasColumnName("deleted_by_device_id");
+            entity.Property<ulong>("FamilyFileIdNumber")
+                .HasColumnType("TEXT")
+                .HasColumnName("family_file_id_number");
+            entity.Property<Guid?>("FamilyMemberClientUuid")
+                .HasColumnType("TEXT")
+                .HasColumnName("family_member_client_uuid");
+            entity.Property<string>("BeneficiaryIdentityNumberSnapshot")
+                .IsRequired()
+                .HasMaxLength(100)
+                .HasColumnType("TEXT")
+                .HasColumnName("beneficiary_identity_number_snapshot");
+            entity.Property<string>("BeneficiaryFullNameSnapshot")
+                .IsRequired()
+                .HasMaxLength(400)
+                .HasColumnType("TEXT")
+                .HasColumnName("beneficiary_full_name_snapshot");
+            entity.Property<Guid>("AidCycleId")
+                .HasColumnType("TEXT")
+                .HasColumnName("aid_cycle_id");
+            entity.Property<Guid>("AidCategoryId")
+                .HasColumnType("TEXT")
+                .HasColumnName("aid_category_id");
+            entity.Property<Guid?>("AidItemId")
+                .HasColumnType("TEXT")
+                .HasColumnName("aid_item_id");
+            entity.Property<Guid>("DonorOrganizationId")
+                .HasColumnType("TEXT")
+                .HasColumnName("donor_organization_id");
+            entity.Property<Guid?>("SupplierId")
+                .HasColumnType("TEXT")
+                .HasColumnName("supplier_id");
+            entity.Property<Guid?>("SponsorshipClientUuid")
+                .HasColumnType("TEXT")
+                .HasColumnName("sponsorship_client_uuid");
+            entity.Property<decimal?>("Amount")
+                .HasColumnType("TEXT")
+                .HasColumnName("amount");
+            entity.Property<decimal?>("Quantity")
+                .HasColumnType("TEXT")
+                .HasColumnName("quantity");
+            entity.Property<string>("CurrencyCode")
+                .HasMaxLength(3)
+                .HasColumnType("TEXT")
+                .HasColumnName("currency_code");
+            entity.Property<string>("Status")
+                .IsRequired()
+                .HasMaxLength(50)
+                .HasColumnType("TEXT")
+                .HasColumnName("status");
+            entity.Property<DateTimeOffset>("EligibleAt")
+                .HasColumnType("TEXT")
+                .HasColumnName("eligible_at");
+            entity.Property<string>("Notes")
+                .HasColumnType("TEXT")
+                .HasColumnName("notes");
+
+            entity.HasKey("Id");
+            entity.HasIndex("FamilyFileIdNumber", "FamilyMemberClientUuid", "AidCycleId", "AidCategoryId").IsUnique();
+            entity.HasIndex("SponsorshipClientUuid");
+            entity.HasQueryFilter((Expression<Func<AidEntitlement, bool>>)(item => item.DeletedAtUtc == null));
+            entity.ToTable("aid_entitlements");
+        });
+
         modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.Expense", entity =>
         {
             entity.Property<Guid>("Id")

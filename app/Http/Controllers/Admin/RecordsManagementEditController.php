@@ -311,7 +311,8 @@ class RecordsManagementEditController extends Controller
      */
     private function buildRecordTimestamps(Data $data): array
     {
-        $fileIdNumber = (int) $data->file_id_number;
+        // أرقام الملف مخزّنة نصاً المنسّق (004048) في كل الجداول related، فلا يجوز تحويلها إلى عدد هنا.
+        $fileIdNumber = (string) $data->file_id_number;
         $identities = collect([$data->data_id_number]);
         $stamps = [$data->created_at, $data->updated_at];
 

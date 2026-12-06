@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.LocalData.Data;
+using Alhayah.LocalData.Repositories;
 using Alhayah.SyncService.Connectors;
 using Alhayah.SyncService.Storage;
 using Microsoft.EntityFrameworkCore;
@@ -42,10 +43,10 @@ public sealed class ClientIdentityMapStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(results);
-        LaravelPushOperationResult[] applied = results
+        LaravelPushOperationResult[] reported = results
             .Where(result => string.Equals(result.Status, "applied", StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        if (applied.Length == 0)
+        if (reported.Length == 0)
         {
             return;
         }
@@ -55,9 +56,38 @@ public sealed class ClientIdentityMapStore
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         ClientIdentityMap identities = await LoadIdentityMapAsync(context, cancellationToken).ConfigureAwait(false);
-        foreach (LaravelPushOperationResult result in applied)
+        foreach (LaravelPushOperationResult result in reported)
         {
             ValidateAppliedResult(result);
+        }
+
+        Guid[] reportedOperationIds = [.. reported.Select(result => result.OperationId)];
+        Dictionary<Guid, OutboxOperation> operations = await context.OutboxOperations
+            .Where(operation => reportedOperationIds.Contains(operation.OperationId))
+            .ToDictionaryAsync(operation => operation.OperationId, cancellationToken)
+            .ConfigureAwait(false);
+        foreach (LaravelPushOperationResult result in reported)
+        {
+            if (!operations.TryGetValue(result.OperationId, out OutboxOperation? operation))
+            {
+                throw new InvalidOperationException("An applied result does not match a known outbox operation.");
+            }
+
+            if (operation.ClientUuid != result.ClientUuid!.Value)
+            {
+                throw new InvalidOperationException("An applied result does not match the outbox client UUID.");
+            }
+        }
+
+        Dictionary<Guid, long> changeIds = await SyncCommitSequence
+            .LoadChangeIdsAsync(context, reportedOperationIds, cancellationToken)
+            .ConfigureAwait(false);
+        LaravelPushOperationResult[] applied = [.. reported
+            .Where(result => operations[result.OperationId].Status == SyncCommitSequence.PendingStatus)
+            .OrderBy(result => changeIds.TryGetValue(result.OperationId, out long changeId) ? changeId : long.MaxValue)];
+        if (applied.Length == 0)
+        {
+            return;
         }
 
         Guid[] clientUuids = applied.Select(result => result.ClientUuid!.Value).ToArray();
@@ -72,17 +102,7 @@ public sealed class ClientIdentityMapStore
 
         foreach (LaravelPushOperationResult result in applied)
         {
-            Guid clientUuid = result.ClientUuid!.Value;
-            OutboxOperation operation = await context.OutboxOperations
-                .SingleOrDefaultAsync(item => item.OperationId == result.OperationId, cancellationToken)
-                .ConfigureAwait(false)
-                ?? throw new InvalidOperationException("An applied result does not match a known outbox operation.");
-            if (operation.ClientUuid != clientUuid)
-            {
-                throw new InvalidOperationException("An applied result does not match the outbox client UUID.");
-            }
-
-            identities = identities.Resolve(clientUuid, result.CanonicalId!);
+            identities = identities.Resolve(result.ClientUuid!.Value, result.CanonicalId!);
         }
 
         DateTimeOffset resolvedAt = _timeProvider.GetUtcNow();
@@ -100,6 +120,12 @@ public sealed class ClientIdentityMapStore
             cached.CanonicalId = result.CanonicalId;
             cached.RowVersion = result.RowVersion;
             cached.BaseVersion = result.BaseVersion?.ToString(CultureInfo.InvariantCulture);
+            await SyncCommitSequence.TryRebaseSuccessorAsync(
+                context,
+                result.OperationId,
+                result.CanonicalId,
+                result.BaseVersion,
+                cancellationToken).ConfigureAwait(false);
         }
 
         await RewritePendingReferencesAsync(
@@ -140,13 +166,20 @@ public sealed class ClientIdentityMapStore
     {
         List<OutboxOperation> operations = await context.OutboxOperations
             .Where(operation => operation.Status == "Pending" &&
-                operation.SourceId.StartsWith("laravel:", StringComparison.Ordinal))
+                (operation.SourceId.StartsWith("laravel:", StringComparison.Ordinal) ||
+                    operation.SourceId.StartsWith("local:", StringComparison.Ordinal)))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         int changed = 0;
         foreach (OutboxOperation operation in operations)
         {
             if (excludedOperationIds.Contains(operation.OperationId))
+            {
+                continue;
+            }
+
+            if (operation.SourceId.StartsWith("local:", StringComparison.Ordinal) &&
+                (operation.AttemptCount > 0 || operation.LastAttemptAtUtc is not null))
             {
                 continue;
             }

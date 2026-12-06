@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
+using Alhayah.LocalData.Repositories;
 using Alhayah.SyncService.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -518,9 +519,19 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             .Where(item => item.SourceId == conflict.SourceId && item.EntityType == conflict.EntityType &&
                 item.ClientUuid == conflict.ClientUuid && item.Status == "Held")
             .ToListAsync(cancellationToken);
+        Guid[] orderedOperationIds = [.. heldOperations.Select(item => item.OperationId), operationId];
+        Dictionary<Guid, long> changeIds = await SyncCommitSequence.LoadChangeIdsAsync(
+            context, orderedOperationIds, cancellationToken).ConfigureAwait(false);
+        long? decisionChangeId = changeIds.TryGetValue(operationId, out long resolutionChangeId)
+            ? resolutionChangeId
+            : null;
         foreach (OutboxOperation heldOperation in heldOperations)
         {
-            if (heldOperation.CreatedAtUtc <= resolutionEnvelope.OccurredAtUtc)
+            bool coveredByDecision = decisionChangeId is not null
+                ? changeIds.TryGetValue(heldOperation.OperationId, out long heldChangeId) &&
+                    heldChangeId <= decisionChangeId.Value
+                : heldOperation.CreatedAtUtc <= resolutionEnvelope.OccurredAtUtc;
+            if (coveredByDecision)
             {
                 heldOperation.Status = "Sent";
                 heldOperation.LastAttemptAtUtc = confirmedAtUtc;

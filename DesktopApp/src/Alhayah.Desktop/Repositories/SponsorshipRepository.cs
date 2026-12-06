@@ -41,6 +41,40 @@ public sealed class SponsorshipRepository(ISyncServiceClient client, TimeProvide
                 .Any(f => record.Text(f.Name).Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
     }
 
+    public async Task<IReadOnlyList<RepositoryEntity>?> ReadEntitlementsAsync(
+        Guid sponsorshipClientUuid,
+        CancellationToken token = default)
+    {
+        LocalSession session = Session();
+        string[] sourceIds = session.SourceGrants
+            .Where(grant => grant.SourceId.StartsWith("local:", StringComparison.Ordinal) &&
+                grant.Permissions.Contains(LocalPermissions.Query, StringComparer.Ordinal))
+            .Select(grant => grant.SourceId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (sourceIds.Length == 0)
+        {
+            return null;
+        }
+
+        List<RepositoryEntity> matches = [];
+        foreach (string sourceId in sourceIds)
+        {
+            IReadOnlyList<RepositoryEntity> rows = await QueryAllAsync("AidEntitlement", token, sourceId)
+                .ConfigureAwait(false);
+            foreach (RepositoryEntity row in rows)
+            {
+                JsonObject payload = JsonNode.Parse(row.PayloadJson)!.AsObject();
+                if (payload["sponsorshipClientUuid"]?.GetValue<Guid>() == sponsorshipClientUuid)
+                {
+                    matches.Add(row);
+                }
+            }
+        }
+
+        return matches;
+    }
+
     public async Task<IReadOnlyList<SponsorshipLookup>> LookupsAsync(string field, CancellationToken token = default)
     {
         SponsorshipField definition = SponsorshipField.All.Single(f => f.Name == field && f.Kind == SponsorshipFieldKind.Lookup);
@@ -114,9 +148,13 @@ public sealed class SponsorshipRepository(ISyncServiceClient client, TimeProvide
         return state;
     }
 
-    private async Task<IReadOnlyList<RepositoryEntity>> QueryAllAsync(string entityType, CancellationToken token)
+    private async Task<IReadOnlyList<RepositoryEntity>> QueryAllAsync(
+        string entityType,
+        CancellationToken token,
+        string? sourceId = null)
     {
         LocalSession session = Session();
+        string querySourceId = sourceId ?? session.SourceId;
         List<RepositoryEntity> all = [];
         HashSet<Guid> seen = [];
         int? expectedTotal = null;
@@ -124,7 +162,7 @@ public sealed class SponsorshipRepository(ISyncServiceClient client, TimeProvide
         {
             EntityListResponse page = await _client.QueryEntitiesAsync(new QueryEntitiesRequest
             {
-                SourceId = session.SourceId, EntityType = entityType, Skip = all.Count, Take = 200
+                SourceId = querySourceId, EntityType = entityType, Skip = all.Count, Take = 200
             }, token).ConfigureAwait(false);
             EnsureSession(session.SessionId, session.SourceId);
             if (page.TotalCount < 0 || (expectedTotal is int expected && expected != page.TotalCount) ||
@@ -133,7 +171,7 @@ public sealed class SponsorshipRepository(ISyncServiceClient client, TimeProvide
             expectedTotal = page.TotalCount;
             foreach (RepositoryEntity entity in page.Items)
             {
-                EnsureEntity(entity, session.SourceId, entityType);
+                EnsureEntity(entity, querySourceId, entityType);
                 if (!seen.Add(entity.ClientUuid)) throw new InvalidDataException("تغير ترتيب القائمة أثناء القراءة.");
                 all.Add(entity);
             }

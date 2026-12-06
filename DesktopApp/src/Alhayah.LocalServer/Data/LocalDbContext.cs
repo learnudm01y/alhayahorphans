@@ -28,6 +28,8 @@ public sealed class LocalDbContext(
 
     public DbSet<AidOperation> AidOperations => Set<AidOperation>();
 
+    public DbSet<AidEntitlement> AidEntitlements => Set<AidEntitlement>();
+
     public DbSet<Expense> Expenses => Set<Expense>();
 
     public DbSet<Voucher> Vouchers => Set<Voucher>();
@@ -212,6 +214,35 @@ public sealed class LocalDbContext(
             entity.Property(item => item.OccurredAtUtc).HasColumnName("occurred_at");
             entity.Property(item => item.Notes).HasColumnName("notes");
             entity.HasIndex(item => item.OperationId).IsUnique();
+        });
+
+        modelBuilder.Entity<AidEntitlement>(entity =>
+        {
+            ConfigureLocalEntity(entity, "aid_entitlements");
+            entity.Property(item => item.FamilyFileIdNumber).HasColumnName("family_file_id_number").HasConversion<string>();
+            entity.Property(item => item.FamilyMemberClientUuid).HasColumnName("family_member_client_uuid");
+            entity.Property(item => item.BeneficiaryIdentityNumberSnapshot).HasColumnName("beneficiary_identity_number_snapshot").HasMaxLength(100).IsRequired();
+            entity.Property(item => item.BeneficiaryFullNameSnapshot).HasColumnName("beneficiary_full_name_snapshot").HasMaxLength(400).IsRequired();
+            entity.Property(item => item.AidCycleId).HasColumnName("aid_cycle_id");
+            entity.Property(item => item.AidCategoryId).HasColumnName("aid_category_id");
+            entity.Property(item => item.AidItemId).HasColumnName("aid_item_id");
+            entity.Property(item => item.DonorOrganizationId).HasColumnName("donor_organization_id");
+            entity.Property(item => item.SupplierId).HasColumnName("supplier_id");
+            entity.Property(item => item.SponsorshipClientUuid).HasColumnName("sponsorship_client_uuid");
+            entity.Property(item => item.Amount).HasColumnName("amount");
+            entity.Property(item => item.Quantity).HasColumnName("quantity");
+            entity.Property(item => item.CurrencyCode).HasColumnName("currency_code").HasMaxLength(3);
+            entity.Property(item => item.Status).HasColumnName("status").HasMaxLength(50).IsRequired();
+            entity.Property(item => item.EligibleAt).HasColumnName("eligible_at");
+            entity.Property(item => item.Notes).HasColumnName("notes");
+            entity.HasIndex(item => new
+            {
+                item.FamilyFileIdNumber,
+                item.FamilyMemberClientUuid,
+                item.AidCycleId,
+                item.AidCategoryId
+            }).IsUnique();
+            entity.HasIndex(item => item.SponsorshipClientUuid);
         });
 
         modelBuilder.Entity<Expense>(entity =>

@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
+using Alhayah.LocalData.Repositories;
 using Alhayah.SyncService.Cursors;
 using Alhayah.SyncService.Ipc;
 using Alhayah.SyncService.Security;
@@ -23,8 +24,8 @@ namespace Alhayah.SyncService.Connectors;
 public sealed class LocalServerSyncConnector : ISyncChannel
 {
     public const string Channel = "local-operations";
-    private const string RequestPathExtensionName = "desktopLocalRequestPath";
-    private const string RequestBodyExtensionName = "desktopLocalRequestBody";
+    private const string RequestPathExtensionName = SyncRequestMetadata.LocalRequestPath;
+    private const string RequestBodyExtensionName = SyncRequestMetadata.LocalRequestBody;
     private static readonly string[] StageNames = ["DNS", "TCP", "TLS", "Auth", "Compatibility"];
     private readonly ILocalHttpClientFactory _clientFactory;
     private readonly LocalConnectorOptions _options;
@@ -383,19 +384,13 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         bool pending = false;
         while (true)
         {
-            List<(Guid OperationId, string EnvelopeJson)> operations;
+            List<OutboxOperation> operations;
             await using (LocalStoreDbContext context = _store.CreateContext())
             {
-                operations = await context.OutboxOperations
-                    .AsNoTracking()
-                    .Where(operation => operation.SourceId == SourceId && operation.Status == "Pending")
-                    .OrderBy(operation => operation.CreatedAtUtc)
-                    .Take(100)
-                    .Select(operation => new { operation.OperationId, operation.EnvelopeJson })
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false)
-                    .Select(operation => (operation.OperationId, operation.EnvelopeJson))
-                    .ToList();
+                OutboxCommitSequence sequence = await SyncCommitSequence
+                    .LoadPendingAsync(context, SourceId, cancellationToken)
+                    .ConfigureAwait(false);
+                operations = [.. SyncCommitSequence.SelectSendable(sequence).Take(100)];
             }
 
             if (operations.Count == 0)
@@ -403,16 +398,16 @@ public sealed class LocalServerSyncConnector : ISyncChannel
                 return pending;
             }
 
-            foreach ((Guid operationId, string envelopeJson) in operations)
+            foreach (OutboxOperation row in operations)
             {
-                SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(envelopeJson)
+                SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(row.EnvelopeJson)
                     ?? throw new JsonException("A pending Local Server outbox envelope is empty.");
                 try
                 {
                     LocalOperationResult result = await PushAsync(envelope, cancellationToken).ConfigureAwait(false);
                     if (result.Status == LocalOperationStatus.Completed)
                     {
-                        await AcknowledgeCompletedAsync(operationId, cancellationToken).ConfigureAwait(false);
+                        await AcknowledgeCompletedAsync(row.OperationId, cancellationToken).ConfigureAwait(false);
                     }
                     else
                     {
@@ -425,7 +420,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
                 }
             }
 
-            if (pending || operations.Count < 100)
+            if (pending)
             {
                 return pending;
             }
@@ -497,26 +492,45 @@ public sealed class LocalServerSyncConnector : ISyncChannel
 
         envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
             ?? throw new JsonException("A Local Server outbox envelope is empty.");
-        envelope = WithoutRequestSnapshot(NormalizeLocalIdentity(envelope));
-        CachedEntity? cached = await context.CachedEntities
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                entity => entity.SourceId == SourceId &&
-                    entity.EntityType == envelope.Entity.EntityType &&
-                    entity.ClientUuid == envelope.Entity.ClientUuid,
-                cancellationToken).ConfigureAwait(false);
-        if (cached is null)
+        envelope = WithoutInternalMetadata(NormalizeLocalIdentity(envelope));
+        if (envelope.Entity.References.Any(reference =>
+            reference.TargetClientUuid is Guid targetUuid && targetUuid != Guid.Empty &&
+            string.IsNullOrWhiteSpace(reference.TargetCanonicalId)))
         {
-            throw new LocalSyncException("payload_missing", "The cached payload for the Local Server operation is unavailable.");
+            throw new LocalSyncException(
+                "unresolved_reference",
+                "A cross-owner reference must be resolved before the Local Server operation can be submitted.");
         }
 
-        using JsonDocument document = JsonDocument.Parse(cached.PayloadJson);
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        JsonElement payload;
+        if (SyncRequestMetadata.TryReadObjectSnapshot(
+                envelope.ExtensionData, SyncRequestMetadata.CreatePayloadSnapshot, out JsonElement committedPayload))
         {
-            throw new JsonException("A Local Server operation payload must be a JSON object.");
+            payload = committedPayload;
+        }
+        else
+        {
+            CachedEntity? cached = await context.CachedEntities
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    entity => entity.SourceId == SourceId &&
+                        entity.EntityType == envelope.Entity.EntityType &&
+                        entity.ClientUuid == envelope.Entity.ClientUuid,
+                    cancellationToken).ConfigureAwait(false);
+            if (cached is null)
+            {
+                throw new LocalSyncException("payload_missing", "The cached payload for the Local Server operation is unavailable.");
+            }
+
+            using JsonDocument document = JsonDocument.Parse(cached.PayloadJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException("A Local Server operation payload must be a JSON object.");
+            }
+
+            payload = document.RootElement.Clone();
         }
 
-        JsonElement payload = document.RootElement;
         JsonObject request = new()
         {
             ["operationId"] = envelope.OperationId,
@@ -526,6 +540,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         string path = envelope.Entity.EntityType switch
         {
             "AidOperation" => BuildAidRequest(request, payload),
+            "AidEntitlement" => BuildEntitlementRequest(request, payload),
             "Expense" => BuildExpenseRequest(request, payload),
             "Voucher" => BuildVoucherIssueRequest(request, payload),
             "VoucherRedemption" => BuildVoucherRedemptionRequest(request, payload, envelope),
@@ -561,19 +576,15 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         return null;
     }
 
-    private static SyncEnvelope WithoutRequestSnapshot(SyncEnvelope envelope)
+    private static SyncEnvelope WithoutInternalMetadata(SyncEnvelope envelope)
     {
         if (envelope.ExtensionData is null ||
-            (!envelope.ExtensionData.ContainsKey(RequestPathExtensionName) &&
-                !envelope.ExtensionData.ContainsKey(RequestBodyExtensionName)))
+            !envelope.ExtensionData.Keys.Any(SyncRequestMetadata.InternalKeys.Contains))
         {
             return envelope;
         }
 
-        Dictionary<string, JsonElement> extensionData = new(envelope.ExtensionData);
-        extensionData.Remove(RequestPathExtensionName);
-        extensionData.Remove(RequestBodyExtensionName);
-        return envelope with { ExtensionData = extensionData.Count == 0 ? null : extensionData };
+        return envelope with { ExtensionData = SyncRequestMetadata.WithoutInternalKeys(envelope.ExtensionData) };
     }
 
     private static string BuildAidRequest(JsonObject request, JsonElement payload)
@@ -585,6 +596,27 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         request["occurredAtUtc"] = RequiredDate(payload, "occurredAtUtc");
         request["notes"] = OptionalString(payload, "notes");
         return "local/operations/aid";
+    }
+
+    private static string BuildEntitlementRequest(JsonObject request, JsonElement payload)
+    {
+        request["familyFileIdNumber"] = RequiredULong(payload, "familyFileIdNumber");
+        request["familyMemberClientUuid"] = OptionalGuid(payload, "familyMemberClientUuid");
+        request["beneficiaryIdentityNumberSnapshot"] = RequiredString(payload, "beneficiaryIdentityNumberSnapshot");
+        request["beneficiaryFullNameSnapshot"] = RequiredString(payload, "beneficiaryFullNameSnapshot");
+        request["aidCycleId"] = RequiredGuid(payload, "aidCycleId");
+        request["aidCategoryId"] = RequiredGuid(payload, "aidCategoryId");
+        request["aidItemId"] = OptionalGuid(payload, "aidItemId");
+        request["donorOrganizationId"] = RequiredGuid(payload, "donorOrganizationId");
+        request["supplierId"] = OptionalGuid(payload, "supplierId");
+        request["sponsorshipClientUuid"] = OptionalGuid(payload, "sponsorshipClientUuid");
+        request["amount"] = OptionalDecimal(payload, "amount");
+        request["quantity"] = OptionalDecimal(payload, "quantity");
+        request["currencyCode"] = OptionalString(payload, "currencyCode");
+        request["status"] = RequiredString(payload, "status");
+        request["eligibleAt"] = RequiredDate(payload, "eligibleAt");
+        request["notes"] = OptionalString(payload, "notes");
+        return "local/operations/entitlements";
     }
 
     private static string BuildExpenseRequest(JsonObject request, JsonElement payload)
@@ -946,13 +978,17 @@ public sealed class LocalServerSyncConnector : ISyncChannel
             References = envelope.Entity.References.Select(reference => reference with
             {
                 TargetCanonicalId = reference.TargetCanonicalId ??
-                    (reference.TargetClientUuid is Guid targetUuid && targetUuid != Guid.Empty
+                    (IsLocalEntityType(reference.TargetEntityType) &&
+                        reference.TargetClientUuid is Guid targetUuid && targetUuid != Guid.Empty
                         ? LocalCanonicalId(targetUuid)
                         : null)
             }).ToList()
         };
         return envelope with { Entity = entity };
     }
+
+    private static bool IsLocalEntityType(string entityType) => entityType is
+        "AidOperation" or "AidEntitlement" or "Expense" or "Voucher" or "VoucherRedemption";
 
     private static string LocalCanonicalId(Guid clientUuid) => $"local:{clientUuid:D}";
 
@@ -981,7 +1017,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
     {
         foreach (string field in new[]
         {
-            "aidType", "category", "beneficiaryNameSnapshot", "serialNumber", "redemptionReference", "description", "notes"
+            "aidType", "category", "beneficiaryNameSnapshot", "beneficiaryFullNameSnapshot", "serialNumber", "redemptionReference", "description", "notes"
         })
         {
             if (entity.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String)
@@ -1078,6 +1114,16 @@ public sealed class LocalServerSyncConnector : ISyncChannel
             ? value.TryGetGuid(out Guid result) ? result : throw new JsonException($"The Local Server payload has an invalid {property}.")
             : null;
 
+    private static ulong RequiredULong(JsonElement payload, string property)
+    {
+        if (!payload.TryGetProperty(property, out JsonElement value) || !value.TryGetUInt64(out ulong result))
+        {
+            throw new JsonException($"The Local Server payload omitted a valid {property}.");
+        }
+
+        return result;
+    }
+
     private static decimal RequiredDecimal(JsonElement payload, string property)
     {
         if (!payload.TryGetProperty(property, out JsonElement value) || !value.TryGetDecimal(out decimal result))
@@ -1086,6 +1132,18 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         }
 
         return result;
+    }
+
+    private static decimal? OptionalDecimal(JsonElement payload, string property)
+    {
+        if (!payload.TryGetProperty(property, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.TryGetDecimal(out decimal result)
+            ? result
+            : throw new JsonException($"The Local Server payload has an invalid {property}.");
     }
 
     private static DateTimeOffset RequiredDate(JsonElement payload, string property) =>

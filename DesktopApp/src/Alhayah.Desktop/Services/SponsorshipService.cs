@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.Desktop.Models;
@@ -67,7 +69,41 @@ public sealed class SponsorshipService(
     {
         Guard(CanRead);
         _ = await repository.ReadStateAsync(clientUuid, token).ConfigureAwait(false);
-        return SponsorshipFinancialProjection.Unavailable;
+        IReadOnlyList<RepositoryEntity>? entitlements = await repository.ReadEntitlementsAsync(clientUuid, token)
+            .ConfigureAwait(false);
+        if (entitlements is null)
+        {
+            return SponsorshipFinancialProjection.Unavailable;
+        }
+
+        Dictionary<(string Status, string CurrencyCode), decimal> grouped = [];
+        foreach (RepositoryEntity entitlement in entitlements)
+        {
+            JsonObject payload = JsonNode.Parse(entitlement.PayloadJson)!.AsObject();
+            if (!TryReadDecimal(payload["amount"], out decimal amount))
+            {
+                continue;
+            }
+
+            string status = ReadRequiredText(payload["status"]);
+            string currencyCode = ReadRequiredText(payload["currencyCode"]);
+            if (status.Length == 0 || currencyCode.Length == 0)
+            {
+                continue;
+            }
+
+            grouped[(status, currencyCode)] = grouped.GetValueOrDefault((status, currencyCode)) + amount;
+        }
+
+        SponsorshipFinancialTotal[] totals = grouped
+            .OrderBy(item => item.Key.Status, StringComparer.Ordinal)
+            .ThenBy(item => item.Key.CurrencyCode, StringComparer.Ordinal)
+            .Select(item => new SponsorshipFinancialTotal(item.Key.Status, item.Key.CurrencyCode, item.Value))
+            .ToArray();
+        return new SponsorshipFinancialProjection(
+            true,
+            totals,
+            totals.Length == 0 ? "no_stored_entitlement_amounts" : "stored_entitlement_amounts");
     }
 
     public async Task<SponsorshipSaveResult> SaveAsync(SponsorshipSubmission submission, CancellationToken token = default)
@@ -120,6 +156,31 @@ public sealed class SponsorshipService(
         };
         return new SponsorshipSaveResult(true, committed, state, message);
     }
+
+    private static bool TryReadDecimal(JsonNode? node, out decimal amount)
+    {
+        if (node is JsonValue value)
+        {
+            if (value.TryGetValue<decimal>(out amount))
+            {
+                return true;
+            }
+
+            if (value.TryGetValue<string>(out string? text) &&
+                decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out amount))
+            {
+                return true;
+            }
+        }
+
+        amount = 0;
+        return false;
+    }
+
+    private static string ReadRequiredText(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out string? text)
+            ? text?.Trim() ?? string.Empty
+            : string.Empty;
 
     internal static bool IsExpected(Exception exception) => exception is
         UnauthorizedAccessException or KeyNotFoundException or SyncServiceException or TimeoutException or InvalidDataException or IOException or

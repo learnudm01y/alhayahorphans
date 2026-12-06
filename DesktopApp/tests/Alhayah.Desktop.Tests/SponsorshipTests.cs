@@ -170,15 +170,126 @@ public sealed class SponsorshipTests
     }
 
     [Fact]
-    public async Task MissingOperationalContract_IsUnavailableNotZeroDebt()
+    public async Task MissingLocalSourceGrant_IsUnavailableNotZeroDebt()
     {
         await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync();
         Guid id = h.Seed(new JsonObject { ["amount"] = 150m, ["currency_code"] = "USD" });
         SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(id);
         Assert.False(result.IsAvailable);
-        Assert.Null(result.CurrencyTotals);
-        Assert.Equal("entitlement_contract_unavailable", result.ReasonCode);
+        Assert.Null(result.Totals);
+        Assert.Equal("local_source_grant_unavailable", result.ReasonCode);
         Assert.DoesNotContain(h.Queries, query => query.SourceId.StartsWith("local:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FinancialProjection_GroupsOnlyExplicitEntitlementAmountsByStatusAndCurrency()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject { ["amount"] = 150m, ["currency_code"] = "USD" });
+        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "eligible");
+        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "eligible");
+        h.SeedEntitlement(sponsorshipId, 50m, "ILS", "delivered");
+        h.SeedEntitlement(sponsorshipId, 30m, "USD", "eligible");
+        h.SeedEntitlement(sponsorshipId, null, "ILS", "eligible", quantity: 500m);
+        h.SeedEntitlement(sponsorshipId, 75m, "", "eligible");
+        h.SeedEntitlement(sponsorshipId, 75m, "ILS", "");
+        h.SeedEntitlement(Guid.NewGuid(), 777m, "ILS", "eligible");
+        h.SeedEntitlement(sponsorshipId, 400m, "ILS", "eligible", deleted: true);
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.True(result.IsAvailable);
+        Assert.Equal("stored_entitlement_amounts", result.ReasonCode);
+        Assert.NotNull(result.Totals);
+        Assert.Collection(
+            result.Totals,
+            total =>
+            {
+                Assert.Equal("delivered", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(50m, total.Amount);
+            },
+            total =>
+            {
+                Assert.Equal("eligible", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(100m, total.Amount);
+            },
+            total =>
+            {
+                Assert.Equal("eligible", total.Status);
+                Assert.Equal("USD", total.CurrencyCode);
+                Assert.Equal(30m, total.Amount);
+            });
+        Assert.All(h.Queries.Where(query => query.SourceId == "local:synthetic"), query =>
+            Assert.Equal("AidEntitlement", query.EntityType));
+    }
+
+    [Fact]
+    public async Task FinancialProjection_WithAuthorizedQuantityOnlyRows_IsEmptyNotInferredMoney()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(sponsorshipId, null, null, "eligible", quantity: 12m);
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.True(result.IsAvailable);
+        Assert.NotNull(result.Totals);
+        Assert.Empty(result.Totals);
+        Assert.Equal("no_stored_entitlement_amounts", result.ReasonCode);
+        Assert.Contains("لا توجد مبالغ", result.Message);
+    }
+
+    [Fact]
+    public async Task FinancialProjection_WithReadOnlyLocalGrant_DoesNotIssueQuery()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Read]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.False(result.IsAvailable);
+        Assert.DoesNotContain(h.Queries, query => query.SourceId == "local:synthetic");
+    }
+
+    [StaFact]
+    public async Task OpenAndRefreshState_LoadFinancialProjectionInsteadOfStaticPlaceholder()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "eligible");
+        SponsorshipViewModel vm = new(h.Service);
+        await vm.LoadAsync();
+        vm.SelectedRecord = Assert.Single(vm.Results);
+
+        await vm.OpenCommand.ExecuteAsync(null);
+        string openedText = vm.FinancialText;
+        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "eligible");
+        await vm.RefreshStateCommand.ExecuteAsync(null);
+
+        Assert.Contains("80", openedText);
+        Assert.Contains("100", vm.FinancialText);
     }
 
     [StaFact]
@@ -432,10 +543,15 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
     private readonly Dictionary<Guid, List<EntityReference>> _references = [];
     private LocalSession _session = null!;
 
-    public static async Task<SponsorshipHarness> CreateAsync(string[]? permissions = null)
+    public static async Task<SponsorshipHarness> CreateAsync(
+        string[]? permissions = null,
+        IReadOnlyList<LocalSourcePermissionGrant>? sourceGrants = null)
     {
         SponsorshipHarness h = new();
-        h._session = IpcTestData.NewSession(permissions ?? [LocalPermissions.Read, LocalPermissions.Query, LocalPermissions.Save, LocalPermissions.WriteAudit]);
+        h._session = IpcTestData.NewSession(permissions ?? [LocalPermissions.Read, LocalPermissions.Query, LocalPermissions.Save, LocalPermissions.WriteAudit]) with
+        {
+            SourceGrants = sourceGrants ?? []
+        };
         h.Host.Handler = h.HandleAsync;
         h.Client = IpcTestData.CreateClient(h.Host);
         h.Authentication = new LocalAuthService(h.Client);
@@ -457,6 +573,49 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
         return id;
     }
 
+    public Guid SeedEntitlement(
+        Guid sponsorshipUuid,
+        decimal? amount,
+        string? currencyCode,
+        string? status,
+        decimal? quantity = null,
+        bool deleted = false)
+    {
+        Guid id = Guid.NewGuid();
+        JsonObject payload = new()
+        {
+            ["sponsorshipClientUuid"] = sponsorshipUuid,
+            ["amount"] = amount,
+            ["quantity"] = quantity,
+            ["currencyCode"] = currencyCode,
+            ["status"] = status
+        };
+        Rows[id] = new RepositoryEntity
+        {
+            ClientUuid = id,
+            SourceId = "local:synthetic",
+            EntityType = "AidEntitlement",
+            CanonicalId = $"local:{id:D}",
+            PayloadJson = payload.ToJsonString(),
+            RowVersion = "1",
+            CreatedAtUtc = DateTimeOffset.Parse("2026-12-01T00:00:00Z", CultureInfo.InvariantCulture),
+            UpdatedAtUtc = DateTimeOffset.Parse("2026-12-01T00:00:00Z", CultureInfo.InvariantCulture),
+            DeletedAtUtc = deleted ? DateTimeOffset.Parse("2026-12-02T00:00:00Z", CultureInfo.InvariantCulture) : null
+        };
+        return id;
+    }
+
+    private bool HasSourcePermission(string sourceId, string permission)
+    {
+        if (sourceId == _session.SourceId)
+        {
+            return _session.Permissions.Contains(permission, StringComparer.Ordinal);
+        }
+
+        return _session.SourceGrants.Any(grant =>
+            grant.SourceId == sourceId && grant.Permissions.Contains(permission, StringComparer.Ordinal));
+    }
+
     private async Task<SyncServiceResponse> HandleAsync(SyncServiceRequest request, CancellationToken token)
     {
         switch (request.Command)
@@ -468,17 +627,22 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
                 return Host.Ok(request, new AcknowledgedResponse { Acknowledged = true });
             case RepositoryCommands.Query:
                 QueryEntitiesRequest query = request.Payload.Deserialize<QueryEntitiesRequest>()!;
-                if (query.SourceId != _session.SourceId) return Host.Error(request, "unauthorized");
+                if (!HasSourcePermission(query.SourceId, LocalPermissions.Query)) return Host.Error(request, "unauthorized");
                 Queries.Add(query);
-                RepositoryEntity[] rows = Rows.Values.Where(r => r.EntityType == query.EntityType).OrderBy(r => r.ClientUuid).ToArray();
+                RepositoryEntity[] rows = Rows.Values.Where(r =>
+                    r.SourceId == query.SourceId && r.EntityType == query.EntityType && r.DeletedAtUtc is null)
+                    .OrderBy(r => r.ClientUuid).ToArray();
                 return Host.Ok(request, new EntityListResponse { Items = rows.Skip(query.Skip).Take(query.Take).ToArray(), TotalCount = rows.Length });
             case RepositoryCommands.Read:
                 ReadEntityRequest read = request.Payload.Deserialize<ReadEntityRequest>()!;
-                if (read.SourceId != _session.SourceId) return Host.Error(request, "unauthorized");
-                return Host.Ok(request, new ReadEntityResponse { Entity = Rows.GetValueOrDefault(read.ClientUuid) });
+                if (!HasSourcePermission(read.SourceId, LocalPermissions.Read)) return Host.Error(request, "unauthorized");
+                RepositoryEntity? readEntity = Rows.GetValueOrDefault(read.ClientUuid);
+                if (readEntity?.SourceId != read.SourceId || readEntity.EntityType != read.EntityType || readEntity.DeletedAtUtc is not null)
+                    readEntity = null;
+                return Host.Ok(request, new ReadEntityResponse { Entity = readEntity });
             case RepositoryCommands.EntityState:
                 EntityStateRequest state = request.Payload.Deserialize<EntityStateRequest>()!;
-                if (state.SourceId != _session.SourceId) return Host.Error(request, "unauthorized");
+                if (!HasSourcePermission(state.SourceId, LocalPermissions.Read)) return Host.Error(request, "unauthorized");
                 RepositoryEntity entity = Rows[state.ClientUuid];
                 List<EntityReference> references = _references.GetValueOrDefault(state.ClientUuid) ?? [];
                 return Host.Ok(request, new EntityStateResponse
@@ -497,7 +661,7 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
                 });
             case RepositoryCommands.Save:
                 SaveEntityRequest save = request.Payload.Deserialize<SaveEntityRequest>()!;
-                if (save.Envelope.SourceId.Value != _session.SourceId) return Host.Error(request, "unauthorized");
+                if (!HasSourcePermission(save.Envelope.SourceId.Value, LocalPermissions.Save)) return Host.Error(request, "unauthorized");
                 Saves.Add(save);
                 if (BeforeSave is not null) await BeforeSave();
                 if (_receipts.TryGetValue(save.Envelope.OperationId, out SaveEntityResponse? receipt)) return Host.Ok(request, receipt);

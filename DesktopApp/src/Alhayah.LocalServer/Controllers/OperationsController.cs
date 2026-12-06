@@ -57,6 +57,83 @@ public sealed class OperationsController(
         return ToActionResult(result);
     }
 
+    [HttpPost("entitlements")]
+    public async Task<ActionResult<LocalOperationResult>> CreateEntitlement(
+        CreateAidEntitlementRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Envelope.OperationId != request.OperationId ||
+            request.Envelope.OperationType != SyncOperationType.Create ||
+            request.Envelope.Entity.EntityType != "AidEntitlement" ||
+            request.Envelope.Entity.ClientUuid == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.BeneficiaryIdentityNumberSnapshot) ||
+            string.IsNullOrWhiteSpace(request.BeneficiaryFullNameSnapshot) ||
+            string.IsNullOrWhiteSpace(request.Status) ||
+            request.Amount.HasValue != !string.IsNullOrWhiteSpace(request.CurrencyCode))
+        {
+            return BadRequest();
+        }
+
+        EntityReference[] sponsorshipReferences = request.Envelope.Entity.References
+            .Where(reference => reference.FieldName == "sponsorship_client_uuid")
+            .ToArray();
+        if (request.SponsorshipClientUuid is Guid sponsorshipUuid)
+        {
+            if (sponsorshipReferences.Length != 1 ||
+                sponsorshipReferences[0].TargetEntityType != EntityTypes.Sponsorship ||
+                sponsorshipReferences[0].TargetClientUuid != sponsorshipUuid ||
+                sponsorshipReferences[0].Kind != EntityReferenceKind.Field)
+            {
+                return BadRequest();
+            }
+        }
+        else if (sponsorshipReferences.Length != 0)
+        {
+            return BadRequest();
+        }
+
+        string deviceId = GetDeviceId();
+        await _idempotencyService.RegisterClientUuidAsync(
+            "AidEntitlement",
+            request.Envelope.Entity.ClientUuid,
+            $"local:{request.Envelope.Entity.ClientUuid:N}",
+            cancellationToken).ConfigureAwait(false);
+        LocalOperationResult result = await _idempotencyService.ExecuteAsync(
+            request.OperationId,
+            request.IdempotencyKey,
+            deviceId,
+            "aid_entitlement.create",
+            request.Envelope,
+            (db, envelope, _) =>
+            {
+                AidEntitlement entitlement = new()
+                {
+                    Id = envelope.Entity.ClientUuid,
+                    FamilyFileIdNumber = request.FamilyFileIdNumber,
+                    FamilyMemberClientUuid = request.FamilyMemberClientUuid,
+                    BeneficiaryIdentityNumberSnapshot = request.BeneficiaryIdentityNumberSnapshot,
+                    BeneficiaryFullNameSnapshot = request.BeneficiaryFullNameSnapshot,
+                    AidCycleId = request.AidCycleId,
+                    AidCategoryId = request.AidCategoryId,
+                    AidItemId = request.AidItemId,
+                    DonorOrganizationId = request.DonorOrganizationId,
+                    SupplierId = request.SupplierId,
+                    SponsorshipClientUuid = request.SponsorshipClientUuid,
+                    Amount = request.Amount,
+                    Quantity = request.Quantity,
+                    CurrencyCode = request.CurrencyCode,
+                    Status = request.Status,
+                    EligibleAt = request.EligibleAt,
+                    Notes = request.Notes,
+                    LastModifiedByDeviceId = deviceId
+                };
+                db.AidEntitlements.Add(entitlement);
+                return Task.FromResult(LocalBusinessResult.Completed(entitlement.Id, 1));
+            },
+            cancellationToken).ConfigureAwait(false);
+        return ToActionResult(result);
+    }
+
     [HttpPost("expenses")]
     public async Task<ActionResult<LocalOperationResult>> CreateExpense(
         CreateExpenseOperationRequest request,
@@ -179,6 +256,47 @@ public sealed class CreateAidOperationRequest
     public required string CurrencyCode { get; init; }
 
     public required DateTimeOffset OccurredAtUtc { get; init; }
+
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateAidEntitlementRequest
+{
+    public required Guid OperationId { get; init; }
+
+    public string? IdempotencyKey { get; init; }
+
+    public required SyncEnvelope Envelope { get; init; }
+
+    public required ulong FamilyFileIdNumber { get; init; }
+
+    public Guid? FamilyMemberClientUuid { get; init; }
+
+    public required string BeneficiaryIdentityNumberSnapshot { get; init; }
+
+    public required string BeneficiaryFullNameSnapshot { get; init; }
+
+    public required Guid AidCycleId { get; init; }
+
+    public required Guid AidCategoryId { get; init; }
+
+    public Guid? AidItemId { get; init; }
+
+    public required Guid DonorOrganizationId { get; init; }
+
+    public Guid? SupplierId { get; init; }
+
+    public Guid? SponsorshipClientUuid { get; init; }
+
+    public decimal? Amount { get; init; }
+
+    public decimal? Quantity { get; init; }
+
+    public string? CurrencyCode { get; init; }
+
+    public required string Status { get; init; }
+
+    public required DateTimeOffset EligibleAt { get; init; }
 
     public string? Notes { get; init; }
 }

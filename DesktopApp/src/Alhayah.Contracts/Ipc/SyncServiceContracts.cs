@@ -138,6 +138,15 @@ public sealed record BootstrapAdministratorRequest
     public required string SourceId { get; init; }
 }
 
+public sealed record LocalSourcePermissionGrant
+{
+    [JsonPropertyName("sourceId")]
+    public required string SourceId { get; init; }
+
+    [JsonPropertyName("permissions")]
+    public required IReadOnlyList<string> Permissions { get; init; }
+}
+
 public sealed record LocalSession
 {
     [JsonPropertyName("sessionId")]
@@ -157,6 +166,9 @@ public sealed record LocalSession
 
     [JsonPropertyName("permissions")]
     public required IReadOnlyList<string> Permissions { get; init; }
+
+    [JsonPropertyName("sourceGrants")]
+    public IReadOnlyList<LocalSourcePermissionGrant> SourceGrants { get; init; } = [];
 
     [JsonPropertyName("manifestVersion")]
     public required long ManifestVersion { get; init; }

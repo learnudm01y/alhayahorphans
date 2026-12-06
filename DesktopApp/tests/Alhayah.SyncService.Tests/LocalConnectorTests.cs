@@ -798,6 +798,92 @@ public sealed class LocalConnectorTests
     }
 
     [Fact]
+    public async Task PushAsync_WithAidEntitlement_BuildsCompleteRequestWithoutLocalizingLaravelReference()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        string sponsorshipCanonicalId = $"laravel:sponsorship:{sponsorshipUuid:N}";
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(request =>
+            request.Method == HttpMethod.Post && request.PathAndQuery == "/local/operations/entitlements"
+                ? JsonResponse(OperationResultJson(operationId, entitlementId, "Completed"))
+                : JsonResponse("{}", HttpStatusCode.NotFound));
+        await SeedEntitlementAsync(fixture.Harness, operationId, entitlementId, sponsorshipUuid, sponsorshipCanonicalId);
+
+        await fixture.Connector.PushAsync(await LoadEnvelopeAsync(fixture, operationId), CancellationToken.None);
+
+        RecordedRequest request = Assert.Single(fixture.Handler.Requests);
+        using JsonDocument body = JsonDocument.Parse(request.BodyText!);
+        JsonElement root = body.RootElement;
+        Assert.Equal((ulong)42001, root.GetProperty("familyFileIdNumber").GetUInt64());
+        Assert.Equal("SYNTHETIC-ENTITLEMENT-IDENTITY", root.GetProperty("beneficiaryIdentityNumberSnapshot").GetString());
+        Assert.Equal("Synthetic entitlement beneficiary", root.GetProperty("beneficiaryFullNameSnapshot").GetString());
+        Assert.Equal(sponsorshipUuid, root.GetProperty("sponsorshipClientUuid").GetGuid());
+        Assert.Equal(80.00m, root.GetProperty("amount").GetDecimal());
+        Assert.Equal("ILS", root.GetProperty("currencyCode").GetString());
+        Assert.Equal("eligible", root.GetProperty("status").GetString());
+        SyncEnvelope sentEnvelope = JsonSerializer.Deserialize<SyncEnvelope>(root.GetProperty("envelope"))!;
+        EntityReference reference = Assert.Single(sentEnvelope.Entity.References);
+        Assert.Equal(sponsorshipUuid, reference.TargetClientUuid);
+        Assert.Equal(sponsorshipCanonicalId, reference.TargetCanonicalId);
+        Assert.DoesNotContain($"local:{sponsorshipUuid:D}", request.BodyText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PushAsync_WithUnresolvedLaravelSponsorship_DoesNotSubmitOrInventLocalCanonicalId()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse("{}"));
+        await SeedEntitlementAsync(fixture.Harness, operationId, entitlementId, sponsorshipUuid, targetCanonicalId: null);
+
+        SyncEnvelope envelope = await LoadEnvelopeAsync(fixture, operationId);
+        LocalSyncException exception = await Assert.ThrowsAsync<LocalSyncException>(() =>
+            fixture.Connector.PushAsync(envelope, CancellationToken.None));
+
+        Assert.Equal("unresolved_reference", exception.ErrorCode);
+        Assert.Empty(fixture.Handler.Requests);
+        Assert.Equal("Pending", await OutboxStatusAsync(fixture, operationId));
+    }
+
+    [Fact]
+    public async Task LaravelIdentityResolution_RewritesNeverAttemptedLocalCrossOwnerEnvelopeWithoutResettingRetryState()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse("{}"));
+        await SeedEntitlementAsync(fixture.Harness, operationId, entitlementId, sponsorshipUuid, targetCanonicalId: null);
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            context.ClientIdentityMap.Add(new ClientIdentityMappingEntity
+            {
+                ClientUuid = sponsorshipUuid,
+                EntityType = EntityTypes.Sponsorship,
+                CanonicalId = $"laravel:sponsorship:{sponsorshipUuid:N}",
+                CreatedAtUtc = DateTimeOffset.Parse("2026-11-25T09:30:00Z"),
+                ResolvedAtUtc = DateTimeOffset.Parse("2026-11-25T09:30:00Z")
+            });
+            await context.SaveChangesAsync();
+        }
+
+        ClientIdentityMapStore identities = new(fixture.Harness.Store, TimeProvider.System);
+        int changed = await identities.ResolvePendingReferencesAsync(CancellationToken.None);
+
+        Assert.Equal(1, changed);
+        await using LocalStoreDbContext verification = fixture.Harness.Store.CreateContext();
+        OutboxOperation operation = await verification.OutboxOperations.SingleAsync(item => item.OperationId == operationId);
+        SyncEnvelope rewritten = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)!;
+        EntityReference reference = Assert.Single(rewritten.Entity.References);
+        Assert.Equal(operationId, rewritten.OperationId);
+        Assert.Equal(sponsorshipUuid, reference.TargetClientUuid);
+        Assert.Equal($"laravel:sponsorship:{sponsorshipUuid:N}", reference.TargetCanonicalId);
+        Assert.Equal(0, operation.AttemptCount);
+        Assert.Null(operation.LastAttemptAtUtc);
+    }
+
+    [Fact]
     public async Task LaravelIdentityResolution_DoesNotRewritePendingLocalEnvelopeOrRetryState()
     {
         Guid operationId = Guid.NewGuid();
@@ -1017,6 +1103,55 @@ public sealed class LocalConnectorTests
         OccurredAtUtc = DateTimeOffset.Parse("2026-11-25T10:00:00Z"),
         Patches = []
     };
+
+    private static Task SeedEntitlementAsync(
+        SynchronizationTestHarness harness,
+        Guid operationId,
+        Guid entitlementId,
+        Guid sponsorshipUuid,
+        string? targetCanonicalId)
+    {
+        SyncEnvelope envelope = LocalEnvelope(operationId, entitlementId, "AidEntitlement") with
+        {
+            Entity = new EntityDescriptor
+            {
+                EntityType = "AidEntitlement",
+                ClientUuid = entitlementId,
+                CanonicalId = null,
+                References =
+                [
+                    new EntityReference
+                    {
+                        FieldName = "sponsorship_client_uuid",
+                        TargetEntityType = EntityTypes.Sponsorship,
+                        TargetClientUuid = sponsorshipUuid,
+                        TargetCanonicalId = targetCanonicalId,
+                        Kind = EntityReferenceKind.Field
+                    }
+                ]
+            }
+        };
+        string payload = JsonSerializer.Serialize(new
+        {
+            familyFileIdNumber = (ulong)42001,
+            familyMemberClientUuid = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            beneficiaryIdentityNumberSnapshot = "SYNTHETIC-ENTITLEMENT-IDENTITY",
+            beneficiaryFullNameSnapshot = "Synthetic entitlement beneficiary",
+            aidCycleId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+            aidCategoryId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+            aidItemId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+            donorOrganizationId = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"),
+            supplierId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"),
+            sponsorshipClientUuid = sponsorshipUuid,
+            amount = 80.00m,
+            quantity = 2.5m,
+            currencyCode = "ILS",
+            status = "eligible",
+            eligibleAt = DateTimeOffset.Parse("2026-12-01T08:00:00Z"),
+            notes = "Synthetic entitlement note"
+        });
+        return SeedLocalEntityAsync(harness, envelope, payload, "Synthetic entitlement");
+    }
 
     private static Task SeedAidAsync(
         SynchronizationTestHarness harness,

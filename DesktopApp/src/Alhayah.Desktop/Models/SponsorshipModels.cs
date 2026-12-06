@@ -184,8 +184,20 @@ public sealed record SponsorshipSubmission(Guid SessionId, SaveEntityRequest Req
 public sealed record SponsorshipSaveResult(bool Committed, RepositoryEntity? Record, EntityStateResponse? State,
     string Message, string? ErrorCode = null, bool RetrySameOperation = false);
 
-public sealed record SponsorshipFinancialProjection(bool IsAvailable, IReadOnlyDictionary<string, decimal>? CurrencyTotals, string ReasonCode)
+public sealed record SponsorshipFinancialTotal(string Status, string CurrencyCode, decimal Amount);
+
+public sealed record SponsorshipFinancialProjection(
+    bool IsAvailable,
+    IReadOnlyList<SponsorshipFinancialTotal>? Totals,
+    string ReasonCode)
 {
-    public static SponsorshipFinancialProjection Unavailable { get; } = new(false, null, "entitlement_contract_unavailable");
-    public string Message => "المستحقات غير متاحة: عقد ربط المستحق التشغيلي بالكفالة غير منفّذ؛ لا يمكن استنتاج رصيد من بيانات الكفالة.";
+    public static SponsorshipFinancialProjection Unavailable { get; } =
+        new(false, null, "local_source_grant_unavailable");
+
+    public string Message => !IsAvailable
+        ? "المستحقات غير متاحة: لا يوجد منح موقّع للاستعلام من مصدر الخادم المحلي؛ القيمة ليست صفراً."
+        : Totals is { Count: > 0 }
+            ? "المبالغ الصريحة المخزنة للمستحقات، وليست رصيداً أو ديناً: " + string.Join("؛ ", Totals.Select(total =>
+                $"{total.Status} — {total.Amount.ToString("0.00", CultureInfo.InvariantCulture)} {total.CurrencyCode}"))
+            : "لا توجد مبالغ صريحة مخزنة لهذه الكفالة؛ الكميات لا تُحوّل إلى قيمة نقدية.";
 }

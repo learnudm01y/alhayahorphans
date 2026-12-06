@@ -12,6 +12,8 @@ public interface ILocalAuthService
 
     bool HasPermission(string permission);
 
+    bool HasPermission(string sourceId, string permission);
+
     Task<LocalSession> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
 
     Task<LocalSession> BootstrapAdministratorAsync(
@@ -45,6 +47,18 @@ public sealed class LocalAuthService : ILocalAuthService
         return session is not null &&
                session.ExpiresAtUtc > _timeProvider.GetUtcNow() &&
                session.Permissions.Contains(permission, StringComparer.Ordinal);
+    }
+
+    public bool HasPermission(string sourceId, string permission)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(permission);
+        LocalSession? session = CurrentSession;
+        return session is not null &&
+               session.ExpiresAtUtc > _timeProvider.GetUtcNow() &&
+               ((session.SourceId == sourceId && session.Permissions.Contains(permission, StringComparer.Ordinal)) ||
+                session.SourceGrants.Any(grant =>
+                    grant.SourceId == sourceId && grant.Permissions.Contains(permission, StringComparer.Ordinal)));
     }
 
     public Task<LocalSession> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)

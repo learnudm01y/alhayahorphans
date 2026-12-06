@@ -44,6 +44,15 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
+            string receipt = RequestReceipt(envelope, payloadJson, searchText);
+            CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
+                .ConfigureAwait(false);
+            if (replay is not null)
+            {
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return replay;
+            }
+
             CachedEntity? existing = await _cache.GetIncludingDeletedAsync(
                 envelope.SourceId.Value,
                 envelope.Entity.EntityType,
@@ -76,7 +85,9 @@ public sealed class UnitOfWork
                 CreatedAtUtc = entity.CreatedAtUtc,
                 ResolvedAtUtc = entity.CanonicalId is null ? null : entity.CreatedAtUtc
             });
-            await AddSynchronizationArtifactsAsync(envelope, entity, auditContext, cancellationToken).ConfigureAwait(false);
+            await AddSynchronizationArtifactsAsync(
+                envelope, entity, CommittedEnvelopeJson(envelope, payloadJson, receipt), auditContext, cancellationToken)
+                .ConfigureAwait(false);
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return entity;
@@ -107,13 +118,24 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
+            string receipt = RequestReceipt(envelope, null, searchText);
+            CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
+                .ConfigureAwait(false);
+            if (replay is not null)
+            {
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return replay;
+            }
+
             CachedEntity entity = await LoadActiveAsync(envelope, cancellationToken).ConfigureAwait(false);
             EnsureCurrentRowVersion(entity, envelope.RowVersion);
             entity.PayloadJson = ApplyPatches(entity.PayloadJson, envelope.Patches);
             entity.SearchTextNormalized = LocalCacheRepository.NormalizeSearchText(searchText);
             entity.RowVersion = NewRowVersion();
             entity.UpdatedAtUtc = envelope.OccurredAtUtc;
-            await AddSynchronizationArtifactsAsync(envelope, entity, auditContext, cancellationToken).ConfigureAwait(false);
+            await AddSynchronizationArtifactsAsync(
+                envelope, entity, CommittedEnvelopeJson(envelope, null, receipt), auditContext, cancellationToken)
+                .ConfigureAwait(false);
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return entity;
@@ -147,13 +169,24 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
+            string receipt = RequestReceipt(envelope, null, null);
+            CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
+                .ConfigureAwait(false);
+            if (replay is not null)
+            {
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return replay;
+            }
+
             CachedEntity entity = await LoadActiveAsync(envelope, cancellationToken).ConfigureAwait(false);
             EnsureCurrentRowVersion(entity, envelope.RowVersion);
             entity.DeletedAtUtc = envelope.Tombstone.DeletedAtUtc;
             entity.DeletedByDeviceId = envelope.Tombstone.DeletedByDeviceId;
             entity.RowVersion = NewRowVersion();
             entity.UpdatedAtUtc = envelope.OccurredAtUtc;
-            await AddSynchronizationArtifactsAsync(envelope, entity, auditContext, cancellationToken).ConfigureAwait(false);
+            await AddSynchronizationArtifactsAsync(
+                envelope, entity, CommittedEnvelopeJson(envelope, null, receipt), auditContext, cancellationToken)
+                .ConfigureAwait(false);
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return entity;
@@ -175,13 +208,111 @@ public sealed class UnitOfWork
         return entity ?? throw new KeyNotFoundException("The active cached entity was not found.");
     }
 
+    private string RequestReceipt(SyncEnvelope envelope, string? payloadJson, string? searchText)
+    {
+        if (envelope.ExtensionData is not null &&
+            envelope.ExtensionData.TryGetValue(SyncRequestMetadata.Receipt, out JsonElement supplied) &&
+            supplied.ValueKind == JsonValueKind.String &&
+            supplied.GetString() is string suppliedReceipt &&
+            suppliedReceipt.Length == 64)
+        {
+            return suppliedReceipt;
+        }
+
+        JsonObject request = new()
+        {
+            ["envelope"] = JsonSerializer.SerializeToNode(envelope with { ExtensionData = null })
+        };
+        if (payloadJson is not null)
+        {
+            request["payload"] = JsonNode.Parse(payloadJson);
+        }
+
+        if (searchText is not null)
+        {
+            request["searchText"] = JsonValue.Create(searchText);
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.ToJsonString())));
+    }
+
+    private async Task<CachedEntity?> ResolveCommittedRequestAsync(
+        SyncEnvelope envelope,
+        string receipt,
+        CancellationToken cancellationToken)
+    {
+        OutboxOperation? committed = await _context.OutboxOperations
+            .AsNoTracking()
+            .SingleOrDefaultAsync(operation => operation.OperationId == envelope.OperationId, cancellationToken)
+            .ConfigureAwait(false);
+        LocalChangeLogEntry? history = await _context.LocalChangeLog
+            .AsNoTracking()
+            .SingleOrDefaultAsync(change => change.OperationId == envelope.OperationId, cancellationToken)
+            .ConfigureAwait(false);
+        if (committed is null && history is null)
+        {
+            return null;
+        }
+
+        string? stored = committed is not null ? ReadReceipt(committed.EnvelopeJson) : ReadReceipt(history!.PayloadJson);
+        if (stored is not null && !string.Equals(stored, receipt, StringComparison.Ordinal))
+        {
+            throw new DbUpdateException(
+                "The operation identifier was already committed for a different request; no outbox operation was written.");
+        }
+
+        CachedEntity? entity = await _cache.GetIncludingDeletedAsync(
+            envelope.SourceId.Value,
+            envelope.Entity.EntityType,
+            envelope.Entity.ClientUuid,
+            cancellationToken).ConfigureAwait(false);
+        return entity ?? throw new DbUpdateException(
+            "The committed operation has no cached entity on this device.");
+    }
+
+    private static string? ReadReceipt(string envelopeJson)
+    {
+        try
+        {
+            SyncEnvelope? committed = JsonSerializer.Deserialize<SyncEnvelope>(envelopeJson);
+            if (committed?.ExtensionData is not null &&
+                committed.ExtensionData.TryGetValue(SyncRequestMetadata.Receipt, out JsonElement receipt) &&
+                receipt.ValueKind == JsonValueKind.String)
+            {
+                return receipt.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return null;
+    }
+
+    private static string CommittedEnvelopeJson(SyncEnvelope envelope, string? payloadJson, string receipt)
+    {
+        Dictionary<string, JsonElement> extension = envelope.ExtensionData is null
+            ? []
+            : new Dictionary<string, JsonElement>(envelope.ExtensionData)
+            {
+                [SyncRequestMetadata.Receipt] = JsonSerializer.SerializeToElement(receipt)
+            };
+        extension.Remove(SyncRequestMetadata.CreatePayloadSnapshot);
+        if (envelope.OperationType == SyncOperationType.Create && payloadJson is not null)
+        {
+            extension[SyncRequestMetadata.CreatePayloadSnapshot] = JsonDocument.Parse(payloadJson).RootElement.Clone();
+        }
+
+        return JsonSerializer.Serialize(envelope with { ExtensionData = extension });
+    }
+
     private async Task AddSynchronizationArtifactsAsync(
         SyncEnvelope envelope,
         CachedEntity entity,
+        string envelopeJson,
         LocalAuditContext auditContext,
         CancellationToken cancellationToken)
     {
-        string envelopeJson = JsonSerializer.Serialize(envelope);
         bool hasPendingConflict = await _context.SyncConflicts.AnyAsync(conflict =>
             conflict.SourceId == entity.SourceId &&
             conflict.EntityType == entity.EntityType &&

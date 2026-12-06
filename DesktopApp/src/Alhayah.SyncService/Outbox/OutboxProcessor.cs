@@ -69,9 +69,10 @@ public sealed class OutboxProcessor
             IReadOnlyList<OutboxOperation> operations;
             await using (LocalStoreDbContext context = _store.CreateContext())
             {
-                operations = (await new OutboxRepository(context).GetPendingAsync(cancellationToken).ConfigureAwait(false))
-                    .Where(operation => string.Equals(operation.SourceId, _sourceId, StringComparison.Ordinal))
-                    .ToArray();
+                OutboxCommitSequence sequence = await SyncCommitSequence
+                    .LoadPendingAsync(context, _sourceId, cancellationToken)
+                    .ConfigureAwait(false);
+                operations = SyncCommitSequence.SelectSendable(sequence);
             }
 
             int sentCount = 0;

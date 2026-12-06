@@ -122,6 +122,74 @@ public sealed class LocalChangeFeedTests
     }
 
     [Fact]
+    public async Task GetChangesAsync_WithAidEntitlement_PreservesCompletePayloadAndSponsorshipClientUuid()
+    {
+        using LocalServerTestHarness harness = new();
+        TestTimeProvider time = new();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        await using LocalDbContext context = harness.CreateContext();
+        await context.Database.MigrateAsync();
+        context.AidEntitlements.Add(CreateAidEntitlement(entitlementId, sponsorshipUuid));
+        await context.SaveChangesAsync();
+        LocalChangeFeedService service = CreateService(context, time);
+
+        LocalChangeFeedResponse response = await service.GetChangesAsync(null, 10);
+
+        LocalChangeFeedItem change = Assert.Single(response.Changes);
+        Assert.Equal("AidEntitlement", change.EntityType);
+        Assert.Equal(entitlementId, change.EntityId);
+        Assert.Equal(1, change.RowVersion);
+        JsonElement payload = change.Entity!.Value;
+        Assert.Equal((ulong)42001, payload.GetProperty("familyFileIdNumber").GetUInt64());
+        Assert.Equal("SYNTHETIC-ENTITLEMENT-IDENTITY", payload.GetProperty("beneficiaryIdentityNumberSnapshot").GetString());
+        Assert.Equal("Synthetic entitlement beneficiary", payload.GetProperty("beneficiaryFullNameSnapshot").GetString());
+        Assert.Equal(sponsorshipUuid, payload.GetProperty("sponsorshipClientUuid").GetGuid());
+        Assert.Equal(80.00m, payload.GetProperty("amount").GetDecimal());
+        Assert.Equal(2.5m, payload.GetProperty("quantity").GetDecimal());
+        Assert.Equal("ILS", payload.GetProperty("currencyCode").GetString());
+        Assert.Equal("eligible", payload.GetProperty("status").GetString());
+        Assert.Equal("Synthetic entitlement note", payload.GetProperty("notes").GetString());
+        Assert.Equal(
+            new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero),
+            payload.GetProperty("eligibleAt").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task SaveChangesAsync_WithAidEntitlementSoftDelete_ReturnsTombstoneAndAdvancesVersion()
+    {
+        using LocalServerTestHarness harness = new();
+        TestTimeProvider time = new();
+        Guid entitlementId = Guid.NewGuid();
+
+        await using (LocalDbContext context = harness.CreateContext())
+        {
+            await context.Database.MigrateAsync();
+            context.AidEntitlements.Add(CreateAidEntitlement(entitlementId, Guid.NewGuid()));
+            await context.SaveChangesAsync();
+        }
+
+        await using (LocalDbContext context = harness.CreateContext())
+        {
+            AidEntitlement entitlement = await context.AidEntitlements.SingleAsync(item => item.Id == entitlementId);
+            entitlement.LastModifiedByDeviceId = "synthetic-device-entitlement-delete";
+            context.AidEntitlements.Remove(entitlement);
+            await context.SaveChangesAsync();
+        }
+
+        await using LocalDbContext readContext = harness.CreateContext();
+        LocalChangeFeedResponse response = await CreateService(readContext, time).GetChangesAsync(null, 10);
+        LocalChangeFeedItem deletion = response.Changes.Last();
+
+        Assert.False(await readContext.AidEntitlements.AnyAsync(item => item.Id == entitlementId));
+        Assert.True(await readContext.AidEntitlements.IgnoreQueryFilters().AnyAsync(item => item.Id == entitlementId));
+        Assert.Equal(SyncOperationType.Delete, deletion.OperationType);
+        Assert.Equal(2, deletion.RowVersion);
+        Assert.Null(deletion.Entity);
+        Assert.Equal("synthetic-device-entitlement-delete", deletion.Tombstone?.DeletedByDeviceId);
+    }
+
+    [Fact]
     public async Task SaveChangesAsync_WithStaleRowVersion_RejectsWithoutLosingCurrentUpdateOrAddingLog()
     {
         using LocalServerTestHarness harness = new();
@@ -242,6 +310,28 @@ public sealed class LocalChangeFeedTests
         Status = "Issued",
         IssuedAtUtc = new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero),
         LastModifiedByDeviceId = DeviceId
+    };
+
+    private static AidEntitlement CreateAidEntitlement(Guid id, Guid sponsorshipUuid) => new()
+    {
+        Id = id,
+        FamilyFileIdNumber = 42001,
+        FamilyMemberClientUuid = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+        BeneficiaryIdentityNumberSnapshot = "SYNTHETIC-ENTITLEMENT-IDENTITY",
+        BeneficiaryFullNameSnapshot = "Synthetic entitlement beneficiary",
+        AidCycleId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+        AidCategoryId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+        AidItemId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+        DonorOrganizationId = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"),
+        SupplierId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"),
+        SponsorshipClientUuid = sponsorshipUuid,
+        Amount = 80.00m,
+        Quantity = 2.5m,
+        CurrencyCode = "ILS",
+        Status = "eligible",
+        EligibleAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero),
+        Notes = "Synthetic entitlement note",
+        LastModifiedByDeviceId = "synthetic-device-entitlement-create"
     };
 
     private static LocalChangeFeedService CreateService(LocalDbContext context, TimeProvider time) =>

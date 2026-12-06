@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.LocalServer.Data;
 using Alhayah.LocalServer.Domain.Entities;
@@ -179,6 +180,110 @@ public sealed class ExternalReferenceTests
     }
 
     [Fact]
+    public async Task AidEntitlementReference_ToOfflineSponsorship_PreservesOperationAndClientUuidAcrossResolution()
+    {
+        using LocalServerTestHarness harness = new();
+        TestTimeProvider time = new();
+        await using LocalDbContext context = harness.CreateContext();
+        await context.Database.MigrateAsync();
+        (_, IdempotencyService service) = OperationsTests.CreateServices(context, time, new RecordingSyncNotifier());
+        Guid operationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        EntityDescriptor entitlement = new()
+        {
+            EntityType = "AidEntitlement",
+            ClientUuid = entitlementId,
+            References =
+            [
+                new EntityReference
+                {
+                    FieldName = "sponsorship_client_uuid",
+                    TargetEntityType = EntityTypes.Sponsorship,
+                    TargetClientUuid = sponsorshipUuid,
+                    Kind = EntityReferenceKind.Field
+                }
+            ]
+        };
+        SyncEnvelope original = LocalOperationTestFactory.CreateEnvelope(operationId, entitlementId, "AidEntitlement", entitlement.References.ToList()) with
+        {
+            Entity = entitlement,
+            SourceId = new SyncSourceId("local:main-office-synthetic")
+        };
+        AidEntitlementPayload request = new("eligible", 80.00m, "ILS", sponsorshipUuid);
+        string requestJson = JsonSerializer.Serialize(request);
+        List<SyncEnvelope> handled = new();
+
+        async Task<LocalBusinessResult> CreateEntitlement(
+            LocalDbContext db,
+            SyncEnvelope resolvedEnvelope,
+            CancellationToken cancellationToken)
+        {
+            handled.Add(resolvedEnvelope);
+            AidEntitlementPayload payload = JsonSerializer.Deserialize<AidEntitlementPayload>(requestJson)!;
+            db.AidEntitlements.Add(new AidEntitlement
+            {
+                Id = entitlementId,
+                FamilyFileIdNumber = 42001,
+                BeneficiaryIdentityNumberSnapshot = "SYNTHETIC-ENTITLEMENT-IDENTITY",
+                BeneficiaryFullNameSnapshot = "Synthetic entitlement beneficiary",
+                AidCycleId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+                AidCategoryId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+                DonorOrganizationId = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"),
+                SponsorshipClientUuid = payload.SponsorshipClientUuid,
+                Amount = payload.Amount,
+                CurrencyCode = payload.CurrencyCode,
+                Status = payload.Status,
+                EligibleAt = time.GetUtcNow(),
+                LastModifiedByDeviceId = DeviceId
+            });
+            return LocalBusinessResult.Completed(entitlementId, 1);
+        }
+
+        await OperationsTests.RegisterResolvedIdentityAsync(service, original.Entity);
+        await service.RegisterClientUuidAsync(EntityTypes.Sponsorship, sponsorshipUuid);
+        LocalOperationResult pending = await service.ExecuteAsync(
+            operationId,
+            "aid-entitlement-reference-key",
+            DeviceId,
+            "aid_entitlement.create",
+            original,
+            CreateEntitlement);
+        await service.ResolveCanonicalIdAsync(
+            EntityTypes.Sponsorship,
+            sponsorshipUuid,
+            $"laravel:sponsorship:{sponsorshipUuid:N}");
+        LocalOperationResult completed = await service.ExecuteAsync(
+            operationId,
+            "aid-entitlement-reference-key",
+            DeviceId,
+            "aid_entitlement.create",
+            original,
+            CreateEntitlement);
+        LocalOperationResult replay = await service.ExecuteAsync(
+            operationId,
+            "aid-entitlement-reference-key",
+            DeviceId,
+            "aid_entitlement.create",
+            original,
+            CreateEntitlement);
+
+        Assert.Equal(LocalOperationStatus.Pending, pending.Status);
+        Assert.Null(pending.EntityId);
+        Assert.Equal(LocalOperationStatus.Completed, completed.Status);
+        Assert.Equal(completed, replay);
+        SyncEnvelope resolved = Assert.Single(handled);
+        Assert.Equal(operationId, resolved.OperationId);
+        EntityReference reference = Assert.Single(resolved.Entity.References);
+        Assert.Equal(sponsorshipUuid, reference.TargetClientUuid);
+        Assert.Equal($"laravel:sponsorship:{sponsorshipUuid:N}", reference.TargetCanonicalId);
+        AidEntitlement stored = await context.AidEntitlements.AsNoTracking().SingleAsync();
+        Assert.Equal(sponsorshipUuid, stored.SponsorshipClientUuid);
+        IdempotencyRecord record = await context.IdempotencyRecords.SingleAsync();
+        Assert.Equal(operationId, record.OperationId);
+    }
+
+    [Fact]
     public async Task ResolveCanonicalIdAsync_WithReassignmentOrReuse_RejectsIdentityMismatchWithoutChangingMap()
     {
         using LocalServerTestHarness harness = new();
@@ -201,6 +306,12 @@ public sealed class ExternalReferenceTests
         Assert.Equal("canonical-shared", first?.CanonicalId);
         Assert.Null(second?.CanonicalId);
     }
+
+    private sealed record AidEntitlementPayload(
+        string Status,
+        decimal? Amount,
+        string? CurrencyCode,
+        Guid? SponsorshipClientUuid);
 
     private static SyncEnvelope CreateEnvelopeWithReference(Guid operationId, Guid targetUuid) =>
         LocalOperationTestFactory.CreateEnvelope(

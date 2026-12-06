@@ -131,7 +131,14 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
 
     public string GetPath(params string[] segments) => Path.Combine([_root, .. segments]);
 
-    public async Task SeedUserAsync(string userName, string password, params string[] permissions)
+    public Task SeedUserAsync(string userName, string password, params string[] permissions) =>
+        SeedUserWithGrantsAsync(userName, password, [], permissions);
+
+    public async Task SeedUserWithGrantsAsync(
+        string userName,
+        string password,
+        IReadOnlyList<LocalSourcePermissionGrant> sourceGrants,
+        params string[] permissions)
     {
         Guid userId = Guid.NewGuid();
         PasswordHashResult passwordHash = new Argon2PasswordHasher().Hash(password);
@@ -141,6 +148,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
             DeviceId = "synthetic-device",
             SourceId = "laravel:synthetic",
             Permissions = permissions,
+            SourceGrants = sourceGrants,
             ManifestVersion = 1,
             IssuedAtUtc = DateTimeOffset.Parse("2026-11-25T00:00:00Z")
         };

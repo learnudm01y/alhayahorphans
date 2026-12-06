@@ -34,7 +34,7 @@ public sealed class EntityStateService
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(authenticated);
         string sourceId = new SyncSourceId(query.SourceId).Value;
-        if (!string.Equals(authenticated.Manifest.SourceId, sourceId, StringComparison.Ordinal))
+        if (!authenticated.HasPermission(sourceId, LocalPermissions.Read))
         {
             throw new SyncServiceException("unauthorized");
         }

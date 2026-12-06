@@ -19,6 +19,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
     private string _provenanceText = "المصدر غير معروف";
     private string _lastSyncText = "آخر استقبال ناجح للمصدر: غير معروف";
     private string _referencesText = "لم تُقرأ حالة المراجع";
+    private string _financialText = "افتح كفالة لقراءة المبالغ المخزنة محلياً.";
     private bool _isBusy;
     private bool _requiresReopen;
 
@@ -42,7 +43,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
     public string ProvenanceText { get => _provenanceText; private set => SetProperty(ref _provenanceText, value); }
     public string LastSyncText { get => _lastSyncText; private set => SetProperty(ref _lastSyncText, value); }
     public string ReferencesText { get => _referencesText; private set => SetProperty(ref _referencesText, value); }
-    public string FinancialText => SponsorshipFinancialProjection.Unavailable.Message;
+    public string FinancialText { get => _financialText; private set => SetProperty(ref _financialText, value); }
     public string RelationshipsText => Edit?.Original is { } original && original.Text("sponsors").Length > 0
         ? "علاقات الكفلاء الواردة (للقراءة فقط): " + original.Text("sponsors")
         : "علاقات الكفلاء المتعددة ليست ضمن هذا المحرر؛ لا تُحذف ولا تُستبدل عند حفظ حقول الكفالة.";
@@ -72,6 +73,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
         await SetEditAsync(_service.NewEdit());
         SelectedRecord = null;
         DisplayState(null);
+        FinancialText = "افتح كفالة لقراءة المبالغ المخزنة محلياً.";
         StatusMessage = "كفالة جديدة على الجهاز؛ الحفظ لا يعني اعتمادها في الخادم.";
     });
 
@@ -90,6 +92,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
         await SetEditAsync(edit);
         _requiresReopen = false;
         DisplayState(edit.Original!.State);
+        FinancialText = (await _service.ReadFinancialsAsync(edit.ClientUuid)).Message;
         StatusMessage = "أُعيد فتح الكفالة من مخزن الجهاز.";
     });
 
@@ -136,6 +139,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
     {
         if (Edit is null) return;
         DisplayState(await _service.ReadStateAsync(Edit.ClientUuid));
+        FinancialText = (await _service.ReadFinancialsAsync(Edit.ClientUuid)).Message;
         StatusMessage = "تمت قراءة الحالة المحلية فقط؛ لم يُطلب اتصال بالخادم.";
     });
 
@@ -220,6 +224,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
         Fields.Clear();
         Results.Clear();
         DisplayState(null);
+        FinancialText = "افتح كفالة لقراءة المبالغ المخزنة محلياً.";
         NotifyEditing();
     }
 
