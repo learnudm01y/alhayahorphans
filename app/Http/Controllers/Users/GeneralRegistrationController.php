@@ -2421,7 +2421,9 @@ class GeneralRegistrationController extends Controller
             $safeFileName = $this->buildUniqueTempFileName($safeFileName, $request->input('upload_uid'));
 
             $tempDir = storage_path('app/public/temp_uploads/' . $fileId);
-            if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
+            // الأجزاء تُرفع بالتوازي: جزءان قد يمرّان من is_dir() معاً قبل اكتمال mkdir().
+            // بلا كبت للتحذير يحوّله معالج Laravel إلى ErrorException فيسقط الطلب 500.
+            if (!is_dir($tempDir) && !@mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
                 return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
             }
 

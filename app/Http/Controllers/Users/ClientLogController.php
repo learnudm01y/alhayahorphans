@@ -26,6 +26,7 @@ class ClientLogController extends Controller
                 'message' => 'required|string|max:500',
                 'status' => 'nullable|integer|min:100|max:599',
                 'file_name' => 'nullable|string|max:255',
+                'file_id_number' => 'nullable|string|max:20',
                 'file_size' => 'nullable|integer|min:0',
                 'chunk_index' => 'nullable|integer|min:0',
                 'total_chunks' => 'nullable|integer|min:1',

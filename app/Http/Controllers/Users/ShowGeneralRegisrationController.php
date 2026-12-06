@@ -2016,7 +2016,9 @@ $groupedFields = $sorted;
             $safeFileName = $this->buildUniqueTempFileName($safeFileName, $request->input('upload_uid'));
 
             $tempDir = storage_path('app/public/temp_uploads/' . $fileIdNumber);
-            if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
+            // نفس سباق الرفع المتوازي في بوابة التسجيل: mkdir() يطلق تحذيراً إذا سبقه
+            // جزء آخر، ومعالج Laravel يحوّل التحذير إلى استثناء فيصبح الرد 500.
+            if (!is_dir($tempDir) && !@mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
                 return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
             }
 

@@ -27,6 +27,49 @@
             window.ErrorTracker = {
                 logs: [],
                 startTime: new Date(),
+                sentCount: 0,
+                sentKeys: new Set(),
+
+                // النسخة السابقة كانت console-only: نقطة /api/client-log كانت بلا أي مُرسِل،
+                // فلم يدخل لوغ التشخيص ولا خطأ واحد. الحدود هنا تمنع إغراق اللوغات عندما
+                // يتكرر نفس الخطأ في حلقة، والسقف الكامل يحمي من جولة أخطاء غير نهائية.
+                report: function(step, error, context) {
+                    if (this.sentCount >= 10) return;
+
+                    const message = String((error && error.message) || error || '').slice(0, 500);
+                    const key = step + '|' + message;
+                    if (this.sentKeys.has(key)) return;
+
+                    this.sentKeys.add(key);
+                    this.sentCount++;
+
+                    const payload = {
+                        stage: String(step || 'unknown').slice(0, 40),
+                        message: message,
+                        file_name: context && context.fileName ? String(context.fileName).slice(0, 255) : null,
+                        file_id_number: context && context.idNumber ? String(context.idNumber).slice(0, 20) : null,
+                        chunk_index: context && typeof context.chunkIndex === 'number' ? context.chunkIndex : null,
+                        total_chunks: context && typeof context.totalChunks === 'number' ? context.totalChunks : null,
+                        upload_uid: context && context.uploadUid ? String(context.uploadUid).slice(0, 64) : null
+                    };
+
+                    try {
+                        fetch(@json(route('client.log')), {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': @json(csrf_token())
+                            },
+                            body: JSON.stringify(payload),
+                            credentials: 'same-origin',
+                            keepalive: true
+                        }).catch(function() {});
+                    } catch (e) {
+                        // التشخيص لا يجوز أن يكسر الصفحة
+                    }
+                },
+
                 log: function(level, step, error, context = {}) {
                 const errorInfo = {
                     timestamp: new Date().toISOString(),
@@ -46,6 +89,8 @@
             console[level](`[${level.toUpperCase()}] ${step}:`, errorInfo);
 
                     if (level === 'error') {
+                    this.report(step, error, context);
+
                     // إذا كان الخطأ بسبب إلغاء القص أو عدم حفظ الصورة
                     if (errorInfo.message === 'لم يتم قص الصورة أو تم إلغاء العملية') {
                       if (typeof window.hideProcessingAlert === 'function') window.hideProcessingAlert();
@@ -103,6 +148,24 @@
                     return this.logs;
                 }
             };
+
+            // أخطاء خارج try/catch (وعود مرفوضة، أخطاء Worker). نرسلها مباشرة بدون
+            // log() حتى لا يستيقظ مستخدم على نافذة «خطأ في العملية» بسبب خطأ بريء.
+            window.addEventListener('error', function(ev) {
+                const msg = String((ev && ev.message) || '');
+                // السكربتات الخارجية تُخفي تفاصيلها في «Script error.» فلا قيمة لإرسالها
+                if (msg === '' || /^Script error\.?$/i.test(msg)) return;
+
+                console.warn('[window.onerror]', msg, ev && ev.filename);
+                ErrorTracker.report('window_error', { message: msg + ' @ ' + String(ev.filename || '').slice(0, 120) + ':' + (ev.lineno || 0) });
+            });
+
+            window.addEventListener('unhandledrejection', function(ev) {
+                const reason = ev && ev.reason;
+                const msg = String((reason && reason.message) || reason || 'unknown');
+                console.warn('[unhandledrejection]', msg);
+                ErrorTracker.report('promise_rejection', { message: msg.slice(0, 500) });
+            });
 
             // تعريف المتغيرات
             const confirmBtn = document.getElementById('confirmUpload');

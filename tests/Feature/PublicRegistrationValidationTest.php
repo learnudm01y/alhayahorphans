@@ -2338,4 +2338,83 @@ class PublicRegistrationValidationTest extends TestCase
         $this->assertArrayHasKey('data_father_name', $payload['errors']);
         $this->assertStringNotContainsString('Permission denied', $response->getContent());
     }
+
+    private function chunkRequest(string $fileId, string $uploadUid = 'race-uid-1'): Request
+    {
+        // ملف حقيقي بمحتوى: UploadedFile::fake()->create() يبلغ عن حجم 1024 لكن
+        // ملفه المؤقت فارغ، فيصبح تجميع الأجزاء غير مختبَر فعلياً.
+        $source = tempnam(sys_get_temp_dir(), 'chunk');
+        file_put_contents($source, str_repeat('x', 2048));
+
+        return Request::create('/', 'POST', [
+            'file_name' => 'IMG_1234.JPG',
+            'file_id_number' => $fileId,
+            'chunk_index' => 0,
+            'total_chunks' => 1,
+            'upload_uid' => $uploadUid,
+        ], [], ['chunk' => new UploadedFile($source, 'IMG_1234.JPG', 'image/jpeg', null, true)]);
+    }
+
+    /**
+     * مسار المجلد محجوظ بملف عادي: is_dir() تكذب و mkdir() تطلق تحذير «File exists».
+     * هذا أقرب تكرار قابل للضبط لسباق الأجزاء المتوازية، وبلا كبت التحذير يحوّله
+     * معالج أخطاء Laravel إلى ErrorException فيبتلعه catch ويعيد «تعذر إكمال الرفع المجزأ».
+     */
+    public function test_blocked_upload_directory_reports_the_graceful_error_not_the_generic_chunk_failure(): void
+    {
+        $fileId = 'TEMP-BLCK01';
+        $blocked = $this->isolatedStorage . '/app/public/temp_uploads/' . $fileId;
+        (new Filesystem)->ensureDirectoryExists(dirname($blocked));
+        file_put_contents($blocked, 'a file occupies the directory path');
+
+        $response = $this->controller->uploadChunk($this->chunkRequest($fileId));
+
+        $this->assertSame(500, $response->getStatusCode(), $response->getContent());
+        $this->assertSame(
+            'تعذر تجهيز مجلد الرفع',
+            $response->getData(true)['error'],
+            'mkdir() يجب أن تبقى داخل تعبير is_dir الآمن لا أن ترفع استثناءً'
+        );
+    }
+
+    public function test_chunk_upload_still_writes_the_assembled_file_after_the_mkdir_guard(): void
+    {
+        $fileId = 'TEMP-OK0001';
+
+        $response = $this->controller->uploadChunk($this->chunkRequest($fileId));
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $payload = $response->getData(true);
+        $this->assertTrue($payload['complete']);
+        $assembled = $this->isolatedStorage . '/app/public/' . $payload['path'];
+        $this->assertFileExists($assembled);
+        $this->assertSame(2048, filesize($assembled), 'المجموع يجب أن يحمل محتوى الجزء كاملاً');
+        $this->assertEmpty(glob($assembled . '.part*'), 'لا يجب أن تبقى ملفات بقايا');
+    }
+
+    /**
+     * مراسل أخطاء المتصفح: النسخة السابقة كانت console-only، فنقطة /api/client-log
+     * لم تستقبل ولا خطأ واحد. هذا الاختبار يؤكد أن Blade المُصغَّر يُخرج الرابط
+     * الحقيقي والتوكن، أي أن الإرسال سيصل فعلاً إلى السيرفر.
+     */
+    public function test_error_tracker_blade_posts_client_errors_to_the_server_endpoint(): void
+    {
+        // csrf_token() يقرأ من app('session') مباشرة، فنبدأ المخزن نفسه لا Store منفصل
+        $store = $this->app['session']->driver();
+        $store->start();
+        $this->app['request']->setLaravelSession($store);
+        $this->assertNotEmpty(csrf_token(), 'توقعنا توكن CSRF في سياق الاختبار');
+
+        $contents = file_get_contents(base_path('resources/views/user/generalRegistration/javascript/errorTracker.blade.php'));
+        // push ثم stack في نفس عملية التصغير: الدفعات تُستهلك عند نهاية كل render مستقل
+        $rendered = \Illuminate\Support\Facades\Blade::render($contents . '@stack("scriptsCodeUserRegistration")');
+
+        $this->assertStringContainsString('/api/client-log', $rendered, 'fetch() يجب أن يستعمل المسار المُسمّى client.log');
+        $this->assertStringContainsString('X-CSRF-TOKEN', $rendered, 'المسار داخل مجموعة web فيحتاج توكن CSRF');
+        $this->assertStringNotContainsString('@json', $rendered, 'بقاء @json يعني القسم لم يُصغَّر');
+        $this->assertMatchesRegularExpression('#X-CSRF-TOKEN\'\s*:\s*"[^"]{20,}"#', $rendered);
+        $this->assertStringContainsString("report('window_error'", $rendered);
+        $this->assertStringContainsString("report('promise_rejection'", $rendered);
+        $this->assertStringEndsWith('/api/client-log', route('client.log'));
+    }
 }
