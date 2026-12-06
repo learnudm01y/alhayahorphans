@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use App\Models\Data;
 use App\Models\GeneralCategory;
@@ -296,7 +298,99 @@ class RecordsManagementEditController extends Controller
             }
         }
 
-        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'documentKind'));
+        $recordTimestamps = $this->buildRecordTimestamps($data);
+
+        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'documentKind', 'recordTimestamps'));
+    }
+
+    /**
+     * تواريخ السجل للقراءة فقط في صفحة العرض: تاريخ التسجيل، تاريخ آخر تعديل لصف البيانات،
+     * وتاريخ آخر نشاط على الملف بجميع جداوله (أفراد الأسرة، المتوفون، المرفقات، الحقول الإضافية).
+     *
+     * @return array<string, string>
+     */
+    private function buildRecordTimestamps(Data $data): array
+    {
+        $fileIdNumber = (int) $data->file_id_number;
+        $identities = collect([$data->data_id_number]);
+        $stamps = [$data->created_at, $data->updated_at];
+
+        if (Schema::hasColumns('re_people', ['registration_id', 'person_id', 'created_at', 'updated_at'])) {
+            $people = DB::table('re_people')->where('registration_id', $fileIdNumber)
+                ->get(['person_id', 'created_at', 'updated_at']);
+            foreach ($people as $person) {
+                $identities->push($person->person_id);
+                $stamps[] = $person->created_at;
+                $stamps[] = $person->updated_at;
+            }
+        }
+
+        if (Schema::hasColumns('dead_people', ['re_file_id', 'father_id', 'mother_id', 'created_at', 'updated_at'])) {
+            $deceased = DB::table('dead_people')->where('re_file_id', $fileIdNumber)
+                ->get(['father_id', 'mother_id', 'created_at', 'updated_at']);
+            foreach ($deceased as $row) {
+                $identities->push($row->father_id)->push($row->mother_id);
+                $stamps[] = $row->created_at;
+                $stamps[] = $row->updated_at;
+            }
+        }
+
+        if (Schema::hasColumns('additional_deceased', ['re_file_id', 'person_id', 'created_at', 'updated_at'])) {
+            $rows = DB::table('additional_deceased')->where('re_file_id', $fileIdNumber)
+                ->get(['person_id', 'created_at', 'updated_at']);
+            foreach ($rows as $row) {
+                $identities->push($row->person_id);
+                $stamps[] = $row->created_at;
+                $stamps[] = $row->updated_at;
+            }
+        }
+
+        // المرفقات مرتبطة بأصحابها برقم الهوية، لا برقم الملف، لذلك تُجمع الهويات أولاً.
+        $identities = $identities->map(fn($identity) => trim((string) $identity))
+            ->filter(fn(string $identity) => $identity !== '')
+            ->unique()
+            ->values();
+        if ($identities->isNotEmpty() && Schema::hasColumns('attachments', ['person_identity_number', 'created_at', 'updated_at'])) {
+            $latest = DB::table('attachments')->whereIn('person_identity_number', $identities->all())
+                ->selectRaw('max(created_at) as inserted_at, max(updated_at) as modified_at')->first();
+            $stamps[] = $latest?->inserted_at;
+            $stamps[] = $latest?->modified_at;
+        }
+
+        if (Schema::hasColumns('portal_general_registration_field_values', ['file_id_number', 'created_at', 'updated_at'])) {
+            $latest = DB::table('portal_general_registration_field_values')->where('file_id_number', $fileIdNumber)
+                ->selectRaw('max(created_at) as inserted_at, max(updated_at) as modified_at')->first();
+            $stamps[] = $latest?->inserted_at;
+            $stamps[] = $latest?->modified_at;
+        }
+
+        $formatted = array_values(array_filter(array_map(
+            fn($stamp) => $this->formatRecordTimestamp($stamp), $stamps
+        )));
+
+        return [
+            'تاريخ التسجيل' => $this->formatRecordTimestamp($data->created_at) ?? '-',
+            'تاريخ آخر تعديل للسجل' => $this->formatRecordTimestamp($data->updated_at) ?? '-',
+            'تاريخ آخر نشاط على الملف' => $formatted === [] ? '-' : max($formatted),
+        ];
+    }
+
+    /**
+     * تنسيق تاريخ للقراءة فقط، بصيغة YYYY-MM-DD HH:MM، مع تجاهل القيم غير الصالحة بدل كسر الصفحة.
+     */
+    private function formatRecordTimestamp($value): ?string
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        try {
+            $moment = $value instanceof \DateTimeInterface ? Carbon::instance($value) : Carbon::parse((string) $value);
+        } catch (\Throwable $exception) {
+            return null;
+        }
+
+        return $moment->format('Y-m-d H:i');
     }
 
     /**

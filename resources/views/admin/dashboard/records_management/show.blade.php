@@ -271,6 +271,12 @@
                 <div class="info-label">تاريخ الميلاد</div>
                 <div class="info-value">{{ $data->data_birth_date }}</div>
             </div>
+            @foreach($recordTimestamps as $dateLabel => $dateValue)
+            <div class="col-md-4 col-6 mb-2">
+                <div class="info-label">{{ $dateLabel }}</div>
+                <div class="info-value" dir="ltr" style="text-align: start;">{{ $dateValue }}</div>
+            </div>
+            @endforeach
             <div class="col-md-4 col-6 mb-2">
                 <div class="info-label">حالة الطلب</div>
                 <div class="info-value">{{ optional($data->requestStatus)->description }}</div>
