@@ -2409,10 +2409,14 @@ class PublicRegistrationValidationTest extends TestCase
         // push ثم stack في نفس عملية التصغير: الدفعات تُستهلك عند نهاية كل render مستقل
         $rendered = \Illuminate\Support\Facades\Blade::render($contents . '@stack("scriptsCodeUserRegistration")');
 
-        $this->assertStringContainsString('/api/client-log', $rendered, 'fetch() يجب أن يستعمل المسار المُسمّى client.log');
         $this->assertStringContainsString('X-CSRF-TOKEN', $rendered, 'المسار داخل مجموعة web فيحتاج توكن CSRF');
         $this->assertStringNotContainsString('@json', $rendered, 'بقاء @json يعني القسم لم يُصغَّر');
-        $this->assertMatchesRegularExpression('#X-CSRF-TOKEN\'\s*:\s*"[^"]{20,}"#', $rendered);
+
+        // @json يهرّب الشرطة المائلة (api\/client-log)، والشرط السابق كان ينجح على سطر
+        // التعليق فقط، لذلك يُعاد التوحيد ثم يُقطَع على نداء fetch نفسه.
+        $normalized = str_replace('\\/', '/', $rendered);
+        $this->assertMatchesRegularExpression('#fetch\("[^"]*api/client-log"#', $normalized);
+        $this->assertMatchesRegularExpression('#X-CSRF-TOKEN\'\s*:\s*"[^"]{20,}"#', $normalized);
         $this->assertStringContainsString("report('window_error'", $rendered);
         $this->assertStringContainsString("report('promise_rejection'", $rendered);
         $this->assertStringEndsWith('/api/client-log', route('client.log'));
