@@ -1,0 +1,1 @@
+NET 10 targeting `net10.0-windows`, EF Core 10 SQLite provider with SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher` 2.1.11); Windows Credential Manager-backed AES-256 encryption via `ILocalStoreKeyProvider`/`WindowsCredentialStoreKeyProvider`; WAL journaling enforced per connection.

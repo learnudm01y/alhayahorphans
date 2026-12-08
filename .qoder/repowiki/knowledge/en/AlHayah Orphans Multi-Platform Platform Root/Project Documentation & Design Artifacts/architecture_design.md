@@ -1,0 +1,6 @@
+The `docs/` directory is a flat collection of Markdown-based engineering artifacts organized by feature area:
+- `sync/` — multi-file architecture documentation for offline-online synchronization, Google Drive direct upload, file-ID generation, and a central INDEX.md that ties them together; references tables like `google_drive_uploads` and technologies such as Capacitor, Laravel, and Rclone.
+- `Portal/` — install notes plus the companion PHP controller (`ShowGeneralRegisrationController.php`) and progress bar backend (`PortalSaveProgress.php`) with its JS asset, documenting a tokenized XHR save-progress endpoint without session usage.
+- `permissions/SIDEBAR_PERMISSIONS_PLAN.md`, `superpowers/specs/`, `superpowers/plans/` — forward-looking planning artifacts.
+- Root docs cover cross-cutting topics: Excel/streaming export troubleshooting (`EXCEL_EXPORT_OPTIMIZATION.md`, `PHP_SETTINGS_FOR_EXCEL_EXPORT.md`, `STREAMING_EXPORT_SOLUTION.md`), WhatsApp integration, SMS dashboard, family relations database schema (`family_relations_database_structure.sql`) plus a Postman collection, and auditing/usage/testing guides.
+The module contains no executable code beyond two PHP sample files (used purely as installation references); all logic lives in the parent Laravel project, so this is documentation only.

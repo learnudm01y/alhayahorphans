@@ -1,0 +1,1 @@
+Plain PHP CLI scripts driven from the host project via `vendor/autoload.php`; mutation runs invoke `php artisan test --filter=PortalDiagnosticsTest` through `shell_exec` and use `grep -E` post-filtering.

@@ -1,0 +1,1 @@
+No build step — the `.html` and `.js` files are served as-is. The base URLs must match the deployed domain via `window.APP_CONFIG.BASE_URL` / `API_URL` before loading any page.

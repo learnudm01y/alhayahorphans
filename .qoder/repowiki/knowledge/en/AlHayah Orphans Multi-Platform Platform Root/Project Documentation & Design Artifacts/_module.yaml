@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: docs_project
+title: Project Documentation & Design Artifacts
+scope:
+    - docs/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: dfa75646-d7f1-49db-92ee-f527a0eeac18
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: b0a67adc-2cdf-47b3-9fda-24faecbf77be
+        title: Project Documentation & Design Artifacts
+    coding_conventions:
+        id: a13e8f1d-6f56-4532-bd83-bcf3ef9a3f1c
+        title: Project Documentation & Design Artifacts
+    overview:
+        id: ae4605a6-9258-4f55-bd99-465672438f33
+        title: Project Documentation & Design Artifacts
+    tech_stack:
+        id: 87530384-d1ab-45f0-85d4-1259ce775c34
+        title: Project Documentation & Design Artifacts

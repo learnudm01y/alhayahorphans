@@ -1,0 +1,6 @@
+- All async I/O operations use `ConfigureAwait(false)` to avoid capturing synchronization context.
+- Sensitive byte arrays are released promptly with `CryptographicOperations.ZeroMemory` inside `finally` blocks.
+- Path arguments are hardened through `LocalStorePathGuard.EnsureLocalPath` before any filesystem interaction.
+- File persistence uses an atomic write pattern: serialize to a GUID-named `.tmp` file, then `File.Replace` over the target.
+- Platform-specific capabilities (Windows Credential Manager, ACL setting) are gated behind explicit `OperatingSystem.IsWindows()` checks rather than guarded calls.
+- Concurrency-sensitive code protects state with `SemaphoreSlim(1, 1)` and releases in `finally`.

@@ -1,0 +1,6 @@
+- Feature areas expose one controller per domain class inside an `Admin/` sub-namespace, each paired with a matching model and optional DataTables implementation in `App\DataTables`.
+- Route definitions are split by audience/API version into dedicated `routes/*.php` files (e.g. `api.php`, `api_v4.php`, `desktop_v1.php`, `auth.php`) instead of a single monolithic file.
+- Request validation is delegated to dedicated `App\Http\Requests\*` classes rather than inlining validators inside controllers.
+- Business logic outside controllers lives in single-responsibility classes under `App\Services\*`, often grouped into feature-specific sub-namespace directories such as `DesktopSync/` or `V4/`.
+- Security/access checks on routes go through named middleware aliases (`rolebreeze`, `api.admin`, `large.upload`, `search.rate.limit`) declared in `app/Http/Kernel.php`.
+- Background work uses Laravel Jobs under `App\Jobs\*` dispatched to the configured queue driver instead of synchronous execution.

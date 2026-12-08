@@ -1,0 +1,6 @@
+- Entity models are plain sealed classes mapped entirely through the Fluent API inside `LocalStoreDbContext.ConfigureModel`, using lowercase column names (`ToTable` + `HasColumnName`) rather than annotations.
+- All cross-cutting storage access goes through repository classes wrapping `LocalStoreDbContext`, never accessing `DbSet` properties directly from services except inside those repositories.
+- Long-running unit-of-work operations wrap their work in `await using IDbContextTransaction` acquired via `_context.Database.BeginTransactionAsync`, rolling back on any exception and committing after `SaveChangesAsync`.
+- Paths passed into the module are always validated with `LocalStorePathGuard.EnsureLocalPath` before being used as file or directory locations.
+- Encryption keys flow through the injectable `ILocalStoreKeyProvider` abstraction instead of being hardcoded or read ad hoc, and are passed to `LocalStoreConnectionFactory` / `LocalStorePragmaInterceptor.ConfigureAsync` where they are zeroed afterward.
+- Asynchronous I/O throughout uses `ConfigureAwait(false)` on awaited EF calls so library code does not capture synchronization context.

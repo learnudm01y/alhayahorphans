@@ -1,0 +1,1 @@
+Defines shared domain records and IPC request/response contracts (JSON-serialized via System.Text.Json) that the desktop client and Local Server share over the named-pipe SyncService and Repository channels.

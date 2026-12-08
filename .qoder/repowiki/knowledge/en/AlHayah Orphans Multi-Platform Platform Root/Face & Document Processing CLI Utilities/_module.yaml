@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: scripts_js_python
+title: Face & Document Processing CLI Utilities
+scope:
+    - scripts/
+source_files: []
+depends_on: []
+related_to:
+    - path: api_backend
+      reason: Python CLI utilities run document enhancement against the api_backend's document/image pipeline (OpenCV-based import/export) exercised by the tests suite.
+    - path: tests
+      reason: Python-backed tests invoke the same document enhancement pipeline scripts (OpenCV/ONNX) that produce outputs consumed by api_backend.
+kk_module_id: 8155ab32-7755-4ed1-be13-ea1f7cb20ad5
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: a9bbc453-f71b-43cb-a110-42776a7c3929
+        title: Face & Document Processing CLI Utilities
+    coding_conventions:
+        id: 03174f3d-92df-43dd-977d-41398b3e2076
+        title: Face & Document Processing CLI Utilities
+    overview:
+        id: 6c6f1ac8-3e68-46d0-a020-ed0c7b71b5c7
+        title: Face & Document Processing CLI Utilities
+    tech_stack:
+        id: 2b54f9da-fb89-461f-a07e-213674d99934
+        title: Face & Document Processing CLI Utilities
+    unique_setup_and_commands:
+        id: 0a5bae7d-7df5-4da4-a552-d086954161f6
+        title: Face & Document Processing CLI Utilities

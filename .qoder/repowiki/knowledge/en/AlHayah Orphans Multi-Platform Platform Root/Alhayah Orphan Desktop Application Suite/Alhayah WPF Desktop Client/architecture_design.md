@@ -1,0 +1,10 @@
+A .NET 10 WPF WinExe project (`Alhayah.Desktop.csproj`, `UseWpf`) that bootstraps via `App.xaml.cs`. `App.OnStartup` constructs an `IServiceCollection`, registers singletons/transients in `ConfigureServices`, resolves the root `MainWindow`, and disposes the provider on exit.
+
+Internal layers (inside-out dependency direction):
+- `Views/` — XAML window/page views bound to ViewModels; `MainWindow` acts as the shell.
+- `ViewModels/` — MVVM view models inheriting `ViewModelBase` (property notification helper), exposed through `AsyncRelayCommand` / `RelayCommand` and consumed by `MainViewModel` which switches pages via an `AppSection` enum and navigation commands (`NavigateToDashboardCommand`, `NavigateToRegistrationCommand`, …).
+- `Services/Interfaces/` — abstractions such as `IDesktopIpcClient`, `ILocalAuthService`, `IConnectionSettingsService`, `IBackupClient`, `IRestoreClient`, `IConflictReviewClient`, `IAuditService`; concrete implementations live alongside them (`LocalAuthService`, `ConnectionSettingsService`, `BackupClient`, `RestoreClient`, `ConflictReviewClient`, `SyncServiceClient`, plus a `FakeDesktopIpcClient` for disconnected/offline scenarios). Per-domain services (`RegistrationService`, `SponsorshipService`, `AidExpenseService`) gate operations through `ILocalAuthService` permissions (`CanRead` / `CanSave`) and audit/logging calls.
+- `Repositories/` — local data access (`RegistrationRepository`, `SponsorshipRepository`, `AidExpenseRepository`).
+- `Models/` — POCOs / records crossing layers (`DesktopSettings`, `RegistrationModels`, `SponsorshipModels`, `AidExpenseModels`).
+
+Cross-cutting concerns: `Services/SyncServiceClient` is wired both as `ISyncServiceClient` and `IDesktopIpcClient` so the UI can reach IPC without knowing the concrete sync implementation. Configuration and logging come from `Microsoft.Extensions.DependencyInjection` only — no external DI framework besides the standard one. The app depends on `Alhayah.Contracts` for shared domain/IPC types.

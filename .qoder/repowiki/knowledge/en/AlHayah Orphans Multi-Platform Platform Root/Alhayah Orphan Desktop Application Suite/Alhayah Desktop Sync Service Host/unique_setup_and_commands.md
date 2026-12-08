@@ -1,0 +1,1 @@
+The process runs as a Windows service whose name comes from `SyncServiceProtocol.DefaultServiceName`; its JSON config lives in `%ProgramData%\Alhayah\SyncService\service-host.json` and requires `SyncService:LaravelDeviceId`, `SyncService:PermissionAuthorityPublicKey`, and either `SyncService:LocalServerDeviceId` or `SyncService:LocalServerUserId`/thumbprint to start.

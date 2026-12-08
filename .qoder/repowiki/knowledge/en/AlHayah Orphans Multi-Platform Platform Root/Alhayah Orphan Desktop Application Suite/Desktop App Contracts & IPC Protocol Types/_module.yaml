@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: desktop_app/contracts
+title: Desktop App Contracts & IPC Protocol Types
+scope:
+    - DesktopApp/src/Alhayah.Contracts/
+source_files: []
+depends_on: []
+related_to:
+    - path: desktop_app/sync_service
+      reason: sync_service publishes JSON-serialized domain/IPC contracts consumed by desktop client over named pipes.
+    - path: desktop_app/desktop_client
+      reason: Desktop App Contracts define the domain records and IPC request/response contracts consumed by desktop_client and published to sync_service.
+kk_module_id: 3d2bb2a3-48f4-429e-b8b6-22f8118a2c49
+kk_cards:
+    architecture_design:
+        id: b07eb607-b20a-475a-8058-38f76abb9165
+        title: Desktop App Contracts & IPC Protocol Types
+    coding_conventions:
+        id: eb52a27d-4a71-46ce-8422-279549cb1a00
+        title: Desktop App Contracts & IPC Protocol Types
+    overview:
+        id: 580d02a7-1e60-4f36-b051-c8b3af4eb5c7
+        title: Desktop App Contracts & IPC Protocol Types
+    tech_stack:
+        id: 810e4312-126c-4cd7-a86b-8ba58ecfdb7b
+        title: Desktop App Contracts & IPC Protocol Types

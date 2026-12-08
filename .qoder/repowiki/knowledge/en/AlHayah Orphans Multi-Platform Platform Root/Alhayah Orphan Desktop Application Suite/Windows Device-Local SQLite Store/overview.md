@@ -1,0 +1,1 @@
+Provides the device-local encrypted SQLite store (sync cache, outbox, audit, identity map, sessions, checkpoints) used exclusively by the Alhayah.SyncService on Windows.

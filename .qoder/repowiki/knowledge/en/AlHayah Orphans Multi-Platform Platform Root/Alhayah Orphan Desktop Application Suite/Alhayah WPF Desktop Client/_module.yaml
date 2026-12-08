@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: desktop_app/desktop_client
+title: Alhayah WPF Desktop Client
+scope:
+    - DesktopApp/src/Alhayah.Desktop/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6b45b0cd-5ca4-42d8-ae89-64328339dce7
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: bf38c59d-6263-4cf9-80e1-06dacfeb4e8d
+        title: Alhayah WPF Desktop Client
+    coding_conventions:
+        id: c2de337f-4e2f-429b-b0da-7e04f2280f05
+        title: Alhayah WPF Desktop Client
+    overview:
+        id: 8c804bc6-999c-48cb-9886-31c7dc4e9e43
+        title: Alhayah WPF Desktop Client
+    tech_stack:
+        id: 0008a569-7c43-450f-9e36-15b623e04615
+        title: Alhayah WPF Desktop Client
+    unique_setup_and_commands:
+        id: a38a07c9-44b1-44d1-98b5-915366646cb8
+        title: Alhayah WPF Desktop Client

@@ -1,0 +1,12 @@
+Self-hosted .NET 10 Web API built with `Microsoft.NET.Sdk.Web`, running as a Windows service (`UseWindowsService`) on Kestrel over mutual TLS. `Program.cs` is the single entry point: it wires `LocalStorageOptions` / `LocalServerSecurityOptions` from configuration, loads an X.509 server certificate plus a trusted root, configures Kestrel to require client certificates validated by `DeviceCertificateValidator` against SPKI pins, registers EF Core's `LocalDbContext` backed by an encrypted SQLite file via `SQLitePCLRaw.bundle_e_sqlcipher`, runs `LocalMigrationService.MigrateAsync()` at startup, installs `AddAuthentication(DeviceAuthHandler)` + authorization policies (`local:read` / `local:operations` / `local:admin`), maps MVC controllers, and maps the `/local/hubs/sync` SignalR hub.
+
+Layers inside the project:
+- `Authentication/` — custom `AuthenticationHandler<DeviceAuthenticationOptions>` (`DeviceAuthHandler`) plus `DeviceCertificateValidator` and `DeviceSecurityOptions`; authentication flow validates client cert first, then calls `DeviceRegistryService` against stored credential hashes.
+- `Data/` — EF Core `LocalDbContext` with per-entity `DbSet`, table/property mapping in `OnModelCreating`, automatic transaction wrapping around `SaveChanges`/`SaveChangesAsync`, and a soft-delete query filter (`DeletedAtUtc`). `LocalStorageOptions` centralises data/backup/attachment paths.
+- `Domain/Entities/` — POCOs under `LocalEntity` base class used by the DbContext mappings.
+- `Migrations/` — timestamp-prefixed EF migrations starting from `InitialLocalSchema` through aid entitlements.
+- `Services/` — domain services: `LocalChangeFeedService` (append-only log + Base64Url cursor over `LocalChangeLog`), `ConflictService`, `IdempotencyService`, `DeviceRegistryService`, `EncryptedAttachmentStore`, `LocalBackupService`, `LocalMigrationService`, `VoucherNumberAllocator`, plus encryption key provider abstractions (`IDatabaseKeyProvider`, `IAttachmentKeyProvider`).
+- `Controllers/` — REST endpoints (`HealthController`, `ChangeFeedController`, `OperationsController`, `VouchersController`); all decorated with `[Authorize]` using `DevicePolicies.*`.
+- `Hubs/LocalSyncHub.cs` — SignalR endpoint pushed through `ILocalSyncNotifier` / `SignalRLocalSyncNotifier` for push notifications.
+
+Dependency direction: Controllers → Services → `LocalDbContext` / EF Core entities; `Program.cs` owns DI registration only; contracts come from the sibling `Alhayah.Contracts` project reference. All inter-service dependencies are resolved via constructor injection.

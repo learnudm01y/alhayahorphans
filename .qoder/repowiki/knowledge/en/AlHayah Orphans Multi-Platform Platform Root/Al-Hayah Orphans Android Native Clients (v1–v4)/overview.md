@@ -1,0 +1,1 @@
+Parallel Gradle-based Android native shells for four app versions that wrap the web front-end with Capacitor, custom Java background workers, and camera/upload plugins.

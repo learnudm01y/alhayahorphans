@@ -55,7 +55,10 @@ class SponsorshipSyncController extends Controller
                 ], 401);
             }
 
-            $token = $user->createToken('mobile-token', ['*'], now()->addDays(30))->plainTextToken;
+            // سنة، لا ثلاثون يوماً: التوكن المنتهي يوقف رفع الأجزاء بصمت 401،
+            // ولا مسار تجديد حيّ على الجهاز (refresh_tokens فارغ بالبناء).
+            $expiresAt = now()->addYear();
+            $token = $user->createToken('mobile-token', ['*'], $expiresAt)->plainTextToken;
 
             if ($request->device_id) {
                 $user->device_id = $request->device_id;
@@ -65,7 +68,7 @@ class SponsorshipSyncController extends Controller
             return response()->json([
                 'success' => true,
                 'token' => $token,
-                'expires_at' => now()->addDays(30)->toDateTimeString(),
+                'expires_at' => $expiresAt->toDateTimeString(),
                 'user' => [
                     'id' => $user->id,
                     'name' => $user->name,

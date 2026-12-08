@@ -1,0 +1,17 @@
+schema_version: 1
+module_path: desktop_app
+title: Alhayah Orphan Desktop Application Suite
+scope:
+    - DesktopApp/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: aad1c7f6-31a5-4664-9e94-027a40325af5
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 56d6cc41-95f8-4cf6-a0dc-2a3e2e465b3d
+        title: Alhayah Orphan Desktop Application Suite
+    overview:
+        id: ba720988-f320-442b-af21-82ca3d4115e3
+        title: Alhayah Orphan Desktop Application Suite

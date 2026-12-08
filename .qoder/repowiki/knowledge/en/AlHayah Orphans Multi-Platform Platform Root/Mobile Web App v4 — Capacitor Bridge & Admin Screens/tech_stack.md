@@ -1,0 +1,1 @@
+Plain vanilla JS (ES5 IIFEs), HTML templates, one shared CSS file; communicates with the backend via fetch and with the native layer through Capacitor's `JavaScriptBridgeV4` plugin.

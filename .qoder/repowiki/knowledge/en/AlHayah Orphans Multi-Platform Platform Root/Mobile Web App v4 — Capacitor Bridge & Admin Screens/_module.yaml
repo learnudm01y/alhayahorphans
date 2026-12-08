@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: mobile_web_app
+title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+scope:
+    - mobile-app-v4/
+source_files: []
+depends_on: []
+related_to:
+    - path: api_backend
+      reason: Mobile Web App's Capacitor JavaScriptBridgeV4 calls the Laravel REST API routes served by api_backend for admin screens and sync health data.
+similar_to:
+    - path: android_clients
+      reason: Both android_clients and mobile_web_app are parallel Capacitor-wrapped shells targeting the same Laravel API.
+kk_module_id: 83f6ea31-7923-4cbc-8199-520ca1c8c118
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 1549dfee-8bf0-4ba8-a5a1-9f49864cef93
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+    coding_conventions:
+        id: 172ef5ce-23cb-4438-830c-aab341ffbb05
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+    overview:
+        id: fe78ae45-bba1-4474-8048-87a0b80cee7d
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+    tech_stack:
+        id: 9273e12b-db01-41b2-95df-4cf7cc741e12
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+    unique_setup_and_commands:
+        id: f2be3104-45ab-4d5b-bdca-7241641c8868
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens

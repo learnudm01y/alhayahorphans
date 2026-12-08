@@ -1,0 +1,4 @@
+- Cross-cutting services (retry policy, conflict queue/ notifier, cursor store, identity map) are registered as singletons so every child reuses one instance.
+- Per-source connectors and their metadata (cursor store, change-page applier) are registered using DI keying on the source identifier string (`"local"`, server default).
+- Configuration is read from `service-host.json` via `builder.Configuration[...]` with explicit fallback defaults rather than typed options classes.
+- Long-running operations accept a `CancellationToken` and log structured event IDs (e.g. 27201, 27202) around host lifetime transitions.

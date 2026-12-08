@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: desktop_app/sync_service/sync_conflicts_merge
+title: Conflict Resolution & Merge Subsystem
+scope:
+    - DesktopApp/src/Alhayah.SyncService/Merge/
+    - DesktopApp/src/Alhayah.SyncService/Conflicts/
+    - DesktopApp/src/Alhayah.SyncService/Cursors/
+    - DesktopApp/src/Alhayah.SyncService/Identity/
+    - DesktopApp/src/Alhayah.SyncService/Synchronization/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 25795850-0af3-414f-aff7-5f7764df565e
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 0b7bb85b-9c7a-40d4-b5d0-e15bbdad7c4e
+        title: Conflict Resolution & Merge Subsystem
+    coding_conventions:
+        id: ad77125d-701b-49e3-8852-5d3656a93627
+        title: Conflict Resolution & Merge Subsystem
+    overview:
+        id: da4e6ee3-a256-4e48-8a1b-13477e701a3f
+        title: Conflict Resolution & Merge Subsystem
+    tech_stack:
+        id: df0e6d28-7990-4b80-914d-322be4aefbaf
+        title: Conflict Resolution & Merge Subsystem

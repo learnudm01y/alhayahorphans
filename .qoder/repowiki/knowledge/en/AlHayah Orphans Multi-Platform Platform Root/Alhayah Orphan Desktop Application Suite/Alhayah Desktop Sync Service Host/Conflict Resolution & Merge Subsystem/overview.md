@@ -1,0 +1,1 @@
+Merges local and remote entity payloads, classifies field-level conflicts, queues holds for manual resolution, tracks change cursors and channels, and resolves client identity mappings after server push acknowledgements.

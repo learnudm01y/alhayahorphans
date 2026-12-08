@@ -1,0 +1,1 @@
+Application bootstraps via `bootstrap/app.php`; console commands are self-registering under `App\Console\Commands` and run with artisan. Migrations live under `database/migrations/` and must be applied before seeding. Queue workers are required for jobs such as bulk export, file upload to Google Drive, and face-scan processing.

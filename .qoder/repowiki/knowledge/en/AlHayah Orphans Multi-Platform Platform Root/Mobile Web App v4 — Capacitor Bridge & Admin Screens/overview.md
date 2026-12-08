@@ -1,0 +1,1 @@
+Standalone mobile/web bundle for the v4 admin and reporting UI, providing a Capacitor JavaScriptBridgeV4 wrapper, shared admin API layer, and HTML pages for admin screens and sync-health dashboards.

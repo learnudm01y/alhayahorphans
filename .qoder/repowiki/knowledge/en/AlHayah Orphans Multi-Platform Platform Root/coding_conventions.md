@@ -1,0 +1,3 @@
+- PHP namespaces follow PSR-4 under `App\` and `Database\Factories\`, `Database\Seeders\`, registered in root `composer.json`.
+- Frontend assets are authored in `resources/{css,js}` and emitted through the root Vite config rather than per-package builds.
+- Native client wrappers (`android_clients/*`, `desktop_app/*`) target the same Laravel API contract published under the single `composer.json` application.

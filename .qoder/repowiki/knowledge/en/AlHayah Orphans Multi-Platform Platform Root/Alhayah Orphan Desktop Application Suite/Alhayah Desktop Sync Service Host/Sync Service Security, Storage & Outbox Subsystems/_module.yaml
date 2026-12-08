@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: desktop_app/sync_service/security_storage_outbox
+title: Sync Service Security, Storage & Outbox Subsystems
+scope:
+    - DesktopApp/src/Alhayah.SyncService/Security/
+    - DesktopApp/src/Alhayah.SyncService/Storage/
+    - DesktopApp/src/Alhayah.SyncService/Outbox/
+    - DesktopApp/src/Alhayah.SyncService/Configuration/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 98e23f06-3347-4cdb-a81d-9836bb7c9713
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: cff257b0-fa32-4b00-aabb-116326d04578
+        title: Sync Service Security, Storage & Outbox Subsystems
+    coding_conventions:
+        id: 725bd375-4218-43f4-8ef6-b4ff1125f4eb
+        title: Sync Service Security, Storage & Outbox Subsystems
+    overview:
+        id: f1e7554b-206c-4ffd-87ac-3dae99c82c5a
+        title: Sync Service Security, Storage & Outbox Subsystems
+    tech_stack:
+        id: e11dcacd-6f7f-42cc-a5a9-209cd769c31b
+        title: Sync Service Security, Storage & Outbox Subsystems

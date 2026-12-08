@@ -1,0 +1,1 @@
+C# .NET HttpClient over TLS with SPKI SHA-256 certificate pinning (CertificatePinner), System.Text.Json for DTOs mapped with `[JsonPropertyName]`, and Microsoft.EntityFrameworkCore DbContext used by the change-page appliers to mutate the cached entity graph.

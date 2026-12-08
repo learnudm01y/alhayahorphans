@@ -1,0 +1,250 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en
+commit: 89d17c882b36b22da6bca85664afc3ce4934144f
+branch: adndoid-v2-edited
+exported_at: "2026-12-08T09:43:25Z"
+modules:
+    android_clients:
+        dir_name: Al-Hayah Orphans Android Native Clients (v1–v4)
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
+        scope:
+            - android/
+            - android-v2/
+            - android-v3/
+            - android-v4/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    api_backend:
+        dir_name: Orphans Management Backend API (Laravel Application Core)
+        title: Orphans Management Backend API (Laravel Application Core)
+        scope:
+            - app/
+            - config/
+            - database/
+            - routes/
+            - bootstrap/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: desktop_app/local_server
+              reason: Local Server's HTTPS endpoints mirror the Laravel API entity models; sync connectors in sync_service reach api_backend over HTTPS.
+            - path: android_clients
+              reason: Android native shells (v1–v4) wrap the web front-end and call the same Laravel JSON/v4/mobile/desktop APIs exposed by api_backend.
+    desktop_app:
+        dir_name: Alhayah Orphan Desktop Application Suite
+        title: Alhayah Orphan Desktop Application Suite
+        scope:
+            - DesktopApp/
+        source_files: []
+        children:
+            - desktop_app/contracts
+            - desktop_app/desktop_client
+            - desktop_app/local_data
+            - desktop_app/local_server
+            - desktop_app/sync_service
+        depends_on: []
+        related_to: []
+    desktop_app/contracts:
+        dir_name: Desktop App Contracts & IPC Protocol Types
+        title: Desktop App Contracts & IPC Protocol Types
+        scope:
+            - DesktopApp/src/Alhayah.Contracts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: desktop_app/sync_service
+              reason: sync_service publishes JSON-serialized domain/IPC contracts consumed by desktop client over named pipes.
+            - path: desktop_app/desktop_client
+              reason: Desktop App Contracts define the domain records and IPC request/response contracts consumed by desktop_client and published to sync_service.
+    desktop_app/desktop_client:
+        dir_name: Alhayah WPF Desktop Client
+        title: Alhayah WPF Desktop Client
+        scope:
+            - DesktopApp/src/Alhayah.Desktop/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/local_data:
+        dir_name: Windows Device-Local SQLite Store
+        title: Windows Device-Local SQLite Store
+        scope:
+            - DesktopApp/src/Alhayah.LocalData/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/local_server:
+        dir_name: Alhayah Local Server (Offline Desktop Service)
+        title: Alhayah Local Server (Offline Desktop Service)
+        scope:
+            - DesktopApp/src/Alhayah.LocalServer/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/sync_service:
+        dir_name: Alhayah Desktop Sync Service Host
+        title: Alhayah Desktop Sync Service Host
+        scope:
+            - DesktopApp/src/Alhayah.SyncService/
+        source_files: []
+        children:
+            - desktop_app/sync_service/connectors
+            - desktop_app/sync_service/ipc_realtime
+            - desktop_app/sync_service/security_storage_outbox
+            - desktop_app/sync_service/sync_conflicts_merge
+        depends_on: []
+        related_to:
+            - path: desktop_app/local_data
+              reason: Local Data store mirrors the Sync Service's outbox/conflict metadata tables; sync_service consumes the encrypted SQLite database under device-local storage.
+    desktop_app/sync_service/connectors:
+        dir_name: Sync Channel Connectors & Transport Services
+        title: Sync Channel Connectors & Transport Services
+        scope:
+            - DesktopApp/src/Alhayah.SyncService/Connectors/
+            - DesktopApp/src/Alhayah.SyncService/Services/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/sync_service/ipc_realtime:
+        dir_name: IPC Host & Local Realtime Coordination
+        title: IPC Host & Local Realtime Coordination
+        scope:
+            - DesktopApp/src/Alhayah.SyncService/Ipc/
+            - DesktopApp/src/Alhayah.SyncService/Realtime/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/sync_service/security_storage_outbox:
+        dir_name: Sync Service Security, Storage & Outbox Subsystems
+        title: Sync Service Security, Storage & Outbox Subsystems
+        scope:
+            - DesktopApp/src/Alhayah.SyncService/Security/
+            - DesktopApp/src/Alhayah.SyncService/Storage/
+            - DesktopApp/src/Alhayah.SyncService/Outbox/
+            - DesktopApp/src/Alhayah.SyncService/Configuration/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    desktop_app/sync_service/sync_conflicts_merge:
+        dir_name: Conflict Resolution & Merge Subsystem
+        title: Conflict Resolution & Merge Subsystem
+        scope:
+            - DesktopApp/src/Alhayah.SyncService/Merge/
+            - DesktopApp/src/Alhayah.SyncService/Conflicts/
+            - DesktopApp/src/Alhayah.SyncService/Cursors/
+            - DesktopApp/src/Alhayah.SyncService/Identity/
+            - DesktopApp/src/Alhayah.SyncService/Synchronization/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    docs_project:
+        dir_name: Project Documentation & Design Artifacts
+        title: Project Documentation & Design Artifacts
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    lint_mutator_tooling:
+        dir_name: Laravel Lint Mutator & Regression Probes
+        title: Laravel Lint Mutator & Regression Probes
+        scope:
+            - lint/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    mobile_web_app:
+        dir_name: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+        title: Mobile Web App v4 — Capacitor Bridge & Admin Screens
+        scope:
+            - mobile-app-v4/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: api_backend
+              reason: Mobile Web App's Capacitor JavaScriptBridgeV4 calls the Laravel REST API routes served by api_backend for admin screens and sync health data.
+        similar_to:
+            - path: android_clients
+              reason: Both android_clients and mobile_web_app are parallel Capacitor-wrapped shells targeting the same Laravel API.
+    public_assets:
+        dir_name: Public Front-End Assets & Blade Views
+        title: Public Front-End Assets & Blade Views
+        scope:
+            - public/
+            - resources/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: AlHayah Orphans Multi-Platform Platform Root
+        title: AlHayah Orphans Multi-Platform Platform Root
+        scope:
+            - composer.json
+            - package.json
+            - vite.config.js
+            - phpunit.xml
+            - capacitor.config.json
+            - laravel-worker-documents.conf
+            - run_worker.bat
+            - start-soketi.bat
+            - start-ws.bat
+            - ws-server.js
+            - missing_persons.json
+            - REGISTRATION_FIXES_REPORT.md
+            - REMAINING_RISKS.md
+            - SECOND_LOG_ISSUES_REPORT.md
+            - STRATEGIC_SCAN_REPORT.md
+            - SYSTEM_AUDIT_REPORT.md
+            - .gitignore
+            - .editorconfig
+            - .gitattributes
+        source_files: []
+        children:
+            - android_clients
+            - api_backend
+            - desktop_app
+            - docs_project
+            - lint_mutator_tooling
+            - mobile_web_app
+            - public_assets
+            - scripts_js_python
+            - tests
+        depends_on: []
+        related_to: []
+    scripts_js_python:
+        dir_name: Face & Document Processing CLI Utilities
+        title: Face & Document Processing CLI Utilities
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: api_backend
+              reason: Python CLI utilities run document enhancement against the api_backend's document/image pipeline (OpenCV-based import/export) exercised by the tests suite.
+            - path: tests
+              reason: Python-backed tests invoke the same document enhancement pipeline scripts (OpenCV/ONNX) that produce outputs consumed by api_backend.
+    tests:
+        dir_name: Document Enhancement & Excel Import Test Suite
+        title: Document Enhancement & Excel Import Test Suite
+        scope:
+            - tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

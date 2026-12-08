@@ -1,0 +1,1 @@
+Provides the Sync Service's secure credential persistence (Windows Credential Manager), EF Core store initialization/backups, encrypted attachment staging, persistent connection settings, and the retryable outbox delivery pipeline.

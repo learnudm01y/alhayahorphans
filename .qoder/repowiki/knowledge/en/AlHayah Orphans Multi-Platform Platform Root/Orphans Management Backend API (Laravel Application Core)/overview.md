@@ -1,0 +1,1 @@
+Laravel-based backend for an orphan-management system exposing web, JSON API, v4 mobile/desktop sync, and desktop v1 APIs with role/permission gating, queues, and extensive search/export integrations.

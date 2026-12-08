@@ -1,0 +1,1 @@
+C#/.NET with `System.Text.Json` for payload parsing, `Microsoft.EntityFrameworkCore` + transactions around all persistent state changes (`SyncConflicts`, `SyncCheckpoints`, `OutboxOperations`, `ClientIdentityMap`, `CachedEntities`), and dependency injection of `TimeProvider` for deterministic timestamps.

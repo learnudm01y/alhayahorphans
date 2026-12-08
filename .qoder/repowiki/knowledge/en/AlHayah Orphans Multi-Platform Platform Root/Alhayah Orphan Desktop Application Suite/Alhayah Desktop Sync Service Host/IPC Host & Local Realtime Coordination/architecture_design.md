@@ -1,0 +1,11 @@
+Two cooperating sub-folders form a thin transport/coordination layer:
+
+- `Ipc/NamedPipeHost.cs` defines the wire protocol surface: a `SyncServiceRequest`/command enum is routed through the `ILocalStoreCommandHandler` interface, deserialized with `System.Text.Json`, and executed against business services. `WindowsNamedPipeAccepter` creates an ACL-scoped `NamedPipeServerStream` restricted to configured SIDs (admin + user + explicit allow list), with `MaxConcurrentConnections` gated by a `SemaphoreSlim`. An `AcceptLoop` fans out each connection to a per-ID handler task tracked in `_activeHandlers`.
+
+- `Ipc/LocalStoreCommandHandlers.cs` implements `ILocalStoreCommandHandler` — a switch on `SyncServiceCommands` / `RepositoryCommands` dispatches to typed request/response methods (`LoginAsync`, `SaveSettingsAsync`, repository CRUD, attachment staging, entity-state tracking, audit recording) with global exception-to-error-code mapping into `SyncServiceException` payloads.
+
+- `Realtime/LocalSyncHubClient.cs` wraps an `Microsoft.AspNetCore.SignalR.Client.HubConnection` to `local/hubs/sync`, injecting a `Device <credential>` auth header plus device/user headers fetched from `ISecretStore` and `LocalConnectorOptions`; on the `localOperationChanged` event it invokes a caller-supplied `onChanged` callback to request a poll.
+
+- `Realtime/LocalSyncRealtimeCoordinator.cs` implements the fallback policy: starts the hub client, records whether the SignalR hint channel was usable, and exposes `PollOnceAsync` which runs through a `SemaphoreSlim(1,1)` so polls never overlap. On start-up or disconnect it falls back to periodic polling; `UsingPollingFallback` exposes this state to the consumer.
+
+Dependency direction flows inward: Ipc ↔ SyncService internals; Realtime depends only on connector/settings/secrets and does not touch the command-handling side. The `INamedPipeConnectionAccepter` abstraction isolates the Windows-specific pipe implementation, leaving room for non-Windows test fakes.

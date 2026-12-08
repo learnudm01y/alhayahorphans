@@ -1,0 +1,6 @@
+- Public constructor parameters are validated with `throw new ArgumentNullException(nameof(x))` for reference types and stored as init-only or read-only fields (applied across `SafeMergeService`, `ConflictQueue`, `CursorStore`, `ClientIdentityMapStore`, `SyncChannelRegistry`).
+- Persisted data rows are created and modified inside a `using var transaction` scoped over a single `context.SaveChanges()` call, so related tables (e.g. conflict + held operations, push results + identity map + outbox rebase) stay in one atomic unit.
+- String-key lookups consistently use string comparer overrides such as `new(StringComparer.Ordinal)` or `StringComparison.Ordinal` rather than case-insensitive defaults, especially for source IDs and entity keys.
+- External time is obtained through an injected `TimeProvider.GetUtcNow()` rather than `DateTimeOffset.UtcNow`, used uniformly by `ConflictQueue`, `CursorStore` and `ClientIdentityMapStore`.
+- Public API surfaces `async Task` / `Task<T>` methods carrying a trailing `CancellationToken cancellationToken` parameter and propagate it to every EF query/execute call via `.ConfigureAwait(false)`.
+- In-memory maps/dictionaries that group by entity identity are constructed with `new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase)` or `Ordinal` depending on key type, ensuring stable deduplication of field names and source IDs.

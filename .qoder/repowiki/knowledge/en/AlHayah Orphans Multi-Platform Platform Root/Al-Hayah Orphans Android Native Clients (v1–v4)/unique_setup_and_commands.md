@@ -1,0 +1,1 @@
+Each variant is built independently from its own directory using the Gradle wrapper (`./gradlew assembleDebug`) after `npm install` has populated `node_modules/@capacitor/*` and `node_modules/@capawesome/*` referenced by `settings.gradle`; optional `google-services.json` auto-applies the Google Services plugin at build time (falling back if absent).

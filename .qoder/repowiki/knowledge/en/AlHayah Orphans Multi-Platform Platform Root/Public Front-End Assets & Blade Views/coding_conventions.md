@@ -1,0 +1,5 @@
+- Shared runtime configuration lives in `public/js/config.js` exposed as `window.APP_CONFIG` and consumed by other scripts rather than hard-coded per page.
+- Admin Blade pages extend a base layout (`layouts/admin.blade.php` / `admin.dashboard.toolbars.index`) and register page-level assets via `@push('styles')` and navigation breadcrumbs via `@stack('breadcrumb')`.
+- KeenTheme plugin assets are kept under `public/admin/assets/plugins/{custom,global}` and paired into `.bundle.css/.bundle.js` (and `.rtl.css`) files per plugin for consistent RTL loading.
+- Standalone utilities and debug pages are placed directly under `public/` as self-contained HTML files (with matching PHP helpers under `resources/views/file/` and `resources/views/*` test views) instead of going through full route+layout wiring.
+- Blade views are organised hierarchically by feature area under `resources/views/<area>/` with nested `partials/`, `component/`, `javascript/`, and `layout/` sub-folders keeping markup, styles, and inline scripts together.

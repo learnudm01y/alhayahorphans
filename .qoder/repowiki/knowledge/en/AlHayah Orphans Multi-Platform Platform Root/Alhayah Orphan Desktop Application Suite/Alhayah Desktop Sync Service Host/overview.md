@@ -1,0 +1,1 @@
+Hosts the cross-process Windows sync service that connects local and Laravel data stores, exposing them through a named-pipe IPC surface for the desktop app.

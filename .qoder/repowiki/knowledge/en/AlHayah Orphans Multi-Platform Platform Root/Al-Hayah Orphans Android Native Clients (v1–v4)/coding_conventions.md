@@ -1,0 +1,3 @@
+- Background persistence/retry work is implemented as a WorkManager worker class plus a companion helper class, and wired up through boot/alarm receivers that schedule them on device events.
+- Capacitor plugin code lives in `com/aso/app/` and follows a `XxxPlugin.java` name paired with a matching `XxxActivity.java` for any camera/photo UI flow.
+- Work queue and pending-state tables are centralized in `*DatabaseHelper.java` classes (Upload, Sponsorship) instead of inline SQL inside workers.

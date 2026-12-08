@@ -1,0 +1,1 @@
+Kestrel-based HTTPS-only ASP.NET Core local service that provides a device-authenticated SQLite-backed change feed, voucher operations, and SignalR sync for offline desktop devices.

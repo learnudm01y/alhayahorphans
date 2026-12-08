@@ -1,0 +1,1 @@
+WPF desktop application providing an offline-first UI for orphan registration, sponsorship, aid expense, and conflict review, orchestrated through a dependency-injected MVVM layer over domain services and repositories.

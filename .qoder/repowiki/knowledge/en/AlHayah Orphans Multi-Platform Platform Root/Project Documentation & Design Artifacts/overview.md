@@ -1,0 +1,1 @@
+Repository of design documents, integration guides, sync architecture specs, and implementation plans for the AlHayah Orphans Laravel system.

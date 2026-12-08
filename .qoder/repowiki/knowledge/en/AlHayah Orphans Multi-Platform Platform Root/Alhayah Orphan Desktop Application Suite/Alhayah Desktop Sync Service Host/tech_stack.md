@@ -1,0 +1,1 @@
+.NET Generic Host with `AddWindowsService`, Microsoft.Extensions.Configuration (JSON file under `%ProgramData%\Alhayah\SyncService\service-host.json`), `TimeProvider`-based timing throughout all children, and dependency-injection keying by `SyncSettingsStore`/source id to separate per-channel cursors and appliers.

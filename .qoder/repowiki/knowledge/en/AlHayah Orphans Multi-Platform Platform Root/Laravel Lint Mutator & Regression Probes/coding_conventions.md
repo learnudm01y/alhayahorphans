@@ -1,0 +1,4 @@
+- Mutation scripts copy the target file to a `-backup.php` sibling, apply exactly one change, run `php artisan test` once, and always restore the original before exiting.
+- Probe/audit scripts report outcomes by writing human-readable text to a sibling `.txt` file rather than asserting, using `printf`/`echo` to describe match, mismatch, or identity results.
+- Regression expectations are kept as frozen text/PHP snapshot directories named per round (`rc3-mut`, `rc3-mut2`, `rc4-mut`, `t3rev1-var`) and consumed by later scripts for diff comparison.
+- Tree-editing helpers guard idempotency by checking for an anchor substring in the destination file first and printing `ALREADY PRESENT` instead of duplicating changes.

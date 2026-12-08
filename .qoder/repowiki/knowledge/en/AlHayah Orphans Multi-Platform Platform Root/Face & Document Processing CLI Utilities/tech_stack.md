@@ -1,0 +1,1 @@
+Node.js ES modules (`import.meta.url`, `.mjs`) using `@vladmandic/face-api` (WASM+CPU backends), `sharp`, `fs/path/url`; Python side uses `opencv-python-headless`, `numpy`, `Pillow`; model introspection uses `onnxruntime-node` (`ort`).

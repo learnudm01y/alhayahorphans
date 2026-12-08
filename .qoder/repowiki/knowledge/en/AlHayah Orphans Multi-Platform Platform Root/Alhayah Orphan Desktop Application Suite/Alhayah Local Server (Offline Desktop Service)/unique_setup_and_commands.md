@@ -1,0 +1,1 @@
+Requires `LocalServer:SourceId`, `LocalServer:HttpsPort`, `LocalServer:ServerCertificateThumbprint`, `LocalServer:TrustedRootCertificateThumbprint`, and `LocalServer:AllowedClientSpkiPins` configuration values; starts as a Windows service via `UseWindowsService()` and requires mutually authenticated HTTPS on the configured port with client certs pinned via SPKI.

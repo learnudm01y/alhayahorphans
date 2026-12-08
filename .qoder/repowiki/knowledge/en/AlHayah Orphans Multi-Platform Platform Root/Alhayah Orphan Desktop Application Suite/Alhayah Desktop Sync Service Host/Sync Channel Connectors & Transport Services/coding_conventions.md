@@ -1,0 +1,7 @@
+- Each connector family ships a dedicated contract file next to it holding the `*Options` record, response DTO records, change payloads, and the matching `*SyncException` subclass.
+- Configuration and response DTOs are expressed as sealed records whose string members use `required` and are decorated with `[JsonPropertyName]` attributes mapping JSON fields.
+- Constructor parameters throw `ArgumentNullException` / `ArgumentOutOfRangeException` during construction instead of deferring validation into method bodies.
+- Every public async method starts with `cancellationToken.ThrowIfCancellationRequested()` before acquiring resources, and all downstream awaits use `.ConfigureAwait(false)`.
+- HTTP calls go through the appropriate `*HttpClientFactory`, wrap the request in `SendWithRetryAsync` built on `RetryPolicy.GetDelay(attemptCount)`, and deserialize into a strongly-typed record via a generic `Deserialize<T>` helper.
+- `CheckConnectionAsync` reports diagnostics as an ordered list of `ConnectionCheckStageResult` entries named `DNS`, `TCP`, `TLS`, `Auth`, and `Compatibility`, with failed stages set through `SetStageFailure`.
+- Per-connector error reporting uses a dedicated exception type (`LaravelSyncException`, `LocalSyncException`) carrying an `ErrorCode` string plus optional `HttpStatusCode`, `IsTransient`, and `RetryAfter`.

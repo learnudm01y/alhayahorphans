@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: desktop_app/local_server
+title: Alhayah Local Server (Offline Desktop Service)
+scope:
+    - DesktopApp/src/Alhayah.LocalServer/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e0512a17-aa45-4ca2-afc3-cf47a2590280
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: d457cafb-7380-4afe-a43b-418472450741
+        title: Alhayah Local Server (Offline Desktop Service)
+    coding_conventions:
+        id: ff3ea6aa-99dc-45e6-ba98-84b17836c516
+        title: Alhayah Local Server (Offline Desktop Service)
+    overview:
+        id: d4bda97b-c340-4aba-87fd-64807cebfb3d
+        title: Alhayah Local Server (Offline Desktop Service)
+    tech_stack:
+        id: 01c90b86-a2e7-49ba-a59e-1f43ad439fd7
+        title: Alhayah Local Server (Offline Desktop Service)
+    unique_setup_and_commands:
+        id: 26a8efd8-ff9c-4469-90c3-4ff5df42693e
+        title: Alhayah Local Server (Offline Desktop Service)

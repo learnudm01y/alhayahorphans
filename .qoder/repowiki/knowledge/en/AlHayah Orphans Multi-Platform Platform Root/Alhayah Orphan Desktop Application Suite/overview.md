@@ -1,0 +1,1 @@
+Composes a WPF desktop UI, an offline Kestrel local server, a background Sync Service, and shared IPC contracts into an offline-first desktop application that synchronises device data with a Laravel back-end.

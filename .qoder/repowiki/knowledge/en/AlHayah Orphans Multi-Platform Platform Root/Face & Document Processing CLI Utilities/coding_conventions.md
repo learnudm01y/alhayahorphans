@@ -1,0 +1,4 @@
+- Each face CLI script parses flags (`--in`, `--budget`, `--max-side`, `--min-score`, `--json`, ...) by iterating `process.argv` from index 2 and defaults to values imported from `face-lib.js`'s `CFG`.
+- Scripts report failures by printing a single `{ ok: false, reason: ... }` JSON object to stdout and calling `process.exit(2)` rather than throwing uncaught exceptions.
+- Model directory resolution follows the pattern: fall back to `process.env.FACEAPI_MODELS`, otherwise `path.join(ROOT, 'public', 'scripts', 'models')` where `ROOT` is derived from `fileURLToPath(import.meta.url)`.
+- Face processing paths validate inputs before invoking the library: check that `args.in` exists and that the models directory exists, emitting standardized JSON errors on failure.

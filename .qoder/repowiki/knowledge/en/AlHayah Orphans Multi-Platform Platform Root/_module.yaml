@@ -1,0 +1,68 @@
+schema_version: 1
+module_path: root
+title: AlHayah Orphans Multi-Platform Platform Root
+scope:
+    - composer.json
+    - package.json
+    - vite.config.js
+    - phpunit.xml
+    - capacitor.config.json
+    - laravel-worker-documents.conf
+    - run_worker.bat
+    - start-soketi.bat
+    - start-ws.bat
+    - ws-server.js
+    - missing_persons.json
+    - REGISTRATION_FIXES_REPORT.md
+    - REMAINING_RISKS.md
+    - SECOND_LOG_ISSUES_REPORT.md
+    - STRATEGIC_SCAN_REPORT.md
+    - SYSTEM_AUDIT_REPORT.md
+    - .gitignore
+    - .editorconfig
+    - .gitattributes
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 19829404-0aba-4081-941d-1d3b1cd8f059
+kk_cards:
+    architecture_design:
+        id: 0aec2d3f-177c-4fbf-928c-20b0d640a229
+        title: AlHayah Orphans Multi-Platform Platform Root
+    coding_conventions:
+        id: bfbc26c7-2c5a-4e3e-949c-71ae41cad63f
+        title: AlHayah Orphans Multi-Platform Platform Root
+    overview:
+        id: 21f18b3e-292d-4db4-b00b-535d5b8eafd0
+        title: AlHayah Orphans Multi-Platform Platform Root
+    tech_stack:
+        id: 78f719d7-7491-4365-92fd-7cafa7479feb
+        title: AlHayah Orphans Multi-Platform Platform Root
+    unique_setup_and_commands:
+        id: baecb102-831a-495b-84c0-62a0db3693fe
+        title: AlHayah Orphans Multi-Platform Platform Root
+    build_system:
+        id: 2aef10c4-103d-4208-83d7-1c92f2471422
+        title: Multi-Tier Build System — Laravel/Vite + Four Gradle Android Clients
+    configuration_system:
+        id: 4e8b0c46-01eb-47f2-9c6d-89d5722cad78
+        title: Laravel .env + config/ Configuration System
+    dependency_management:
+        id: 89d735da-7897-4582-8589-7e1d6a55d453
+        title: Multi-Tool Dependency Management Across Laravel, Node, Python & Gradle
+    error_handling:
+        id: 201b712a-c28b-493f-856d-98da39844ee3
+        title: Laravel Exception Handler, API JSON Error Responses, Rate-Limit & Log Channels
+    frontend_style:
+        id: e28dc9bf-da5e-4290-b204-33cefbff1b30
+        title: "Frontend Styling: Tailwind v3 + Scoped Custom CSS with CSS Variables"
+    logging_system:
+        id: d8996f32-c8e4-46fc-8d1c-aecda6d0866f
+        title: Laravel Monolog-Based Logging with Dedicated Channels and ADB Logcat Capture
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

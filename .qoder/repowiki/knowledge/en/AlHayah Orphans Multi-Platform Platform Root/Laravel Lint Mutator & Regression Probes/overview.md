@@ -1,0 +1,1 @@
+PHP shell-style scripts that mutate app/Support/PortalDiagnostics/ErrorSignature.php to generate failing tests and probe catalog/log classification behavior for the Portal Diagnostics lint project.

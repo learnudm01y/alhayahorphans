@@ -1,0 +1,1 @@
+EF Core (`LocalStoreDbContext`), Windows native Cred API (`advapi32.dll` DllImport), Argon2id via Konscious.Security.Cryptography for password hashing, ECDSA SHA-256 signature verification against SPKI keys, System.Text.Json with shared `SyncServiceJson.Options`.

@@ -124,6 +124,13 @@ public class ChunkedUploadWorker extends Worker {
      */
     private static final ThreadLocal<Boolean> lastChunkSaidCompleted = ThreadLocal.withInitial(() -> false);
 
+    /**
+     * الخادم ردّ ٤٠١ خلال هذه الجولة: المشكلة في الجلسة لا في الملف، فلا
+     * تُخصَم محاولة من رصيد الصف ولا يُنقل إلى 'failed'. WorkManager ينشئ
+     * عاملاً جديداً لكل تشغيل، فلا تسريب بين الجولات.
+     */
+    private final AtomicBoolean authRejected = new AtomicBoolean(false);
+
     private boolean budgetExhausted() {
         return (System.currentTimeMillis() - runStartedAt) > RUN_BUDGET_MS;
     }
@@ -267,6 +274,7 @@ public class ChunkedUploadWorker extends Worker {
     @Override
     public Result doWork() {
         runStartedAt = System.currentTimeMillis();
+        authRejected.set(false);
         Log.i(TAG, "بدء عامل الرفع المُجزَّأ");
 
         UploadDatabaseHelper dbHelper = UploadDatabaseHelper.getInstance(getApplicationContext());
@@ -376,6 +384,18 @@ public class ChunkedUploadWorker extends Worker {
                         return Result.retry();
                     }
 
+                    if (authRejected.get()) {
+                        // لا عقوبة على انتهت الجلسة: الصف يبقى 'pending' ويرفع
+                        // رأسه تلقائياً بعد إعادة الدخول (refreshAuthTokens).
+                        dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PENDING,
+                            "انتهت صلاحية تسجيل الدخول — سجّل الدخول لاستئناف الرفع");
+                        Log.e(TAG, "🔒 انتهت صلاحية الجلسة — أوقفنا الجولة وأبقينا الطابور سليماً");
+                        updateProgressNotification("تسجيل الدخول مطلوب",
+                            "انتهت صلاحية الجلسة، لذلك توقف رفع الملفات. افتح التطبيق وسجّل الدخول ليستأنف الرفع وحده.",
+                            0, 100);
+                        return Result.retry();
+                    }
+
                     dbHelper.incrementRetryCount(nextFile.id);
                     int newRetryCount = nextFile.retryCount + 1;
 
@@ -453,6 +473,18 @@ public class ChunkedUploadWorker extends Worker {
                                     stopped.set(true);
                                     break;
                                 }
+                                if (authRejected.get()) {
+                                    synchronized (dbHelper) {
+                                        dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PENDING,
+                                            "انتهت صلاحية تسجيل الدخول — سجّل الدخول لاستئناف الرفع");
+                                    }
+                                    Log.e(TAG, "🔒 [Worker] انتهت صلاحية الجلسة — أوقفنا الجولة وأبقينا الطابور سليماً");
+                                    updateProgressNotification("تسجيل الدخول مطلوب",
+                                        "انتهت صلاحية الجلسة، لذلك توقف رفع الملفات. افتح التطبيق وسجّل الدخول ليستأنف الرفع وحده.",
+                                        0, 100);
+                                    stopped.set(true);
+                                    break;
+                                }
                                 synchronized (dbHelper) {
                                     dbHelper.incrementRetryCount(nextFile.id);
                                     int newRetryCount = nextFile.retryCount + 1;
@@ -485,7 +517,12 @@ public class ChunkedUploadWorker extends Worker {
                 }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             executor.shutdownNow();
-            clearNotification();
+            if (authRejected.get()) {
+                // إشعار «تسجيل الدخول مطلوب» هو الغاية من الجولة، فلا يُمحى.
+                Log.e(TAG, "🔒 [Worker] انتهت الجلسة — أبقينا إشعار إعادة الدخول وملف الطابور سليماً");
+            } else {
+                clearNotification();
+            }
             if (yielded.get() || stopped.get()) return Result.retry();
             if (sawFailure.get()) return Result.retry();
             return Result.success();
@@ -797,9 +834,15 @@ public class ChunkedUploadWorker extends Worker {
                 return true;
             }
 
-            // خطأ دائم (٤٠١/٤٢٢…): لا فائدة من التكرار في هذه الجولة.
+            // خطأ دائم (٤٢٢…): لا فائدة من التكرار في هذه الجولة.
             if (result == ChunkResult.PERMANENT) {
                 Log.e(TAG, "خطأ دائم في الجزء " + chunkIndex + " — إيقاف المحاولات");
+                return false;
+            }
+
+            // ٤٠١: أوقف الجولة كلها فوراً، والصف يبقى 'pending' بلا خصم محاولة.
+            if (result == ChunkResult.AUTH) {
+                Log.e(TAG, "رفض المصادقة في الجزء " + chunkIndex + " — إيقاف الجولة وحفظ الصف");
                 return false;
             }
 
@@ -821,7 +864,7 @@ public class ChunkedUploadWorker extends Worker {
         return false;
     }
 
-    private enum ChunkResult { OK, TRANSIENT, PERMANENT }
+    private enum ChunkResult { OK, TRANSIENT, PERMANENT, AUTH }
 
     private ChunkResult uploadChunkData(String urlString, String token, String uploadId, int chunkIndex,
                                         int totalChunks, String fileName, String fileType,
@@ -888,6 +931,14 @@ public class ChunkedUploadWorker extends Worker {
                     String errorBody = responseBody != null ? responseBody : "";
                     Log.w(TAG, "خطأ عابر في الجزء: HTTP " + code + " — " + errorBody);
                     return ChunkResult.TRANSIENT;
+                }
+
+                // ٤٠١ = انتهت جلسة الجهاز على الخادم. الخلل في التوكن لا في
+                // الملف ولا في الجزء، فلا معنى لحرق رصيد محاولات الصف بسببه.
+                if (code == 401) {
+                    authRejected.set(true);
+                    Log.e(TAG, "انتهت صلاحية تسجيل الدخول (HTTP 401) — أُبقي الصف في الطابور");
+                    return ChunkResult.AUTH;
                 }
 
                 String errorBodyPermanent = responseBody != null ? responseBody : "";

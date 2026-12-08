@@ -1,0 +1,4 @@
+- Per-method async operations return `.ConfigureAwait(false)` to avoid capturing the calling context.
+- Constructor parameters are validated with `ArgumentNullException.ThrowIfNull` and option objects validate themselves via a `Validate()` method invoked at construction.
+- External errors are translated into domain exceptions carrying a string code (`SyncServiceException` / `LocalSyncException`) rather than leaking framework types across the IPC boundary.
+- Long-running background work (accept loop, polling) gates itself with `SemaphoreSlim` and disposes lifecycle fields inside `StopAsync` / `DisposeAsync` after awaiting their `await ...ConfigureAwait(false)`.

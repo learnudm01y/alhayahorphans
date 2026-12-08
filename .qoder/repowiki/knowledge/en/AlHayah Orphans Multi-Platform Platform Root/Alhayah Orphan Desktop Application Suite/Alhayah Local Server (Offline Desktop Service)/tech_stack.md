@@ -1,0 +1,1 @@
+.NET 10 Web SDK, ASP.NET Core 10 with Kestrel, EF Core 10 Sqlite provider, SQLitePCLRaw bundled with e_sqlcipher for column-level encryption, Microsoft.Extensions.Hosting.WindowsServices, SignalR for hub communications.

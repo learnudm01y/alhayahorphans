@@ -1,0 +1,1 @@
+Node.js and Python command-line utilities for face detection/verification/embedding, document image enhancement, and ONNX model inspection using face-api, OpenCV, and onnxruntime.

@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: lint_mutator_tooling
+title: Laravel Lint Mutator & Regression Probes
+scope:
+    - lint/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e398bcdc-c0fb-4f31-a870-db5ababab63f
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 57521449-735a-4d2c-979a-fdbf9454e7b4
+        title: Laravel Lint Mutator & Regression Probes
+    coding_conventions:
+        id: 036e4637-18bc-4728-96fb-502e2351799a
+        title: Laravel Lint Mutator & Regression Probes
+    overview:
+        id: ff777ae9-cc08-4b30-b72b-05526903c664
+        title: Laravel Lint Mutator & Regression Probes
+    tech_stack:
+        id: 53b091f6-afd9-432a-baf3-65d964bea6bb
+        title: Laravel Lint Mutator & Regression Probes
+    unique_setup_and_commands:
+        id: 98c6b9e6-d19d-4a1a-9d8b-e0023f46fb44
+        title: Laravel Lint Mutator & Regression Probes

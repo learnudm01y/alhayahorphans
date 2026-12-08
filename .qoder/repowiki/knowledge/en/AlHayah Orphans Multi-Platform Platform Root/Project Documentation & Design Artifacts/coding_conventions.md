@@ -1,0 +1,3 @@
+- Sync-related specifications are kept together under `docs/sync/` and coordinated through an `INDEX.md` table-of-contents entry.
+- Troubleshooting docs pair symptoms (e.g. HTTP 500 memory-exhausted) with concrete `php.ini` directives and Laravel rebuild steps.
+- Installation / setup notes include a Markdown table mapping each new file to its target path within the Laravel source tree.

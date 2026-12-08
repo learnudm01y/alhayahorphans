@@ -1,0 +1,1 @@
+Laravel Blade templating over the KeenThemes Metronic admin UI (Bootstrap 5 + Font Awesome + custom fonts such as Cairo/Iran Yekan); static Vite-managed builds referenced via `assets/manifest-*.json`; PWA support via `public/sw.js`; IndexedDB-based offline storage in front-end scripts (`file-storage-indexeddb.js`, `data-sync-manager.js`, `sync-service.js`).

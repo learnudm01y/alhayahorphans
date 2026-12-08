@@ -1,0 +1,1 @@
+Each mutator assumes it runs from the repository root because paths like `app/Support/...` and `vendor/autoload.php` are relative; execution is typically `php lint/es-mutateX.php` which auto-backups the target, applies the single-line mutation, runs the PHPUnit filter, and rewrites the result file.

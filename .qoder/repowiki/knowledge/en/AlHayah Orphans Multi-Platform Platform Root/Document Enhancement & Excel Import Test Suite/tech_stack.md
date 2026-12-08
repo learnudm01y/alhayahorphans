@@ -1,0 +1,1 @@
+PHPUnit for PHP tests; Node.js native `test`, `assert`, `fs/promises`, `http`, `vm` plus Puppeteer for browser integration; Python `unittest` using OpenCV, NumPy, Pillow, and PIL loaded lazily behind `DEPENDENCIES_AVAILABLE` so tests skip when image-processing libraries are absent.

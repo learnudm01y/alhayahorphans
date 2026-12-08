@@ -1,0 +1,6 @@
+- Cross-layer contracts are expressed as interfaces under `Services/Interfaces/` (e.g. `IDesktopIpcClient`, `ILocalAuthService`, `IConnectionSettingsService`) and resolved through constructor injection rather than direct instantiation.
+- All cross-process communication flows through the `IDesktopIpcClient` abstraction, with `FakeDesktopIpcClient` registered as its production binding in `App.ConfigureServices` for offline operation.
+- Domain services (e.g. `SponsorshipService`) guard read/write paths with permission checks against `ILocalAuthService.HasPermission` using shared `LocalPermissions` codes before delegating to the repository.
+- View models inherit `ViewModelBase` for property change support and expose UI commands through the shared `AsyncRelayCommand` / `RelayCommand` helpers rather than raw `ICommand` implementations.
+- Per-feature screens register their ViewModel, Service, and Repository together in `App.ConfigureServices` using `AddSingleton`/`AddTransient`, keeping DI composition centralized.
+- Persistence-facing state shapes use immutable C# records (e.g. `DesktopSettings`) with `init`-only properties instead of mutable classes.

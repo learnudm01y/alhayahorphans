@@ -1,0 +1,6 @@
+- DI is registered in `Program.cs` with explicit `AddSingleton` / `AddScoped` calls keyed by concrete types or interfaces such as `IDatabaseKeyProvider` / `IAttachmentKeyProvider` / `ILocalSyncNotifier`.
+- Configuration-driven settings are grouped into options classes (`LocalStorageOptions`, `LocalServerSecurityOptions`) read from `builder.Configuration` with sensible defaults and null-throws for required keys.
+- HTTP security is enforced in two layers: Kestrel enforces client certificates (`ClientCertificateMode.RequireCertificate`) and each request additionally rejects non-HTTPS requests returning 400 before reaching middleware.
+- Authorization uses named schemes (`DeviceAuthHandler.SchemeName`) combined with policy names in `DevicePolicies` and permission claims in `LocalPermissionNames`, applied through `[Authorize(Policy = ...)]` or the fallback policy.
+- EF entity persistence wraps changes in a manual `BeginTransaction` around `SaveChanges`/`SaveChangesAsync` when no ambient transaction exists, rolling back on any exception.
+- Response/request DTOs are defined as minimal `record` types annotated with `[JsonPropertyName(...)]` for camelCase JSON serialization of change-feed items.

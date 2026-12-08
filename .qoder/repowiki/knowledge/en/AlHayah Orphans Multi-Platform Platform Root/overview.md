@@ -1,0 +1,1 @@
+Root of the AlHayah Orphans system, wiring a Laravel backend, a Blade/Tailwind public frontend, four Android native clients via Capacitor, an offline WPF desktop app, and shared face/document processing scripts into one deployable platform.

@@ -1,0 +1,1 @@
+.NET `System.IO.Pipes.NamedPipeServerStream` with custom `PipeSecurity` ACLs on Windows; ASP.NET Core SignalR Client (`HubConnectionBuilder`) with automatic reconnect for the local-server hint channel; `System.Text.Json` with strict options (case-sensitive properties, no comments/trailing commas, depth 32).

@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: desktop_app/sync_service/ipc_realtime
+title: IPC Host & Local Realtime Coordination
+scope:
+    - DesktopApp/src/Alhayah.SyncService/Ipc/
+    - DesktopApp/src/Alhayah.SyncService/Realtime/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6c37a7a3-ff06-43d3-9c8a-14457af15eb8
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: e2e3aada-23b1-4370-9d23-593d4b3b6786
+        title: IPC Host & Local Realtime Coordination
+    coding_conventions:
+        id: 7df4fb3d-54bc-4545-8509-8a55cc758844
+        title: IPC Host & Local Realtime Coordination
+    overview:
+        id: 4e93ccdf-5d98-4f5a-9f34-e99b04c453f7
+        title: IPC Host & Local Realtime Coordination
+    tech_stack:
+        id: 1a003eb5-6342-4d9b-b3a4-b7ba4d9f289e
+        title: IPC Host & Local Realtime Coordination

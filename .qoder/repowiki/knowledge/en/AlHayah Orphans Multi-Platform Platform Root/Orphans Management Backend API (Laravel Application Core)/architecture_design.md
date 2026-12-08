@@ -1,0 +1,10 @@
+Monolithic Laravel application organized under `app/` using the conventional layers:
+- Routing: `routes/*.php` files split by audience — `api.php` (Sanctum-authenticated JSON endpoints, fast-search shortcuts), `auth.php`, `web.php`, `admin.php`, `desktop_v1.php` (desktop sync endpoints), `api_v4.php` (v4 mobile sync group), `exact_search_api.php`, plus auxiliary test routes. Each route file declares its own resource controllers.
+- HTTP layer (`app/Http/Controllers`): grouped into `Admin/` (admin dashboard CRUDs), `Api/` (public/mobile/desktop JSON, including `Desktop/V1/*` and `V4/*` versions), `Auth/`, `Roles/`, `Users/`, and top-level utility controllers. Controllers delegate business logic to services.
+- Services (`app/Services/`): thick service tier split into feature domains — `DesktopSync/` (attachment sync, change-log, conflict resolution, idempotency, credential handling), `V4/` (conflict detection, device handshake, idempotent upsert, audit log), and flat feature services (`SearchService`, `ScoutSearchService`, face matching/embedding, WhatsApp, SMS, export/streaming, Google Drive, duplicate detection, etc.).
+- Models (`app/Models/`) mapped to a large migration set in `database/migrations/`; seeders + factory live under `database/{factories,seeders}`.
+- Console commands (`app/Console/Commands/*`) for backups, civil-registry import/index, face scanning, cleanup jobs; kernel registered via `Kernel.php`.
+- Jobs (`app/Jobs/*`) queued through the queue config (`config/queue.php`) for exports, uploads, SMS, face scan, WhatsApp inbound.
+- Middleware in `app/Http/Middleware/*` provides auth/session guards (`rolebreeze`, `EnsureApiAdmin`, `DatabasePermissionCheck`, `LargeFileUploadMiddleware`, `SearchRateLimiter`).
+- Observers, Traits, Providers, Support utilities and View Components round out the app bootstrap (`bootstrap/app.php`, `config/app.php`).
+Dependency direction: routes → controllers → services → models/DAOs → DB; helpers are single-file global functions in `app/Helpers/`. No cross-layer cycles observed beyond the standard MVC flow.

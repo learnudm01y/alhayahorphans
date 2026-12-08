@@ -1,0 +1,6 @@
+- Wire-format types are declared as `sealed record` with `required init` properties and explicit `[JsonPropertyName("camelCase")]` attributes rather than relying on default serialization naming.
+- Enums serialized to JSON strings are decorated with `[JsonConverter(typeof(JsonStringEnumConverter<T>))]` so their casing is stable and readable across the wire.
+- Per-command APIs group a fixed set of string constants in a dedicated static class (e.g. `SyncServiceCommands`, `RepositoryCommands`) instead of embedding literal strings at call sites.
+- Payloads carry backward-compatible extras through an optional `Dictionary<string, JsonElement>? ExtensionData { get; init; }` field annotated with `[JsonExtensionData]`.
+- Command and permission strings follow a `<topic>.<action>` dot-separated convention (e.g. `sync.now`, `desktop.sync.now`, `repository.attachment.stage`).
+- `Domain/` contains pure value-type models with no references to `Ipc/`, while `Ipc/` files `using Alhayah.Contracts.Domain` — the package-level import direction is intentionally one-way.

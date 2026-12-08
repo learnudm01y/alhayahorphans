@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: desktop_app/local_data
+title: Windows Device-Local SQLite Store
+scope:
+    - DesktopApp/src/Alhayah.LocalData/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 8c8fa386-b8d8-45c6-ac8f-285bcb4a81b2
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 56d2f983-9a2e-4b80-a8d5-07b41ec2f8a3
+        title: Windows Device-Local SQLite Store
+    coding_conventions:
+        id: 1ea8e04c-fc8c-4d2c-ab58-cf43e9b918e1
+        title: Windows Device-Local SQLite Store
+    overview:
+        id: eff5ec12-b915-49eb-90a2-ceda9cb1c132
+        title: Windows Device-Local SQLite Store
+    tech_stack:
+        id: 91a7c7a4-eccc-4286-87dd-9d32d1035ade
+        title: Windows Device-Local SQLite Store
+    unique_setup_and_commands:
+        id: 21f03f05-a4f4-4abb-b211-86a4ba328920
+        title: Windows Device-Local SQLite Store

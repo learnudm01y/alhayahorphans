@@ -1,0 +1,1 @@
+Exposes the sync service via a Windows named-pipe IPC server and bridges it to SignalR for local-server real-time change hints that drive polling-based synchronization.

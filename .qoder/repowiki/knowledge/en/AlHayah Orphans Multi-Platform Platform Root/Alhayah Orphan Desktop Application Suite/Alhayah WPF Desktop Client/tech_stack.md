@@ -1,0 +1,1 @@
+WPF targeting `net10.0-windows` with `Microsoft.Extensions.DependencyInjection` 10.0.0 for DI; shared domain contract references come from `..\Alhayah.Contracts\Alhayah.Contracts.csproj`.

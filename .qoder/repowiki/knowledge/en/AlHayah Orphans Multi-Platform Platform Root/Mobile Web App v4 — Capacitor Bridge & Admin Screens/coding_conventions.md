@@ -1,0 +1,6 @@
+- Clients access configuration exclusively through `window.APP_CONFIG` with `APP_CONFIG.API_URL` defaulting to the hard-coded production URL.
+- Token retrieval goes through `localStorage.getItem('api_token') || localStorage.getItem('auth_token')` and is attached to requests as `Authorization: Bearer …`.
+- The Capacitor bridge is detected by reading `window.Capacitor.Plugins['JavaScriptBridgeV4']`; when absent the code falls back to direct `fetch` over `/mobile/v4/*`.
+- Async bridge calls return Promises constructed explicitly around the bridge method, handling both thenable and plain-return values.
+- Cacheable endpoints wrap their fetcher in a `withCache`/`localStorage` helper using a `CACHE_PREFIX + key` scheme and mark cached responses `{ offline: true }` on failure.
+- Domain objects use uniform CRUD signatures across the API surface (`createX(data)`, `updateX(id, data)`, `deleteX(id)`) mapped to REST paths under `/mobile/v4/...`.

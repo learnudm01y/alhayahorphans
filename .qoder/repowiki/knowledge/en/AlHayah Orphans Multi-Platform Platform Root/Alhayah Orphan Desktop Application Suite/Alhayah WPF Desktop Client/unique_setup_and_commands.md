@@ -1,0 +1,1 @@
+No custom build script — the project builds as a WPF executable via the default MSBuild SDK pipeline (`dotnet build` / `dotnet run` after restoring NuGet packages).

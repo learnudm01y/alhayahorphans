@@ -1,0 +1,1 @@
+Provides the Laravel server and local-server sync channel implementations together with their shared transport services — HTTP clients, certificate pinning, retries, conflict notification, and change-page appliers.

@@ -1,0 +1,1 @@
+C# 14 with minimal records, `System.Text.Json` (`required init` properties, `[JsonPropertyName]`, `[JsonExtensionData]`, `JsonStringEnumConverter`) serializing over named pipes; targets .NET 10.

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: desktop_app/sync_service
+title: Alhayah Desktop Sync Service Host
+scope:
+    - DesktopApp/src/Alhayah.SyncService/
+source_files: []
+depends_on: []
+related_to:
+    - path: desktop_app/local_data
+      reason: Local Data store mirrors the Sync Service's outbox/conflict metadata tables; sync_service consumes the encrypted SQLite database under device-local storage.
+kk_module_id: 56f731be-0d7b-4609-87b7-e7cf9048ad8f
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 4fff545b-203b-4792-85cb-2cc7f4e88186
+        title: Alhayah Desktop Sync Service Host
+    coding_conventions:
+        id: 6c6051ab-4755-47b7-92c8-ac5bca637e73
+        title: Alhayah Desktop Sync Service Host
+    overview:
+        id: d2e5eebb-c516-489a-99d6-40cf9d8d9e50
+        title: Alhayah Desktop Sync Service Host
+    tech_stack:
+        id: 5eb854ab-301a-4a7a-90cd-9fd5d3a97368
+        title: Alhayah Desktop Sync Service Host
+    unique_setup_and_commands:
+        id: 39178bcd-a8ef-4752-8f46-639f0df18ce8
+        title: Alhayah Desktop Sync Service Host

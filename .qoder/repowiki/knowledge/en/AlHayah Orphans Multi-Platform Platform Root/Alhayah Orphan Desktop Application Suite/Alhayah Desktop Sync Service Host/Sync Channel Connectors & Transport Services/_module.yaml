@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: desktop_app/sync_service/connectors
+title: Sync Channel Connectors & Transport Services
+scope:
+    - DesktopApp/src/Alhayah.SyncService/Connectors/
+    - DesktopApp/src/Alhayah.SyncService/Services/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 42146ca1-d6e9-4a56-ba6c-33d0cabda81c
+kk_cards:
+    architecture_design:
+        id: 35ad86fc-c8ab-49d7-9ee9-52c5162dd9db
+        title: Sync Channel Connectors & Transport Services
+    coding_conventions:
+        id: 4af2baee-9293-4c2b-be6a-ddae4ae1f2d4
+        title: Sync Channel Connectors & Transport Services
+    overview:
+        id: 692ad1c4-1410-4f6f-b39a-e570a60d2fed
+        title: Sync Channel Connectors & Transport Services
+    tech_stack:
+        id: 17037a77-fa1a-4be6-bae6-034ea5873368
+        title: Sync Channel Connectors & Transport Services

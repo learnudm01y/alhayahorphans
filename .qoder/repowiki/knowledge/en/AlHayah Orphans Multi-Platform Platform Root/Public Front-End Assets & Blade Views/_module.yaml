@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: public_assets
+title: Public Front-End Assets & Blade Views
+scope:
+    - public/
+    - resources/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 5c44dc24-ac6e-4a78-be42-b5b4142c5a23
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 2cc37ba4-0d10-4736-8998-405eb3eaa86c
+        title: Public Front-End Assets & Blade Views
+    coding_conventions:
+        id: 5901a747-b508-4da1-baf9-c2767fc48559
+        title: Public Front-End Assets & Blade Views
+    overview:
+        id: cf392f0c-76be-426d-a72c-054819a36f62
+        title: Public Front-End Assets & Blade Views
+    tech_stack:
+        id: 346ed0e1-43ac-4d25-abb2-9cbb55f9c83a
+        title: Public Front-End Assets & Blade Views
+    unique_setup_and_commands:
+        id: 2a70d071-9064-4e7f-ab22-a1d647e275ae
+        title: Public Front-End Assets & Blade Views

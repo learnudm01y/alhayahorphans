@@ -1,0 +1,33 @@
+schema_version: 1
+module_path: api_backend
+title: Orphans Management Backend API (Laravel Application Core)
+scope:
+    - app/
+    - config/
+    - database/
+    - routes/
+    - bootstrap/
+source_files: []
+depends_on: []
+related_to:
+    - path: desktop_app/local_server
+      reason: Local Server's HTTPS endpoints mirror the Laravel API entity models; sync connectors in sync_service reach api_backend over HTTPS.
+    - path: android_clients
+      reason: Android native shells (v1–v4) wrap the web front-end and call the same Laravel JSON/v4/mobile/desktop APIs exposed by api_backend.
+kk_module_id: 9b46ba2b-281f-46bc-8571-7b281bca56ae
+kk_cards:
+    architecture_design:
+        id: d13fd543-a499-4bbd-bc13-b61f359a779c
+        title: Orphans Management Backend API (Laravel Application Core)
+    coding_conventions:
+        id: b911796b-96ee-4999-99d2-c79c0f417255
+        title: Orphans Management Backend API (Laravel Application Core)
+    overview:
+        id: 21c297a7-198e-4ba0-9252-0d248163569d
+        title: Orphans Management Backend API (Laravel Application Core)
+    tech_stack:
+        id: bbf3f312-664d-44cf-883a-d1373ff37061
+        title: Orphans Management Backend API (Laravel Application Core)
+    unique_setup_and_commands:
+        id: 2de396c4-fb2e-480f-8eda-7118734969bd
+        title: Orphans Management Backend API (Laravel Application Core)

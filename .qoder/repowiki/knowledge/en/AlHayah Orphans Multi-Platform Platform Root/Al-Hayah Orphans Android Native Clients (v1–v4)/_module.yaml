@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: android_clients
+title: Al-Hayah Orphans Android Native Clients (v1–v4)
+scope:
+    - android/
+    - android-v2/
+    - android-v3/
+    - android-v4/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e35721a0-7dfd-4f11-82d0-4fdf4f2286af
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 7df8ee86-c776-4e2b-b787-52147bb571e7
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
+    coding_conventions:
+        id: 74095e74-2602-4945-a691-03064703280d
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
+    overview:
+        id: f7765b09-a099-4573-96f6-5666700c1e0c
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
+    tech_stack:
+        id: 038cdb8e-47bc-4943-a5b6-13f810de2722
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
+    unique_setup_and_commands:
+        id: 945ebf96-a2b7-49ee-96bf-28e5712805d8
+        title: Al-Hayah Orphans Android Native Clients (v1–v4)
