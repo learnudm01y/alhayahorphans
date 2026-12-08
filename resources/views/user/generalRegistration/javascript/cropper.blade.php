@@ -391,8 +391,10 @@ async function checkFaceOnCanvas(rawCanvas) {
       const candidates = dedupeFaces(sink);
       const significant = candidates.filter((d) => d.width / frameW >= FACE_CFG.significantFaceRelWidth);
 
-      if (significant.length > 1) {
-        return { valid: false, code: 'multi-face', detail: FACE_REASONS['multi-face'], faces: significant.length, ms: Date.now() - t0 };
+      // قرار المالك 2026-12-08: الصور متعددة الوجوه مقبولة، والفحص يخصّ الوجه الأكبر وحده.
+      // بلا هذا التثبيت، وجهٌ صغير في الخلفية بثقة أعلى يسرق الحكم ويُرفض بصيغة face-too-small.
+      if (significant.length) {
+        face = significant.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
       }
 
       const v = validateFaceGeometry(face, frameW, frameH);
@@ -418,6 +420,7 @@ async function checkFaceOnCanvas(rawCanvas) {
       return {
         valid: true,
         code: 'ok',
+        faces: significant.length,
         score: +face.score.toFixed(3),
         rotatedDeg: step.deg,
         rotatedCanvas: outCanvas,
@@ -1065,6 +1068,7 @@ window.showCropperModal = async function(file, callback) {
           stage: 'client',
           file_type: fileType,
           code: client.code,
+          faces: client.faces || 0,
           detail: client.detail,
           score: client.score || 0,
           rotated: client.rotatedDeg || 0,
