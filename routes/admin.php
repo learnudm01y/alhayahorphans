@@ -46,6 +46,7 @@ use App\Http\Controllers\AttachmentFaceScanController;
 use App\Http\Controllers\Admin\BackupController;
 use App\Http\Controllers\DuplicateFileController;
 use App\Http\Controllers\CivilRegistrySearchController;
+use App\Http\Controllers\Admin\PortalDiagnosticsController;
 use App\Http\Controllers\Admin\CivilRegistryController;
 use App\Http\Controllers\Admin\DeathsController;
 use App\Http\Controllers\Admin\SmsController;
@@ -891,4 +892,18 @@ Route::group(['prefix' => 'admin/backup', 'as' => 'admin.backup.'], function () 
     Route::get('/', [BackupController::class, 'index'])->name('index');
     Route::post('run', [BackupController::class, 'run'])->name('run');
     Route::get('status', [BackupController::class, 'status'])->name('status');
+});
+
+/* ============================================================
+ * تشخيص أخطاء البوابة /admin/portal-diagnostics — صلاحيات: admin.portal-diagnostics.*
+ * قراءة لوغات الإنتاج فقط: لا كتابة، لا إصلاح، لا حذف.
+ * ============================================================ */
+Route::prefix('admin/portal-diagnostics')->group(function () {
+    Route::get('/', [PortalDiagnosticsController::class, 'index'])
+        ->middleware(['auth', 'permission:عرض قسم التشخيص|أخطاء البوابة'])
+        ->name('admin.portal-diagnostics.index');
+
+    Route::get('export', [PortalDiagnosticsController::class, 'export'])
+        ->middleware(['auth', 'permission:عرض قسم التشخيص|أخطاء البوابة'])
+        ->name('admin.portal-diagnostics.export');
 });

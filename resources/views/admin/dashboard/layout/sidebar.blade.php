@@ -71,6 +71,8 @@
             'عرض قسم أدوات النظام',
             'اختبار سرعة الإنترنت',
             'OpenSpeedTest',
+            'عرض قسم التشخيص',
+            'أخطاء البوابة',
         ];
 
         $smsSectionPermissions = [
@@ -799,6 +801,16 @@
                             <i class="fas fa-rocket"></i>
                         </span>
                         <span class="menu-title"> OpenSpeedTest </span>
+                    </a>
+                </div>
+                @endcanany
+                @canany(['عرض قسم التشخيص', 'أخطاء البوابة'])
+                <div class="menu-item">
+                    <a class="menu-link" href="{{ route('admin.portal-diagnostics.index') }}">
+                        <span class="menu-bullet">
+                            <i class="fas fa-stethoscope"></i>
+                        </span>
+                        <span class="menu-title"> تشخيص أخطاء البوابة </span>
                     </a>
                 </div>
                 @endcanany

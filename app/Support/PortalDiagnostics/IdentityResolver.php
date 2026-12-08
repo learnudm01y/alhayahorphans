@@ -56,6 +56,13 @@ final class IdentityResolver
     {
         $this->fill('users', 'users', ['id', 'name', 'email'], 'id');
         $this->fill('sponsorships', 'sponsorships', ['id', 'identity_number', 'orphan_name'], 'id');
+        // هوية الكفالة هي المفتاح الوحيد في سياق كثير من السطور، فلولا هذا السطر
+        // لبقي fromData($sponsorship['identity_number']) بلا فهرس يرجع إليه.
+        foreach ($this->indexes['sponsorships'] as $sponsorship) {
+            if (is_scalar($sponsorship['identity_number'] ?? null)) {
+                $this->pending['data'][] = (string) $sponsorship['identity_number'];
+            }
+        }
         $this->fill('data', 'data', [
             'id', 'file_id_number', 'data_id_number', 'data_first_name', 'data_father_name',
             'data_grand_father_name', 'data_family_name',
@@ -92,6 +99,12 @@ final class IdentityResolver
                 $this->fromData($file, $row);
                 break;
             }
+        }
+
+        // رقم الملف في ⛔/💥 هو ما كتبه المستخدم وقد لا يوجد في `data`، فبلا هذا
+        // الربط يبقى عمود الاسم «—» لسطر يحمل هوية صحيحة.
+        if ($row['data_id'] === null && $row['identity'] !== null) {
+            $this->fromData($row['identity'], $row);
         }
 
         foreach (['userId', 'user_id'] as $key) {
@@ -135,6 +148,19 @@ final class IdentityResolver
         return preg_match('/^\d{9,10}$/', $text) === 1 ? $text : null;
     }
 
+    /**
+     * مفتاح الفهرسة الموحّد: الإنتاج يخزّن `data.file_id_number` نصًا بست خانات
+     * بأصفار بادئة بينما اللوغ قد يحمل الرقم مجرّدًا، و`data.data_id_number` عمود
+     * عددي بينما اللوغ يحمل نصًا. بلا هذا التوحيد لا يلتقي الطرفان ويبقى data_id فارغًا.
+     */
+    private function key($value): string
+    {
+        $text = trim((string) $value);
+        $stripped = ltrim($text, '0');
+
+        return $stripped === '' ? $text : $stripped;
+    }
+
     private function usable(string $value): bool
     {
         return strpos($value, '*') === false && strpos($value, 'محجوب') === false;
@@ -159,13 +185,34 @@ final class IdentityResolver
         }
 
         try {
-            foreach (DB::table($table)->whereIn($keyColumn, array_slice($keys, 0, 500))->get($selectable) as $row) {
+            foreach (DB::table($table)->whereIn($keyColumn, $this->variants($keys))->get($selectable) as $row) {
                 $values = (array) $row;
-                $this->indexes[$bucket][$values[$keyColumn]] = $values;
+                $this->indexes[$bucket][$this->key($values[$keyColumn])] = $values;
             }
         } catch (\Throwable $e) {
             // التشخيص لا يفشل الصفحة لأن جدولًا انهار
         }
+    }
+
+    /**
+     * القيم الخام ومعها مجرّدة الأصفار ومعها مبطّنة إلى ست خانات: الإنتاج يخزّن
+     * `data.file_id_number` نصًا بست خانات (قيس: 15116 صفًا بطول 6) بينما اللوغ
+     * قد يحمل الرقم مجرّدًا، والمقارنة النصية لا تساوي بينهما.
+     */
+    private function variants(array $keys): array
+    {
+        $out = [];
+        foreach ($keys as $key) {
+            $text = (string) $key;
+            $canonical = $this->key($text);
+            $out[] = $text;
+            $out[] = $canonical;
+            if (preg_match('/^\d{1,6}$/', $canonical) === 1) {
+                $out[] = str_pad($canonical, 6, '0', STR_PAD_LEFT);
+            }
+        }
+
+        return array_values(array_unique(array_slice($out, 0, 1500)));
     }
 
     /** ربط هوية اللوغ بأفراد `data` حين لا يكون رقم الملف مذكورًا. */
@@ -180,8 +227,8 @@ final class IdentityResolver
         }
 
         try {
-            foreach (DB::table('data')->whereIn('data_id_number', array_slice($identities, 0, 500))->get() as $row) {
-                $this->indexes['data'][$row->data_id_number] = (array) $row;
+            foreach (DB::table('data')->whereIn('data_id_number', $this->variants($identities))->get() as $row) {
+                $this->indexes['data'][$this->key($row->data_id_number)] = (array) $row;
             }
         } catch (\Throwable $e) {
             // تجاهل مقصود
@@ -190,8 +237,8 @@ final class IdentityResolver
 
     private function fromData($key, array &$row): void
     {
-        $key = trim((string) $key);
-        if ($key === '' || !isset($this->indexes['data'][$key])) {
+        $key = $this->key($key);
+        if (!isset($this->indexes['data'][$key])) {
             return;
         }
 
