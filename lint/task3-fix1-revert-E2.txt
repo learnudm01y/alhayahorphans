@@ -1,0 +1,6 @@
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #13                       
+FAILED  Tests\Feature\PortalDiagnosticsTest > uncatalogued error still surfaces with own code                        
+FAILED  Tests\Feature\PortalDiagnosticsTest > no catalog pattern is ill formed or matches everything                 
+نمط بفرع بديل فارغ يطابق كل شيء: #RCLONE_UPLOAD_FAILED|RCLONE_EXECUTION_ERROR|#
+FAILED  Tests\Feature\PortalDiagnosticsTest > a raw error line is not hijacked by a level pattern                    
+Tests:    4 failed, 41 passed (229 assertions)

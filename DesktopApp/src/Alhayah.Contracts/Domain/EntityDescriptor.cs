@@ -16,6 +16,37 @@ public static class EntityTypes
     public const string Orphan = "laravel.re_people";
     public const string Attachment = "laravel.attachments";
     public const string Sponsorship = "laravel.sponsorships";
+    public const string AidEntitlement = "AidEntitlement";
+
+    /// <summary>
+    /// The only canonical identifier format for rows that exist on this device and have no Laravel twin.
+    /// The "D" form is what Local Server change-feed snapshots carry, so every writer and reader must use it.
+    /// </summary>
+    public static string LocalCanonicalId(Guid clientUuid) => $"local:{clientUuid:D}";
+}
+
+/// <summary>
+/// Payload keys shared by the desktop editor that writes entitlements, the connector that turns a payload
+/// into a Local Server request, and the sponsorship projection that reads them back.
+/// </summary>
+public static class EntitlementPayload
+{
+    public const string FamilyFileIdNumber = "familyFileIdNumber";
+    public const string SponsorshipClientUuid = "sponsorshipClientUuid";
+    public const string Status = "status";
+    public const string Amount = "amount";
+    public const string Quantity = "quantity";
+    public const string CurrencyCode = "currencyCode";
+
+    public static string[] All { get; } =
+    [
+        FamilyFileIdNumber,
+        SponsorshipClientUuid,
+        Status,
+        Amount,
+        Quantity,
+        CurrencyCode
+    ];
 }
 
 public sealed record EntityDescriptor

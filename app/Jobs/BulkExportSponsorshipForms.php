@@ -509,12 +509,13 @@ class BulkExportSponsorshipForms implements ShouldQueue
                     } elseif (!isset($state['identities'][$identityNumber])) {
                         $personDir = null;
                         if ($this->exportAttachments) {
-                            // المجلد = الاسم + الهوية: بالاسم وحده كان التصادم يُولّد
-                            // «الاسم (2)» داخل التشغيل، وفي كل تشغيل لاحق تُصفَّر حالة
-                            // الأسماء (runId جديد) فيتبدّل الترقيم بين شخصين، فتتفرّع
-                            // ملفات أسرة واحدة بين مجلدين على درايڤ.
+                            // المجلد = {الاسم المُعرَّض}_{الهوية} من الدالة الوحيدة،
+                            // لا من عمود orphan_name الخام: الواجهة تعرض اسماً مبنيّاً
+                            // من re_people/dead_people، فالاسم الخام كان يفتح مجلداً
+                            // ثانياً لنفس الأسرة في كل مرة يرفع فيها التطبيق ملفاً.
+                            // وبمن دون الهوية يتصادم الأسماء المتكرّرة.
                             $personDir = $chunkDir . DIRECTORY_SEPARATOR
-                                . $this->personDirName($personName, $identityNumber);
+                                . \App\Support\DriveOrphanName::folderName($sponsorship);
                             if (!mkdir($personDir, 0775, true) && !is_dir($personDir)) {
                                 throw new \RuntimeException('تعذّر إنشاء مجلد مرفقات الشخص.');
                             }
@@ -625,9 +626,11 @@ class BulkExportSponsorshipForms implements ShouldQueue
             ]);
 
             // عملية rclone واحدة للدفعة مباشرة تحت {الجهة الداعمة}/
+            // الجهة الفارغة تصبح «غير محدد» لا «unnamed»: مجلد التصدير هو مجلد
+            // الرفع الحيّ، وأي اسم احتياطي مختلف يفتح بيتاً ثانياً للأسرة نفسها.
             $uploadResult = app(\App\Services\RcloneGoogleDriveService::class)->uploadTree(
                 $chunkDir,
-                $sponsor->sponsor_name,
+                trim((string) $sponsor->sponsor_name) ?: \App\Support\DriveOrphanName::FALLBACK_ORG,
                 null,
                 self::RCLONE_UPLOAD_TIMEOUT
             );
@@ -884,7 +887,7 @@ class BulkExportSponsorshipForms implements ShouldQueue
         // المقارنة بالـ checksum لأن محتوى التقرير يتغير بين تشغيل وآخر وقد يتطابق الحجم
         $result = app(\App\Services\RcloneGoogleDriveService::class)->uploadTree(
             $reportRoot,
-            $sponsor->sponsor_name,
+            trim((string) $sponsor->sponsor_name) ?: \App\Support\DriveOrphanName::FALLBACK_ORG,
             null,
             self::RCLONE_REPORT_TIMEOUT,
             [],
@@ -1074,19 +1077,6 @@ class BulkExportSponsorshipForms implements ShouldQueue
                 File::deleteDirectory($dir);
             }
         }
-    }
-
-    /**
-     * مجلد الشخص = الاسم + الهوية. الهوية «0» أو الفارغة مهملات لا تفرّق بين
-     * أشخاص، ولصقها بالاسم يوحي ترقيماً آلياً تشبيهاً بالعدّاد الذي كان هنا.
-     */
-    private function personDirName(string $personName, string $identityNumber): string
-    {
-        $identity = trim($identityNumber);
-        $name = trim($personName);
-
-        return $this->sanitizeExportName($name !== '' ? $name : 'unknown')
-            . ($identity !== '' && $identity !== '0' ? '_' . $this->sanitizeExportName($identity) : '');
     }
 
     private function sanitizeExportName(string $name): string

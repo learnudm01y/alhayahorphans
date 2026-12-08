@@ -1,0 +1,58 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.28s
+  ⨯ normalization collapses ids paths ips and sql                                                                0.06s
+  ✓ a pathological message is cut to the signature cap                                                           0.06s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.05s
+  ✓ a short crc32 still yields four hex digits                                                                   0.05s
+  ✓ paths and file names leave no volatile fragment                                                              0.06s
+  ✓ dates written inside a message do not split a signature                                                      0.05s
+  ✓ a marker with or without variation selector shares one code                                                  0.06s
+  ✓ collapsing a token never merges two different messages                                                       0.06s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.06s
+  ✓ a message that is only context leaves an empty signature                                                     0.06s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.07s
+  ✓ a bare clock time in a message still collapses                                                               0.06s
+  ✓ a json object inside a message keeps the text after it                                                       0.07s
+  ✓ a stable file name stays while an upload name folds                                                          0.08s
+  ✓ the path rules apply before file names are weighed                                                           0.12s
+  ✓ a url host is not folded into a path                                                                         0.08s
+  ✓ normalization is idempotent over every measured shape                                                        0.08s
+  ⨯ collapsing leaves no adjacent placeholders or double spaces                                                  0.07s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+  Failed asserting that 'عطل أثناء التسجيل العام في <path> و <n>.<n>.80.<n> و sqlstate[42s22]: column not found: <n> unknown column 'user_type' …' [UTF-8](length: 146) contains "<ip>" [ASCII](length: 4).
+
+  at tests\Feature\PortalDiagnosticsTest.php:201
+    197▕         $normalized = ErrorSignature::normalize($raw);
+    198▕
+    199▕         // النواشير نفسها لا غياب النص: حذف قاعدة IP يترك `<n>.<n>.80.<n>` بلا `<ip>`،
+    200▕         // وحذف قاعدة المسار يترك `laragon`، وحذف قاعدة الأرقام يترك `1054`.
+  ➜ 201▕         $this->assertStringContainsString('<ip>', $normalized);
+    202▕         $this->assertStringContainsString('<path>', $normalized);
+    203▕         $this->assertStringContainsString('<n>', $normalized);
+    204▕         $this->assertStringNotContainsString('162.158.80.178', $normalized);
+    205▕         $this->assertStringNotContainsString('laragon', $normalized);
+
+  1   tests\Feature\PortalDiagnosticsTest.php:201
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+  Failed asserting that 'رُفض من <n>.<n>.80.<n>.<n>.80.<n> ثلاث مرات' [UTF-8](length: 57) contains "<ip>" [ASCII](length: 4).
+
+  at tests\Feature\PortalDiagnosticsTest.php:444
+    440▕         $this->assertStringNotContainsString('<path> <path>', $job);
+    441▕         $this->assertStringContainsString('<path>', $job);
+    442▕         $this->assertSame(ErrorSignature::code($job), ErrorSignature::code($other));
+    443▕         $ips = ErrorSignature::normalize('رُفض من 162.158.80.178 162.158.80.179 ثلاث مرات');
+  ➜ 444▕         $this->assertStringContainsString('<ip>', $ips);
+    445▕         $this->assertStringNotContainsString('<ip> <ip>', $ips);
+    446▕         $this->assertStringNotContainsString('  ', $spaced);
+    447▕     }
+    448▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:444
+
+
+  Tests:    2 failed, 17 passed (75 assertions)
+  Duration: 1.81s

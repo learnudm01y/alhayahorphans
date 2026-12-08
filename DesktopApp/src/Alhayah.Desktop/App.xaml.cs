@@ -51,6 +51,9 @@ public partial class App : Application
         services.AddSingleton<SponsorshipRepository>();
         services.AddSingleton<ISponsorshipService, SponsorshipService>();
         services.AddSingleton<SponsorshipViewModel>();
+        services.AddSingleton<AidExpenseRepository>();
+        services.AddSingleton<IAidExpenseService, AidExpenseService>();
+        services.AddSingleton<AidExpenseViewModel>();
         services.AddTransient<ConnectionSettingsViewModel>();
         services.AddTransient<MainViewModel>();
         services.AddTransient<MainWindow>();

@@ -140,12 +140,14 @@
         function showDeceasedMother() {
             const toggleMotherButton = document.getElementById('toggleMotherInfo');
             const motherInfoSection = document.getElementById('motherInfoSection');
+            const openedFlag = document.getElementById('deceased_mother_section_opened');
             if (toggleMotherButton) {
                 toggleMotherButton.click();
             }
             // الزر قد يكون مربوطاً بعد اكتمال الكومة، فالإظهار المباشر ضمانة أخيرة
             if (motherInfoSection && motherInfoSection.style.display === 'none') {
                 motherInfoSection.style.display = 'block';
+                if (openedFlag) openedFlag.value = '1';
             }
         }
 

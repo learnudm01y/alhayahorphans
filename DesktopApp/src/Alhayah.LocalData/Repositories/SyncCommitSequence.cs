@@ -160,7 +160,10 @@ public static class SyncCommitSequence
 
     /// <summary>
     /// Re-establishes the base version of the immediate successor of an acknowledged operation from
-    /// the acknowledged server values. The durable local change log entry is never rewritten.
+    /// the acknowledged server values. The durable local change log entry is never rewritten, and the
+    /// successor keeps its attempt counter and last attempt timestamp: a rebase changes only which server
+    /// state the operation is written against, so the exponential backoff window of an operation that has
+    /// already failed stays in force instead of restarting and hot-looping against Laravel.
     /// </summary>
     public static async Task<bool> TryRebaseSuccessorAsync(
         LocalStoreDbContext context,
@@ -236,7 +239,6 @@ public static class SyncCommitSequence
         }
 
         successor.EnvelopeJson = JsonSerializer.Serialize(rebased);
-        successor.LastAttemptAtUtc = null;
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }

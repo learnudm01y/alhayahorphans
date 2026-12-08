@@ -4467,17 +4467,21 @@ class SponsorshipSyncController extends Controller
             $sponsorship = Sponsorship::find($personId)
                 ?: Sponsorship::where('identity_number', $personId)->first()
                 ?: Sponsorship::where('identity_number', $recordNumber)->first();
-            $sponsorName = $sponsorship ? ($sponsorship->sponsor_name ?: 'Unknown_Sponsor') : 'Unknown_Sponsor';
-            $orphanName = $sponsorship
-                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_Orphan')
-                : 'Unknown_Orphan';
+            // المجلد من الدالة الوحيدة {الاسم}_{الهوية}، واسم الملف يبقى بلا هوية.
+            // وحين لا كفالة إطلاقاً يبقى أثر الهوية بدل «Unknown_Orphan» الثابت
+            // الذي كان يدمج كل مرفوع مجهول في مجلد واحد.
+            $unknown = 'Unknown_' . trim((string) ($personId ?: $recordNumber));
+            $sponsorName = $sponsorship ? DriveOrphanName::orgName($sponsorship) : $unknown;
+            $orphanName = $sponsorship ? DriveOrphanName::resolve($sponsorship) : $unknown;
+            $orphanFolder = $sponsorship ? DriveOrphanName::folderName($sponsorship) : $unknown;
 
             \App\Jobs\UploadToGoogleDriveJob::dispatch(
                 $attachment->id,
                 $filePath, // e.g. "uploads/2026/07/filename.jpg"
                 $fileName,
                 $sponsorName,
-                $orphanName
+                $orphanName,
+                $orphanFolder
             );
 
             return response()->json([

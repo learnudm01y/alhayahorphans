@@ -1,0 +1,46 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.23s
+  ✓ normalization collapses ids paths ips and sql                                                                0.05s
+  ✓ a pathological message is cut to the signature cap                                                           0.05s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.07s
+  ⨯ a short crc32 still yields four hex digits                                                                   0.07s
+  ✓ paths and file names leave no volatile fragment                                                              0.05s
+  ✓ dates written inside a message do not split a signature                                                      0.05s
+  ✓ a marker with or without variation selector shares one code                                                  0.06s
+  ✓ collapsing a token never merges two different messages                                                       0.06s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.07s
+  ✓ a message that is only context leaves an empty signature                                                     0.06s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.08s
+  ✓ a bare clock time in a message still collapses                                                               0.06s
+  ✓ a json object inside a message keeps the text after it                                                       0.07s
+  ✓ a stable file name stays while an upload name folds                                                          0.06s
+  ✓ the path rules apply before file names are weighed                                                           0.08s
+  ✓ a url host is not folded into a path                                                                         0.06s
+  ✓ normalization is idempotent over every measured shape                                                        0.06s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.06s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a short crc32 still yields four hex digits
+  Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'E-04D6'
++'E-4D6'
+
+  at tests\Feature\PortalDiagnosticsTest.php:245
+    241▕     public function test_a_short_crc32_still_yields_four_hex_digits(): void
+    242▕     {
+    243▕         // قيس: crc32('seed-2718108') = 1238 ← `dechex` يعيد «4d6» بثلاث خانات، فبلا توسيع
+    244▕         // يسلم الرمز إلى الصفحة بكسر حدّها `E-[0-9A-F]{4}` الذي تُطبع به أرقام المتابعة.
+  ➜ 245▕         $this->assertSame('E-04D6', ErrorSignature::code('seed-2718108'));
+    246▕         $this->assertMatchesRegularExpression('/^E-[0-9A-F]{4}$/', ErrorSignature::code('seed-2718108'));
+    247▕     }
+    248▕
+    249▕     public function test_paths_and_file_names_leave_no_volatile_fragment(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:245
+
+
+  Tests:    1 failed, 18 passed (85 assertions)
+  Duration: 1.64s

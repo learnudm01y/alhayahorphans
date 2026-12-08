@@ -1,0 +1,15 @@
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #5       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #6       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #7       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #8       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #9       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #10      ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #11      ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #12      ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #13      ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #14      ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > uncatalogued error still surfaces with own code       ErrorException   
+FAILED  Tests\Feature\PortalDiagnosticsTest > no catalog pattern is ill formed or matches everything                 
+تحذير أثناء تصريف النمط: #تعذر إكمال رفع الملف#u|UPDATE_ATTACHMENT_CHUNK_FAILED
+FAILED  Tests\Feature\PortalDiagnosticsTest > a raw error line is not hijacked by a level pattern   ErrorException   
+Tests:    13 failed, 32 passed (158 assertions)

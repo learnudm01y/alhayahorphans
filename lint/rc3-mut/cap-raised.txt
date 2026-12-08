@@ -1,0 +1,234 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ continuation lines join their entry                                                                          0.38s
+  ✓ missing and undecodable files never throw                                                                    0.08s
+  ✓ readraw keeps nginx lines that group would drop                                                              0.08s
+  ✓ outside allowlist is denied                                                                                  0.08s
+  ✓ gz archives are tailed not headed                                                                            0.07s
+  ✓ an oversized message is capped                                                                               0.08s
+  ✓ an oversized context is not decoded                                                                          0.07s
+  ✓ tail budget never reads more than configured bytes                                                           0.10s
+  ✓ signature code is stable across days and numbers                                                             0.08s
+  ✓ normalization collapses ids paths ips and sql                                                                0.07s
+  ⨯ a pathological message is cut to the signature cap                                                           0.09s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.09s
+  ✓ a short crc32 still yields four hex digits                                                                   0.07s
+  ✓ paths and file names leave no volatile fragment                                                              0.07s
+  ✓ dates written inside a message do not split a signature                                                      0.07s
+  ✓ a marker with or without variation selector shares one code                                                  0.08s
+  ✓ collapsing a token never merges two different messages                                                       0.08s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.08s
+  ✓ a message that is only context leaves an empty signature                                                     0.07s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.09s
+  ✓ a bare clock time in a message still collapses                                                               0.07s
+  ✓ a json object inside a message keeps the text after it                                                       0.08s
+  ✓ a stable file name stays while an upload name folds                                                          0.08s
+  ✓ the path rules apply before file names are weighed                                                           0.09s
+  ✓ a url host is not folded into a path                                                                         0.15s
+  ✓ normalization is idempotent over every measured shape                                                        0.26s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.24s
+  ✓ real prod lines map to catalog with data set #0                                                              0.15s
+  ✓ real prod lines map to catalog with data set #1                                                              0.12s
+  ✓ real prod lines map to catalog with data set #2                                                              0.16s
+  ✓ real prod lines map to catalog with data set #3                                                              0.15s
+  ✓ real prod lines map to catalog with data set #4                                                              0.28s
+  ⨯ real prod lines map to catalog with data set #5                                                              0.25s
+  ⨯ real prod lines map to catalog with data set #6                                                              0.13s
+  ⨯ real prod lines map to catalog with data set #7                                                              0.10s
+  ⨯ real prod lines map to catalog with data set #8                                                              0.12s
+  ⨯ real prod lines map to catalog with data set #9                                                              0.15s
+  ⨯ real prod lines map to catalog with data set #10                                                             0.11s
+  ⨯ real prod lines map to catalog with data set #11                                                             0.13s
+  ⨯ real prod lines map to catalog with data set #12                                                             0.15s
+  ⨯ real prod lines map to catalog with data set #13                                                             0.15s
+  ⨯ uncatalogued error still surfaces with own code                                                              0.12s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+  Failed asserting that 200 is identical to 160.
+
+  at tests\Feature\PortalDiagnosticsTest.php:219
+    215▕         // فتتغيّر الحرفة الأخيرة وينفصل الرمز — التوقيع يجب أن يكون نقطة تثبيت (recheck-2 §N7).
+    216▕         $spaced = ErrorSignature::normalize(str_repeat('خطأ معروف ', 60));
+    217▕         $solid = ErrorSignature::normalize(str_repeat('خ', 200));
+    218▕
+  ➜ 219▕         $this->assertSame(160, mb_strlen($solid));
+    220▕         $this->assertLessThanOrEqual(160, mb_strlen($spaced));
+    221▕         $this->assertSame($spaced, ErrorSignature::normalize($spaced));
+    222▕         $this->assertSame(ErrorSignature::code($spaced), ErrorSignature::code(ErrorSignature::normalize($spaced)));
+    223▕     }
+
+  1   tests\Feature\PortalDiagnosticsTest.php:219
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #5       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #6       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #7       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #8       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #9       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #10      ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #11      ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #12      ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > real prod lines map to catalog with data set #13      ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:473
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > uncatalogued error still surfaces with own code       ErrorException
+  preg_match(): Unknown modifier '|'
+
+  at app\Support\PortalDiagnostics\ErrorCatalog.php:126
+    122▕      */
+    123▕     public static function describe(string $haystack, string $level, string $family): array
+    124▕     {
+    125▕         foreach (self::entries() as $entry) {
+  ➜ 126▕             if (preg_match($entry['pattern'], $haystack) === 1) {
+    127▕                 return $entry + ['known' => true];
+    128▕             }
+    129▕         }
+    130▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:483
+
+
+  Tests:    11 failed, 31 passed (129 assertions)
+  Duration: 5.60s

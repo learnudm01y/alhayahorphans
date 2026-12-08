@@ -1,0 +1,41 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.26s
+  ✓ normalization collapses ids paths ips and sql                                                                0.08s
+  ✓ a pathological message is cut to the signature cap                                                           0.09s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.10s
+  ✓ a short crc32 still yields four hex digits                                                                   0.13s
+  ✓ paths and file names leave no volatile fragment                                                              0.09s
+  ✓ dates written inside a message do not split a signature                                                      0.10s
+  ✓ a marker with or without variation selector shares one code                                                  0.17s
+  ✓ collapsing a token never merges two different messages                                                       0.12s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.10s
+  ✓ a message that is only context leaves an empty signature                                                     0.10s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.12s
+  ✓ a bare clock time in a message still collapses                                                               0.08s
+  ✓ a json object inside a message keeps the text after it                                                       0.09s
+  ✓ a stable file name stays while an upload name folds                                                          0.07s
+  ✓ the path rules apply before file names are weighed                                                           0.09s
+  ✓ a url host is not folded into a path                                                                         0.08s
+  ✓ normalization is idempotent over every measured shape                                                        0.07s
+  ⨯ collapsing leaves no adjacent placeholders or double spaces                                                  0.08s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+  Failed asserting that 'خطأ في الإرسال   حاول المستخدم' [UTF-8](length: 54) does not contain "  " [ASCII](length: 2).
+
+  at tests\Feature\PortalDiagnosticsTest.php:446
+    442▕         $this->assertSame(ErrorSignature::code($job), ErrorSignature::code($other));
+    443▕         $ips = ErrorSignature::normalize('رُفض من 162.158.80.178 162.158.80.179 ثلاث مرات');
+    444▕         $this->assertStringContainsString('<ip>', $ips);
+    445▕         $this->assertStringNotContainsString('<ip> <ip>', $ips);
+  ➜ 446▕         $this->assertStringNotContainsString('  ', $spaced);
+    447▕     }
+    448▕
+    449▕     /** عيّنات حرفية من لوغ الإنتاج بتاريخ 2026-12-06/07. */
+    450▕     public static function prodSamples(): array
+
+  1   tests\Feature\PortalDiagnosticsTest.php:446
+
+
+  Tests:    1 failed, 18 passed (86 assertions)
+  Duration: 2.33s

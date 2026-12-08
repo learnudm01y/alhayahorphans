@@ -1,0 +1,62 @@
+path-root-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment                        
+   FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed                     
+
+url-and-root-path-line:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment                        
+   FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed                     
+
+json-object-removal:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it                 
+
+json-tail-cut:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > signature code is stable across days and numbers      ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql         ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap    ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signa…  ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment       ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signa…  ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares…   ErrorException   
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messa…  ErrorException   
+
+iso-8601-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse                          
+
+partial-date-rule: no failure lines
+time-rule: no failure lines
+ip-rule: NO-OP (needle not found)
+uuid-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature                
+
+hash-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages                 
+
+digits-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql                          
+
+placeholder-merge: no failure lines
+connection-tail-rule:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql                          
+
+url-guard-removed:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a url host is not folded into a path                                   
+
+filename-always-folds:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds                    
+
+filename-never-folds:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment                        
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds                    
+
+marker-order:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code            
+
+code-padding-removed:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a short crc32 still yields four hex digits                             
+
+cap-rtrim-removed: LINT BROKEN (PHP Parse error:  Unclosed '{' on line 22 does not match ')' in app/Su)
+signature-cap-raised:
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap                     
+
+path-rule-after-filename: LINT BROKEN (PHP Parse error:  syntax error, unexpected token ";", expecting ")" in)
+restored: IDENTICAL

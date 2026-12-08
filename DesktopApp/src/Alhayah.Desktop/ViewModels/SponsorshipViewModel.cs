@@ -92,7 +92,7 @@ public sealed class SponsorshipViewModel : ViewModelBase
         await SetEditAsync(edit);
         _requiresReopen = false;
         DisplayState(edit.Original!.State);
-        FinancialText = (await _service.ReadFinancialsAsync(edit.ClientUuid)).Message;
+        await ApplyFinancialsAsync(edit.ClientUuid);
         StatusMessage = "أُعيد فتح الكفالة من مخزن الجهاز.";
     });
 
@@ -139,9 +139,32 @@ public sealed class SponsorshipViewModel : ViewModelBase
     {
         if (Edit is null) return;
         DisplayState(await _service.ReadStateAsync(Edit.ClientUuid));
-        FinancialText = (await _service.ReadFinancialsAsync(Edit.ClientUuid)).Message;
+        await ApplyFinancialsAsync(Edit.ClientUuid);
         StatusMessage = "تمت قراءة الحالة المحلية فقط؛ لم يُطلب اتصال بالخادم.";
     });
+
+    /// <summary>
+    /// Reads the stored entitlement amounts for the record that is open in the editor. A failed read may never
+    /// discard that editor or present itself as a zero balance: only a lost session clears state, and any other
+    /// failure is stated as unreadable so the operator does not treat the record as having no amounts.
+    /// </summary>
+    private async Task ApplyFinancialsAsync(Guid clientUuid)
+    {
+        try
+        {
+            FinancialText = (await _service.ReadFinancialsAsync(clientUuid)).Message;
+        }
+        catch (Exception exception) when (SponsorshipService.IsExpected(exception))
+        {
+            if (SponsorshipService.Code(exception) is "permission_denied" or "unauthorized")
+            {
+                ClearSensitiveState();
+                throw;
+            }
+
+            FinancialText = SponsorshipFinancialProjection.ReadFailure.Message;
+        }
+    }
 
     private async Task SetEditAsync(SponsorshipEdit edit)
     {

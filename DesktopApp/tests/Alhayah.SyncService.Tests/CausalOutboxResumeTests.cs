@@ -175,7 +175,7 @@ public sealed class CausalOutboxResumeTests
     }
 
     [Fact]
-    public async Task ConfirmAsync_ReleasesHeldPredecessorAndKeepsPostDecisionEditPending_ByDurableChangeId()
+    public async Task ConfirmAsync_ReplaysHeldPredecessorAndKeepsPostDecisionEditOrdered_ByDurableChangeId()
     {
         await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
         Guid entityUuid = Guid.NewGuid();
@@ -213,11 +213,14 @@ public sealed class CausalOutboxResumeTests
         }
 
         await using LocalStoreDbContext verification = harness.Store.CreateContext();
-        Assert.Equal("Sent", (await verification.OutboxOperations.SingleAsync(item => item.OperationId == createId)).Status);
+        OutboxOperation predecessor = await verification.OutboxOperations
+            .SingleAsync(item => item.OperationId == createId);
+        Assert.Equal(SyncCommitSequence.PendingStatus, predecessor.Status);
+        Assert.Null(predecessor.LastAttemptAtUtc);
         Assert.Equal("Pending", (await verification.OutboxOperations.SingleAsync(item => item.OperationId == patchId)).Status);
         Assert.Equal("Resolved", (await verification.SyncConflicts.SingleAsync()).Status);
         OutboxCommitSequence afterDecision = await SyncCommitSequence.LoadPendingAsync(verification, SourceId);
-        Assert.Equal([patchId], SyncCommitSequence.SelectSendable(afterDecision).Select(item => item.OperationId));
+        Assert.Equal([createId], SyncCommitSequence.SelectSendable(afterDecision).Select(item => item.OperationId));
     }
 
     [Fact]
@@ -337,9 +340,9 @@ public sealed class CausalOutboxResumeTests
         SyncEnvelope dependentCreate = JsonSerializer.Deserialize<SyncEnvelope>(
             (await ReadOutboxAsync(verification, dependentCreateId)).EnvelopeJson)!;
         Assert.Equal("canonical-target-9", dependentCreate.Entity.References[0].TargetCanonicalId);
-        Assert.Equal(
-            "Synthetic dependent",
-            dependentCreate.ExtensionData!.GetValue("desktopCreatePayloadSnapshot").GetProperty("displayName").GetString());
+        Assert.True(SyncRequestMetadata.TryReadObjectSnapshot(
+            dependentCreate.ExtensionData, SyncRequestMetadata.CreatePayloadSnapshot, out JsonElement dependentSnapshot));
+        Assert.Equal("Synthetic dependent", dependentSnapshot.GetProperty("displayName").GetString());
         SyncEnvelope dependentPatch = JsonSerializer.Deserialize<SyncEnvelope>(
             (await ReadOutboxAsync(verification, dependentPatchId)).EnvelopeJson)!;
         FieldPatch patch = Assert.Single(dependentPatch.Patches);
@@ -351,6 +354,137 @@ public sealed class CausalOutboxResumeTests
         Assert.Equal(2, unrelated.AttemptCount);
         Assert.Equal(Start, unrelated.LastAttemptAtUtc);
         Assert.Equal(dependentPatchJsonBefore, (await ReadOutboxAsync(verification, dependentPatchId)).EnvelopeJson);
+    }
+
+    [Fact]
+    public async Task ProcessorPass_WithDamagedCommittedBodies_HoldsOnlyThoseChains_AndKeepsHealthyChainsDraining()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        Guid damagedUuid = Guid.NewGuid();
+        Guid damagedCreateId = Guid.NewGuid();
+        Guid damagedPatchId = Guid.NewGuid();
+        Guid contradictoryUuid = Guid.NewGuid();
+        Guid contradictoryCreateId = Guid.NewGuid();
+        Guid healthyUuid = Guid.NewGuid();
+        Guid healthyCreateId = Guid.NewGuid();
+        Guid healthyPatchId = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, damagedCreateId, damagedUuid, Start);
+        await harness.SeedCreateAsync(SourceId, contradictoryCreateId, contradictoryUuid, Start);
+        await harness.SeedCreateAsync(SourceId, healthyCreateId, healthyUuid, Start);
+        string damagedRowVersion;
+        string healthyRowVersion;
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            damagedRowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == damagedUuid)).RowVersion!;
+            healthyRowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == healthyUuid)).RowVersion!;
+        }
+
+        await harness.SeedPatchAsync(damagedPatchId, damagedUuid, damagedRowVersion, Start);
+        await harness.SeedPatchAsync(healthyPatchId, healthyUuid, healthyRowVersion, Start);
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            // An unparseable body and a body that contradicts its own row are both unreadable: dispatching either
+            // would guess at the request. Each is parked on its own, so the round keeps draining the chains beside it.
+            OutboxOperation unparseable = await context.OutboxOperations
+                .SingleAsync(item => item.OperationId == damagedCreateId);
+            unparseable.EnvelopeJson = "{\"notAnEnvelope\":true}";
+            OutboxOperation contradictory = await context.OutboxOperations
+                .SingleAsync(item => item.OperationId == contradictoryCreateId);
+            SyncEnvelope other = JsonSerializer.Deserialize<SyncEnvelope>(contradictory.EnvelopeJson)!;
+            contradictory.EnvelopeJson = JsonSerializer.Serialize(other with { OperationId = Guid.NewGuid() });
+            await context.SaveChangesAsync();
+        }
+
+        Dictionary<Guid, string> committedHistory = await ReadChangeLogBodiesAsync(harness);
+        RecordingOutboxTransport transport = new();
+        ManualTimeProvider time = new(Start);
+        OutboxProcessor processor = CreateProcessor(harness, transport, time);
+        OutboxPassResult first = await processor.ProcessPendingAsync(CancellationToken.None);
+
+        Assert.Equal(1, first.SentCount);
+        Assert.Equal([healthyCreateId], transport.Attempts);
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            foreach (Guid parkedId in new[] { damagedCreateId, contradictoryCreateId })
+            {
+                OutboxOperation parked = await context.OutboxOperations.SingleAsync(item => item.OperationId == parkedId);
+                Assert.Equal(SyncCommitSequence.HeldStatus, parked.Status);
+                Assert.Equal(1, parked.AttemptCount);
+                Assert.Equal(Start, parked.LastAttemptAtUtc);
+            }
+
+            Assert.Equal(SyncCommitSequence.PendingStatus,
+                (await context.OutboxOperations.SingleAsync(item => item.OperationId == damagedPatchId)).Status);
+            Assert.Equal(
+                committedHistory,
+                (await context.LocalChangeLog.AsNoTracking().ToListAsync())
+                    .ToDictionary(item => item.OperationId, item => item.PayloadJson, StringComparer.Ordinal));
+        }
+
+        OutboxPassResult second = await processor.ProcessPendingAsync(CancellationToken.None);
+        Assert.Equal(1, second.SentCount);
+        Assert.Equal([healthyCreateId, healthyPatchId], transport.Attempts);
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        Assert.Equal(SyncCommitSequence.HeldStatus,
+            (await verification.OutboxOperations.SingleAsync(item => item.OperationId == damagedCreateId)).Status);
+        Assert.Equal(SyncCommitSequence.PendingStatus,
+            (await verification.OutboxOperations.SingleAsync(item => item.OperationId == damagedPatchId)).Status);
+        Assert.Equal("Sent", (await verification.OutboxOperations
+            .SingleAsync(item => item.OperationId == healthyPatchId)).Status);
+    }
+
+    [Fact]
+    public async Task ApplyPushResultsAsync_WithADamagedPendingSibling_ParksThatRowAndStillResolvesOtherReferences()
+    {
+        await using SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+        ClientIdentityMapStore store = new(harness.Store, new ManualTimeProvider(Start));
+        Guid targetUuid = Guid.NewGuid();
+        Guid targetOperationId = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, targetOperationId, targetUuid, Start);
+        Guid dependentUuid = Guid.NewGuid();
+        Guid dependentCreateId = Guid.NewGuid();
+        await SeedDependentCreateAsync(harness, dependentCreateId, dependentUuid, targetUuid);
+        Guid damagedUuid = Guid.NewGuid();
+        Guid damagedOperationId = Guid.NewGuid();
+        await harness.SeedCreateAsync(SourceId, damagedOperationId, damagedUuid, Start);
+        string damagedBody;
+        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        {
+            OutboxOperation damaged = await context.OutboxOperations
+                .SingleAsync(item => item.OperationId == damagedOperationId);
+            damaged.EnvelopeJson = "{\"notAnEnvelope\":true}";
+            damaged.AttemptCount = 3;
+            damaged.LastAttemptAtUtc = Start;
+            await context.SaveChangesAsync();
+            damagedBody = damaged.EnvelopeJson;
+        }
+
+        // The identity pass must not lose the resolution of readable chains because one row cannot be parsed, and it
+        // must not launder the damaged row into dispatch by pretending it was repaired.
+        await store.ApplyPushResultsAsync(
+            [Applied(targetOperationId, targetUuid, "canonical-target-9", "server-row-9", 9)],
+            CancellationToken.None);
+
+        await using LocalStoreDbContext verification = harness.Store.CreateContext();
+        SyncEnvelope dependent = JsonSerializer.Deserialize<SyncEnvelope>(
+            (await ReadOutboxAsync(verification, dependentCreateId)).EnvelopeJson)!;
+        Assert.Equal("canonical-target-9", dependent.Entity.References[0].TargetCanonicalId);
+        OutboxOperation parked = await verification.OutboxOperations
+            .SingleAsync(item => item.OperationId == damagedOperationId);
+        Assert.Equal(SyncCommitSequence.HeldStatus, parked.Status);
+        Assert.Equal(damagedBody, parked.EnvelopeJson, StringComparer.Ordinal);
+        Assert.Equal(3, parked.AttemptCount);
+        Assert.Equal(Start, parked.LastAttemptAtUtc);
+        OutboxCommitSequence sendable = await SyncCommitSequence.LoadPendingAsync(verification, SourceId);
+        Assert.DoesNotContain(damagedOperationId, SyncCommitSequence.SelectSendable(sendable)
+            .Select(item => item.OperationId));
+    }
+
+    private static async Task<Dictionary<Guid, string>> ReadChangeLogBodiesAsync(SynchronizationTestHarness harness)
+    {
+        await using LocalStoreDbContext context = harness.Store.CreateContext();
+        return (await context.LocalChangeLog.AsNoTracking().ToListAsync())
+            .ToDictionary(item => item.OperationId, item => item.PayloadJson, StringComparer.Ordinal);
     }
 
     private static async Task AssertChangeIdsAsync(LocalStoreDbContext context, Guid[] operationIdsInCommitOrder)

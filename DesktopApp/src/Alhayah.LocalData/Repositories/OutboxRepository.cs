@@ -1,25 +1,16 @@
 using Alhayah.LocalData.Data;
-using Microsoft.EntityFrameworkCore;
 
 namespace Alhayah.LocalData.Repositories;
 
+/// <summary>
+/// Writes outbox rows for a committed unit of work. Reading pending work is deliberately absent: the durable
+/// change log joined through <see cref="SyncCommitSequence"/> is the only ordering and causality source, and a
+/// second pending read here would be free to disagree with it about sequence, source scope and rows that have no
+/// change-log entry.
+/// </summary>
 public sealed class OutboxRepository(LocalStoreDbContext context)
 {
     private readonly LocalStoreDbContext _context = context ?? throw new ArgumentNullException(nameof(context));
-
-    public async Task<IReadOnlyList<OutboxOperation>> GetPendingAsync(CancellationToken cancellationToken = default)
-    {
-        OutboxOperation[] operations = await (
-            from operation in _context.OutboxOperations
-            join change in _context.LocalChangeLog on operation.OperationId equals change.OperationId into matched
-            from change in matched.DefaultIfEmpty()
-            where operation.Status == "Pending"
-            orderby change == null ? 1 : 0, change.ChangeId, operation.CreatedAtUtc, operation.OperationId
-            select operation)
-            .ToArrayAsync(cancellationToken)
-            .ConfigureAwait(false);
-        return operations;
-    }
 
     internal void Add(OutboxOperation operation) => _context.OutboxOperations.Add(operation);
 }

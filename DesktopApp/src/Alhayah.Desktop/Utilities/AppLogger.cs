@@ -27,7 +27,12 @@ public enum AppLogEvent
     SponsorshipSaved,
     SponsorshipRejected,
     SponsorshipStateUnavailable,
-    SponsorshipAuditUnavailable
+    SponsorshipAuditUnavailable,
+    AidExpenseRead,
+    AidExpenseSaved,
+    AidExpenseRejected,
+    AidExpenseStateUnavailable,
+    AidExpenseAuditUnavailable
 }
 
 public interface IAppLogger

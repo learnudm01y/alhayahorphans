@@ -9,7 +9,8 @@ public enum AppSection
     ConnectionSettings,
     ConflictReview,
     Registration,
-    Sponsorship
+    Sponsorship,
+    AidExpense
 }
 
 public sealed class MainViewModel : ViewModelBase
@@ -24,14 +25,17 @@ public sealed class MainViewModel : ViewModelBase
         ConnectionSettingsViewModel connectionSettings,
         ConflictReviewViewModel conflictReview,
         RegistrationViewModel registration,
-        SponsorshipViewModel sponsorship)
+        SponsorshipViewModel sponsorship,
+        AidExpenseViewModel aidExpense)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         ConnectionSettings = connectionSettings ?? throw new ArgumentNullException(nameof(connectionSettings));
         ConflictReview = conflictReview ?? throw new ArgumentNullException(nameof(conflictReview));
         Registration = registration ?? throw new ArgumentNullException(nameof(registration));
         Sponsorship = sponsorship ?? throw new ArgumentNullException(nameof(sponsorship));
+        AidExpense = aidExpense ?? throw new ArgumentNullException(nameof(aidExpense));
         NavigateToSponsorshipCommand = new AsyncRelayCommand(NavigateToSponsorshipAsync);
+        NavigateToAidExpenseCommand = new AsyncRelayCommand(NavigateToAidExpenseAsync);
         conflictReview.ConflictDetected += (_, _) =>
         {
             SelectedSection = AppSection.ConflictReview;
@@ -59,6 +63,7 @@ public sealed class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsConflictReviewSelected));
             OnPropertyChanged(nameof(IsRegistrationSelected));
             OnPropertyChanged(nameof(IsSponsorshipSelected));
+            OnPropertyChanged(nameof(IsAidExpenseSelected));
         }
     }
 
@@ -82,6 +87,18 @@ public sealed class MainViewModel : ViewModelBase
     {
         SelectedSection = AppSection.Sponsorship;
         await Sponsorship.LoadAsync();
+    }
+
+    public AidExpenseViewModel AidExpense { get; }
+
+    public bool IsAidExpenseSelected => SelectedSection == AppSection.AidExpense;
+
+    public AsyncRelayCommand NavigateToAidExpenseCommand { get; }
+
+    private async Task NavigateToAidExpenseAsync()
+    {
+        SelectedSection = AppSection.AidExpense;
+        await AidExpense.LoadAsync();
     }
 
     public bool IsConflictReviewSelected => SelectedSection == AppSection.ConflictReview;

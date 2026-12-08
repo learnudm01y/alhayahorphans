@@ -23,6 +23,7 @@ public sealed class LaravelConnectorTests
 {
     private const string SourceId = "laravel:synthetic-a";
     private const string Token = "synthetic-device-token-that-must-not-leak";
+    private const string ServerConflictUuid = "6a5f4d3c-2b11-4e0f-9d77-8a6c3b51e420";
 
     [Fact]
     public async Task HealthCapabilitiesAndConnectionCheck_UseDesktopV1AndReportEveryStage()
@@ -178,7 +179,7 @@ public sealed class LaravelConnectorTests
         Guid operationId = Guid.NewGuid();
         Guid clientUuid = Guid.NewGuid();
         await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse(
-            $"{{\"results\":[{{\"operationId\":\"{operationId}\",\"status\":\"conflict\",\"clientUuid\":\"{clientUuid}\",\"canonicalId\":\"canonical-42\",\"conflict\":{{\"type\":\"VersionMismatch\"}}}}],\"retentionWarnings\":[],\"server_time\":\"2026-11-25T10:00:00Z\"}}"));
+            $"{{\"results\":[{{\"operationId\":\"{operationId}\",\"status\":\"conflict\",\"clientUuid\":\"{clientUuid}\",\"canonicalId\":\"canonical-42\",\"conflict\":{{\"conflictUuid\":\"{ServerConflictUuid}\",\"type\":\"VersionMismatch\"}}}}],\"retentionWarnings\":[],\"server_time\":\"2026-11-25T10:00:00Z\"}}"));
         SyncEnvelope envelope = SynchronizationTestHarness.CreateEnvelope(SourceId, operationId, clientUuid) with
         {
             OperationType = SyncOperationType.Update,
@@ -271,6 +272,39 @@ public sealed class LaravelConnectorTests
     }
 
     [Fact]
+    public async Task PushBatchAsync_WhenChainPredecessorHasNoChangeLogRow_DoesNotSubmitTheSuccessor()
+    {
+        Guid createId = Guid.NewGuid();
+        Guid patchId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ =>
+            JsonResponse("{\"results\":[]}"));
+        await fixture.Harness.SeedCreateAsync(SourceId, createId, clientUuid);
+        string rowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
+        await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        SyncEnvelope successor = await DurableEnvelopeAsync(fixture, patchId);
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            LocalChangeLogEntry orphaned = await context.LocalChangeLog
+                .SingleAsync(item => item.OperationId == createId, CancellationToken.None);
+            context.LocalChangeLog.Remove(orphaned);
+            await context.SaveChangesAsync(CancellationToken.None);
+        }
+
+        LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([successor], CancellationToken.None);
+
+        Assert.Equal(patchId, Assert.Single(result.PendingOperationIds));
+        Assert.Empty(result.Results);
+        Assert.Empty(fixture.Handler.Requests);
+        Assert.Equal("Pending", await OutboxStatusAsync(fixture, patchId));
+    }
+
+    [Fact]
     public async Task PushBatchAsync_DuplicateAppliedAckDoesNotReReleaseASentCreateOrRegressItsSuccessor()
     {
         Guid createId = Guid.NewGuid();
@@ -307,6 +341,149 @@ public sealed class LaravelConnectorTests
         Assert.Equal("newer-local-row", verified.RowVersion);
         Assert.Equal("99", verified.BaseVersion);
         Assert.Equal("Sent", (await ReadOutboxOperationAsync(fixture, createId)).Status);
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_WhenTheAcknowledgementCommitCrashes_LeavesNoPartialIdentityOrOutboxState()
+    {
+        Guid createId = Guid.NewGuid();
+        Guid patchId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        CommitCrashInterceptor crash = new();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(
+            _ => JsonResponse(PushResultJson(createId, clientUuid)),
+            crash);
+        await fixture.Harness.SeedCreateAsync(SourceId, createId, clientUuid);
+        string rowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
+        await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        SyncEnvelope createEnvelope = await DurableEnvelopeAsync(fixture, createId);
+        string successorJsonBeforeAck = (await ReadOutboxOperationAsync(fixture, patchId)).EnvelopeJson;
+        crash.ArmBeforeCommit();
+
+        await Assert.ThrowsAsync<IOException>(() => fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None));
+
+        await using (LocalStoreDbContext partial = fixture.Harness.Store.CreateContext())
+        {
+            OutboxOperation acknowledged = await partial.OutboxOperations.SingleAsync(item => item.OperationId == createId);
+            Assert.Equal("Pending", acknowledged.Status);
+            Assert.Equal(0, acknowledged.AttemptCount);
+            Assert.Null(acknowledged.LastAttemptAtUtc);
+            Assert.Null((await partial.ClientIdentityMap.SingleAsync(item => item.ClientUuid == clientUuid)).CanonicalId);
+            CachedEntity cached = await partial.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
+            Assert.Null(cached.CanonicalId);
+            Assert.Equal(rowVersion, cached.RowVersion);
+            Assert.Equal(
+                successorJsonBeforeAck,
+                (await partial.OutboxOperations.SingleAsync(item => item.OperationId == patchId)).EnvelopeJson);
+        }
+
+        await fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None);
+
+        Assert.Equal("Sent", await OutboxStatusAsync(fixture, createId));
+        await using LocalStoreDbContext recovered = fixture.Harness.Store.CreateContext();
+        Assert.Equal(
+            $"canonical-{clientUuid:N}",
+            (await recovered.ClientIdentityMap.SingleAsync(item => item.ClientUuid == clientUuid)).CanonicalId);
+        Assert.NotEqual(successorJsonBeforeAck, (await recovered.OutboxOperations.SingleAsync(item => item.OperationId == patchId)).EnvelopeJson);
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_WhenTheSameAppliedAckIsReplayed_ChangesNeitherOutboxNorIdentityState()
+    {
+        Guid createId = Guid.NewGuid();
+        Guid patchId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ =>
+            JsonResponse(PushResultJson(createId, clientUuid)));
+        await fixture.Harness.SeedCreateAsync(SourceId, createId, clientUuid);
+        string rowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            rowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
+        await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        SyncEnvelope createEnvelope = await DurableEnvelopeAsync(fixture, createId);
+        await fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None);
+        OutboxOperation firstAck = await ReadOutboxOperationAsync(fixture, createId);
+        OutboxOperation successorAfterFirstAck = await ReadOutboxOperationAsync(fixture, patchId);
+        string identityAfterFirstAck = await DurableIdentityStateAsync(fixture, clientUuid);
+
+        LaravelPushBatchResult replay = await fixture.Connector.PushBatchAsync([createEnvelope], CancellationToken.None);
+
+        Assert.Equal("applied", Assert.Single(replay.Results).Status);
+        Assert.Empty(replay.PendingOperationIds);
+        OutboxOperation replayed = await ReadOutboxOperationAsync(fixture, createId);
+        Assert.Equal("Sent", replayed.Status);
+        Assert.Equal(firstAck.AttemptCount, replayed.AttemptCount);
+        Assert.Equal(firstAck.LastAttemptAtUtc, replayed.LastAttemptAtUtc);
+        OutboxOperation successorAfterReplay = await ReadOutboxOperationAsync(fixture, patchId);
+        Assert.Equal(successorAfterFirstAck.EnvelopeJson, successorAfterReplay.EnvelopeJson);
+        Assert.Equal(successorAfterFirstAck.LastAttemptAtUtc, successorAfterReplay.LastAttemptAtUtc);
+        Assert.Equal(identityAfterFirstAck, await DurableIdentityStateAsync(fixture, clientUuid));
+        Assert.Equal(2, fixture.Handler.Requests.Count(request =>
+            request.PathAndQuery.EndsWith("sync/push", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_WhenLaravelReportsAConflict_KeepsTheCommittedRequestBodyByteIdentical()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ =>
+            JsonResponse(ConflictResultJson(operationId, clientUuid)));
+        await fixture.Harness.SeedCreateAsync(SourceId, operationId, clientUuid);
+        SyncEnvelope envelope = await DurableEnvelopeAsync(fixture, operationId);
+        OutboxOperation beforeConflict = await ReadOutboxOperationAsync(fixture, operationId);
+
+        LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([envelope], CancellationToken.None);
+
+        Assert.Equal("conflict", Assert.Single(result.Results).Status);
+        Assert.Equal(operationId, Assert.Single(result.PendingOperationIds));
+        OutboxOperation afterConflict = await ReadOutboxOperationAsync(fixture, operationId);
+        Assert.Equal(beforeConflict.EnvelopeJson, afterConflict.EnvelopeJson);
+        Assert.Equal("Pending", afterConflict.Status);
+        Assert.DoesNotContain(SyncRequestMetadata.ServerConflict, afterConflict.EnvelopeJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(ServerConflictUuid, afterConflict.EnvelopeJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyncRequestMetadata.ConflictSnapshot, afterConflict.EnvelopeJson, StringComparison.Ordinal);
+        await using LocalStoreDbContext verification = fixture.Harness.Store.CreateContext();
+        Assert.False(await verification.SyncConflicts.AnyAsync(item => item.ClientUuid == clientUuid, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_WhenLaravelOmitsTheConflictIdentifier_FailsAsAnInvalidResponseWithoutWriting()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse(
+            $"{{\"results\":[{{\"operationId\":\"{operationId}\",\"status\":\"conflict\",\"clientUuid\":\"{clientUuid}\",\"canonicalId\":\"canonical-{clientUuid:N}\",\"conflict\":{{\"type\":\"VersionMismatch\"}}}}],\"retentionWarnings\":[],\"server_time\":\"2026-11-25T10:00:00Z\"}}"));
+        await fixture.Harness.SeedCreateAsync(SourceId, operationId, clientUuid);
+        SyncEnvelope envelope = await DurableEnvelopeAsync(fixture, operationId);
+        OutboxOperation beforeFailure = await ReadOutboxOperationAsync(fixture, operationId);
+
+        LaravelSyncException failure = await Assert.ThrowsAsync<LaravelSyncException>(() =>
+            fixture.Connector.PushBatchAsync([envelope], CancellationToken.None));
+
+        Assert.Equal("invalid_response", failure.ErrorCode);
+        OutboxOperation afterFailure = await ReadOutboxOperationAsync(fixture, operationId);
+        Assert.Equal(beforeFailure.EnvelopeJson, afterFailure.EnvelopeJson);
+        Assert.Equal("Pending", afterFailure.Status);
+    }
+
+    private static async Task<string> DurableIdentityStateAsync(ConnectorFixture fixture, Guid clientUuid)
+    {
+        await using LocalStoreDbContext context = fixture.Harness.Store.CreateContext();
+        ClientIdentityMappingEntity mapping = await context.ClientIdentityMap
+            .AsNoTracking()
+            .SingleAsync(item => item.ClientUuid == clientUuid);
+        CachedEntity cached = await context.CachedEntities.AsNoTracking()
+            .SingleAsync(item => item.ClientUuid == clientUuid);
+        return string.Join('|', mapping.CanonicalId, cached.CanonicalId, cached.RowVersion, cached.BaseVersion);
     }
 
     [Fact]
@@ -605,6 +782,9 @@ public sealed class LaravelConnectorTests
     private static string PushResultJson(Guid operationId, Guid clientUuid) =>
         $"{{\"results\":[{{\"operationId\":\"{operationId}\",\"status\":\"applied\",\"clientUuid\":\"{clientUuid}\",\"canonicalId\":\"canonical-{clientUuid:N}\",\"rowVersion\":\"server-row-1\",\"baseVersion\":1,\"conflict\":null}}],\"retentionWarnings\":[],\"server_time\":\"2026-11-25T10:00:00Z\"}}";
 
+    private static string ConflictResultJson(Guid operationId, Guid clientUuid) =>
+        $"{{\"results\":[{{\"operationId\":\"{operationId}\",\"status\":\"conflict\",\"clientUuid\":\"{clientUuid}\",\"canonicalId\":\"canonical-{clientUuid:N}\",\"rowVersion\":null,\"baseVersion\":null,\"conflict\":{{\"conflictUuid\":\"{ServerConflictUuid}\",\"type\":\"VersionMismatch\"}}}}],\"retentionWarnings\":[],\"server_time\":\"2026-11-25T10:00:00Z\"}}";
+
     private static string AttachmentStatusJson(
         Guid attachmentUuid,
         Guid operationId,
@@ -646,9 +826,10 @@ public sealed class LaravelConnectorTests
         public CursorStore Cursors { get; }
 
         public static async Task<ConnectorFixture> CreateAsync(
-            Func<RecordedRequest, HttpResponseMessage> responder)
+            Func<RecordedRequest, HttpResponseMessage> responder,
+            CommitCrashInterceptor? commitInterceptor = null)
         {
-            SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync();
+            SynchronizationTestHarness harness = await SynchronizationTestHarness.CreateAsync(commitInterceptor);
             RecordingHttpMessageHandler handler = new(responder);
             FakeSecretStore secrets = new();
             secrets.SetUtf8(SecretTargets.LaravelDeviceToken(SourceId), Token);

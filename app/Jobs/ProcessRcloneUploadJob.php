@@ -50,7 +50,11 @@ class ProcessRcloneUploadJob implements ShouldQueue
         public bool $keepLocalFile = false,
         // اسم صاحب الوثيقة فعلياً (المعيل/المتوفى/فرد الأسرة). وسيط أخير اختياري
         // حتى تبقى المهام المُسلسلة القديمة بثمانية وسائط صالحة للتفكيك.
-        public ?string $ownerName = null
+        public ?string $ownerName = null,
+        // قطاع مجلد المكفول الموحَّد {الاسم}_{الهوية}. يبقى وسيطاً منفصلاً عن
+        // $orphanName لأن هذا يدخل اسم الملف أيضاً عبر driveOwnerName()، فلو حمل
+        // الهوية لتكررت في اسم النسخة (اسم_هوية_رقم_هوية_…).
+        public ?string $orphanFolder = null
     ) {
         $this->remoteBaseName = $this->driveAttachmentBaseName();
     }
@@ -110,7 +114,8 @@ class ProcessRcloneUploadJob implements ShouldQueue
             $result = $rcloneService->uploadFile(
                 $this->finalPath,
                 $this->associationName,
-                $this->orphanName,
+                // ?? لا ?: : المهام المُسلسلة قبل هذا التغيير لا تحمل الخاصية أصلاً.
+                $this->orphanFolder ?? $this->orphanName,
                 $this->remoteBaseName ??= $this->driveAttachmentBaseName(),
                 $this->extension,
                 1

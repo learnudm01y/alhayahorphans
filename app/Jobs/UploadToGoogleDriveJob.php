@@ -32,19 +32,23 @@ class UploadToGoogleDriveJob implements ShouldQueue
     public $fileName;
     public $sponsorName;
     public $orphanName;
+    // قطاع مجلد المكفول {الاسم}_{الهوية}. فارغ في المهام المُسلسلة القديمة،
+    // فيرجع المسار لاسم المكفول وحده كما كان.
+    public $orphanFolder;
 
     /**
      * Create a new job instance.
      *
      * @return void
      */
-    public function __construct($attachmentId, $localFilePath, $fileName, $sponsorName, $orphanName)
+    public function __construct($attachmentId, $localFilePath, $fileName, $sponsorName, $orphanName, $orphanFolder = null)
     {
         $this->attachmentId = $attachmentId;
         $this->localFilePath = $localFilePath;
         $this->fileName = $fileName;
         $this->sponsorName = $sponsorName;
         $this->orphanName = $orphanName;
+        $this->orphanFolder = $orphanFolder;
     }
 
     /**
@@ -68,7 +72,8 @@ class UploadToGoogleDriveJob implements ShouldQueue
             // مثال: 'أيتام الحياة/اسم الكافل/اسم اليتيم' أو حسب التنظيم المتبع
             $sponsor = $this->sponsorName ?: 'Unknown_Sponsor';
             $orphan = $this->orphanName ?: 'Unknown_Orphan';
-            $driveFolderPath = "{$sponsor}/{$orphan}";
+            $orphanDir = $this->orphanFolder ?: $orphan;
+            $driveFolderPath = "{$sponsor}/{$orphanDir}";
 
             Log::info("📂 Target Drive Path: {$driveFolderPath}");
 

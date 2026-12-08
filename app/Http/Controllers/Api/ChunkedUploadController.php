@@ -301,10 +301,17 @@ class ChunkedUploadController extends Controller
                 ->where('sponsorships.id', $sponsorshipId)
                 ->first();
 
-            $associationName = $sponsorship ? ($sponsorship->sponsor_name ?? 'General') : 'General';
-            $orphanName = $sponsorship
-                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_' . $sponsorshipId)
+            // مجلد درايڤ الموحَّد: {الجهة}/{اسم المكفول}_{هويته}. صف الكفالة قد
+            // يكون محذوفاً (X-Sponsorship-Id لا يُتحقق من وجوده)، وهناك يبقى أثر
+            // الرقم وحده بدل دمج مرفوعات مجهولة في مجلد واحد.
+            $orphanFolder = $sponsorship
+                ? DriveOrphanName::folderName($sponsorship)
                 : 'Unknown_' . $sponsorshipId;
+            $associationName = $sponsorship
+                ? DriveOrphanName::orgName($sponsorship)
+                : 'Unknown_' . $sponsorshipId;
+            // اسم الملف بلا هوية: DriveAttachmentName يضيفها عموداً مستقلاً.
+            $orphanName = $sponsorship ? DriveOrphanName::resolve($sponsorship) : $orphanFolder;
             
             $fileSize = filesize($finalPath);
 
@@ -366,7 +373,10 @@ class ChunkedUploadController extends Controller
                             $associationName,
                             $orphanName,
                             $documentTypeName,
-                            $extension
+                            $extension,
+                            false,
+                            null,
+                            $orphanFolder
                         );
                     }
 
@@ -427,7 +437,10 @@ class ChunkedUploadController extends Controller
                 $associationName,
                 $orphanName,
                 $documentTypeName,
-                $extension
+                $extension,
+                false,
+                null,
+                $orphanFolder
             );
 
             $payload = [
@@ -589,10 +602,13 @@ class ChunkedUploadController extends Controller
                 ->where('sponsorships.id', $upload->entity_id)
                 ->first();
 
-            $associationName = $sponsorship ? ($sponsorship->sponsor_name ?? 'General') : 'General';
-            $orphanName = $sponsorship
-                ? (DriveOrphanName::resolve($sponsorship) ?: 'Unknown_' . $upload->entity_id)
+            $orphanFolder = $sponsorship
+                ? DriveOrphanName::folderName($sponsorship)
                 : 'Unknown_' . $upload->entity_id;
+            $associationName = $sponsorship
+                ? DriveOrphanName::orgName($sponsorship)
+                : 'Unknown_' . $upload->entity_id;
+            $orphanName = $sponsorship ? DriveOrphanName::resolve($sponsorship) : $orphanFolder;
             
             $extension = pathinfo($fileName, PATHINFO_EXTENSION);
             $documentTypeName = pathinfo($fileName, PATHINFO_FILENAME);
@@ -604,7 +620,10 @@ class ChunkedUploadController extends Controller
                 $associationName,
                 $orphanName,
                 $documentTypeName,
-                $extension
+                $extension,
+                false,
+                null,
+                $orphanFolder
             );
 
             return response()->json(['success' => true, 'message' => 'Rclone background job re-dispatched.']);

@@ -27,6 +27,26 @@ public sealed class LocalServerSyncConnector : ISyncChannel
     private const string RequestPathExtensionName = SyncRequestMetadata.LocalRequestPath;
     private const string RequestBodyExtensionName = SyncRequestMetadata.LocalRequestBody;
     private static readonly string[] StageNames = ["DNS", "TCP", "TLS", "Auth", "Compatibility"];
+
+    /// <summary>
+    /// Refusals that belong to one row rather than to the link. Each of them keeps its row Pending, so only that
+    /// row's own chain stays blocked and the rest of the batch is still dispatched: a reference gains its canonical
+    /// id once the create it waits for is acknowledged, and an operation the contract does not expose is reported by
+    /// the same honest queued status the operator already reads. A failure of the shared link is deliberately absent
+    /// from this list because it ends the round for every row, with each row kept Pending for the next round.
+    /// </summary>
+    private static readonly string[] PerRowPushErrorCodes =
+    [
+        "unsupported_operation",
+        "unresolved_reference",
+        "payload_missing",
+        "invalid_request",
+        "operation_rejected",
+        "outbox_missing",
+        "source_mismatch",
+        "device_mismatch",
+        "version_missing"
+    ];
     private readonly ILocalHttpClientFactory _clientFactory;
     private readonly LocalConnectorOptions _options;
     private readonly ISyncServiceStore _store;
@@ -400,8 +420,18 @@ public sealed class LocalServerSyncConnector : ISyncChannel
 
             foreach (OutboxOperation row in operations)
             {
-                SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(row.EnvelopeJson)
-                    ?? throw new JsonException("A pending Local Server outbox envelope is empty.");
+                SyncEnvelope? envelope = ReadDispatchEnvelope(row);
+                if (envelope is null)
+                {
+                    // A row whose committed envelope cannot be read, or whose identity contradicts its own row,
+                    // is held on its own. Its chain stops here; the remaining chains of this pass are still
+                    // dispatched and no record content reaches the log.
+                    await HoldOperationAsync(row.OperationId, "unreadable_envelope", cancellationToken)
+                        .ConfigureAwait(false);
+                    pending = true;
+                    continue;
+                }
+
                 try
                 {
                     LocalOperationResult result = await PushAsync(envelope, cancellationToken).ConfigureAwait(false);
@@ -411,11 +441,21 @@ public sealed class LocalServerSyncConnector : ISyncChannel
                     }
                     else
                     {
+                        if (result.Status == LocalOperationStatus.Conflict)
+                        {
+                            await HoldOperationAsync(row.OperationId, "server_conflict", cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+
                         pending = true;
                     }
                 }
-                catch (LocalSyncException exception) when (exception.ErrorCode == "unsupported_operation")
+                catch (LocalSyncException exception) when (PerRowPushErrorCodes.Contains(exception.ErrorCode))
                 {
+                    // The refusal is about this row, so the row is left exactly as it is: Pending, with its
+                    // committed body and its untouched attempt counters. Only its own chain stays behind it, and
+                    // every other chain of this batch is still dispatched.
+                    LogRefusedOperation(exception.ErrorCode);
                     pending = true;
                 }
             }
@@ -426,6 +466,65 @@ public sealed class LocalServerSyncConnector : ISyncChannel
             }
         }
     }
+
+    /// <summary>
+    /// Reads the committed envelope of a row that is about to be dispatched. An unreadable body, an empty
+    /// document, or an envelope that names a different operation, source, entity type, or client UUID than its
+    /// own row is reported as unreadable so the caller isolates that single chain instead of failing the round.
+    /// </summary>
+    private static SyncEnvelope? ReadDispatchEnvelope(OutboxOperation row)
+    {
+        SyncEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<SyncEnvelope>(row.EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        if (envelope is null || envelope.OperationId != row.OperationId ||
+            !string.Equals(envelope.SourceId.Value, row.SourceId, StringComparison.Ordinal) ||
+            !string.Equals(envelope.Entity.EntityType, row.EntityType, StringComparison.Ordinal) ||
+            envelope.Entity.ClientUuid != row.ClientUuid)
+        {
+            return null;
+        }
+
+        return envelope;
+    }
+
+    private async Task HoldOperationAsync(Guid operationId, string reason, CancellationToken cancellationToken)
+    {
+        await using LocalStoreDbContext context = _store.CreateContext();
+        OutboxOperation? operation = await context.OutboxOperations.SingleOrDefaultAsync(
+            item => item.OperationId == operationId && item.SourceId == SourceId && item.Status == "Pending",
+            cancellationToken).ConfigureAwait(false);
+        if (operation is null)
+        {
+            return;
+        }
+
+        operation.Status = "Held";
+        operation.AttemptCount++;
+        operation.LastAttemptAtUtc = _timeProvider.GetUtcNow();
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        _logger.LogWarning(
+            new EventId(29303),
+            "A Local Server outbox operation was held for review; reason={Reason}. No record content was logged.",
+            reason);
+    }
+
+    /// <summary>
+    /// Reports a per-row refusal. Nothing is written, because the row was never sent and the local store may still
+    /// catch up to it: an attempt counter would claim the server saw a request it did not, and a Held status would
+    /// ask a manager for a decision on a conflict that was never recorded.
+    /// </summary>
+    private void LogRefusedOperation(string reason) => _logger.LogInformation(
+        new EventId(29304),
+        "A Local Server outbox operation was refused on its own row and stays pending; reason={Reason}. No record content was logged.",
+        reason);
 
     private async Task AcknowledgeCompletedAsync(Guid operationId, CancellationToken cancellationToken)
     {
@@ -540,7 +639,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         string path = envelope.Entity.EntityType switch
         {
             "AidOperation" => BuildAidRequest(request, payload),
-            "AidEntitlement" => BuildEntitlementRequest(request, payload),
+            EntityTypes.AidEntitlement => BuildEntitlementRequest(request, payload),
             "Expense" => BuildExpenseRequest(request, payload),
             "Voucher" => BuildVoucherIssueRequest(request, payload),
             "VoucherRedemption" => BuildVoucherRedemptionRequest(request, payload, envelope),
@@ -549,6 +648,10 @@ public sealed class LocalServerSyncConnector : ISyncChannel
                 "The Local Server contract does not expose this entity operation.")
         };
         string json = request.ToJsonString();
+        // This is the one write that freezes a request: the composed path and body are stored with the row before
+        // the first send, and every later round reads them back unchanged (ReadRequestSnapshot), so a retry cannot
+        // quietly become a different request built from a newer cache. Nothing already sent is rewritten here, and
+        // conflict data never enters this body — it lives in its own SyncConflict and resolution rows.
         JsonObject envelopeNode = JsonNode.Parse(operation.EnvelopeJson) as JsonObject
             ?? throw new JsonException("A Local Server outbox envelope must be a JSON object.");
         envelopeNode[RequestPathExtensionName] = path;
@@ -600,7 +703,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
 
     private static string BuildEntitlementRequest(JsonObject request, JsonElement payload)
     {
-        request["familyFileIdNumber"] = RequiredULong(payload, "familyFileIdNumber");
+        request[EntitlementPayload.FamilyFileIdNumber] = RequiredULong(payload, EntitlementPayload.FamilyFileIdNumber);
         request["familyMemberClientUuid"] = OptionalGuid(payload, "familyMemberClientUuid");
         request["beneficiaryIdentityNumberSnapshot"] = RequiredString(payload, "beneficiaryIdentityNumberSnapshot");
         request["beneficiaryFullNameSnapshot"] = RequiredString(payload, "beneficiaryFullNameSnapshot");
@@ -609,11 +712,11 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         request["aidItemId"] = OptionalGuid(payload, "aidItemId");
         request["donorOrganizationId"] = RequiredGuid(payload, "donorOrganizationId");
         request["supplierId"] = OptionalGuid(payload, "supplierId");
-        request["sponsorshipClientUuid"] = OptionalGuid(payload, "sponsorshipClientUuid");
-        request["amount"] = OptionalDecimal(payload, "amount");
-        request["quantity"] = OptionalDecimal(payload, "quantity");
-        request["currencyCode"] = OptionalString(payload, "currencyCode");
-        request["status"] = RequiredString(payload, "status");
+        request[EntitlementPayload.SponsorshipClientUuid] = OptionalGuid(payload, EntitlementPayload.SponsorshipClientUuid);
+        request[EntitlementPayload.Amount] = OptionalDecimal(payload, EntitlementPayload.Amount);
+        request[EntitlementPayload.Quantity] = OptionalDecimal(payload, EntitlementPayload.Quantity);
+        request[EntitlementPayload.CurrencyCode] = OptionalString(payload, EntitlementPayload.CurrencyCode);
+        request[EntitlementPayload.Status] = RequiredString(payload, EntitlementPayload.Status);
         request["eligibleAt"] = RequiredDate(payload, "eligibleAt");
         request["notes"] = OptionalString(payload, "notes");
         return "local/operations/entitlements";
@@ -970,17 +1073,23 @@ public sealed class LocalServerSyncConnector : ISyncChannel
         }
     }
 
+    /// <summary>
+    /// Prepares the identity part of a request the Local Server will act on. A canonical id that is absent is
+    /// completed from the client uuid, and one the durable envelope already carries is replaced by that same
+    /// single spelling, so the wire never sees two forms of one identity. A reference keeps a canonical id from
+    /// another source untouched because only local targets are spelled this way.
+    /// </summary>
     private static SyncEnvelope NormalizeLocalIdentity(SyncEnvelope envelope)
     {
         EntityDescriptor entity = envelope.Entity with
         {
-            CanonicalId = envelope.Entity.CanonicalId ?? LocalCanonicalId(envelope.Entity.ClientUuid),
+            CanonicalId = EntityTypes.LocalCanonicalId(envelope.Entity.ClientUuid),
             References = envelope.Entity.References.Select(reference => reference with
             {
                 TargetCanonicalId = reference.TargetCanonicalId ??
                     (IsLocalEntityType(reference.TargetEntityType) &&
                         reference.TargetClientUuid is Guid targetUuid && targetUuid != Guid.Empty
-                        ? LocalCanonicalId(targetUuid)
+                        ? EntityTypes.LocalCanonicalId(targetUuid)
                         : null)
             }).ToList()
         };
@@ -988,14 +1097,12 @@ public sealed class LocalServerSyncConnector : ISyncChannel
     }
 
     private static bool IsLocalEntityType(string entityType) => entityType is
-        "AidOperation" or "AidEntitlement" or "Expense" or "Voucher" or "VoucherRedemption";
-
-    private static string LocalCanonicalId(Guid clientUuid) => $"local:{clientUuid:D}";
+        "AidOperation" or EntityTypes.AidEntitlement or "Expense" or "Voucher" or "VoucherRedemption";
 
     private static RemoteChange ToRemoteChange(LocalChangeFeedItem change)
     {
         bool deleted = change.OperationType == SyncOperationType.Delete;
-        string canonicalId = LocalCanonicalId(change.EntityId);
+        string canonicalId = EntityTypes.LocalCanonicalId(change.EntityId);
         return new RemoteChange
         {
             ChangeId = change.ChangeLogId,

@@ -115,6 +115,7 @@
             // دالة إظهار قسم الأم المتوفية
             function showMotherSection() {
                 if (isMotherSectionVisible) return;
+                document.getElementById('deceased_mother_section_opened').value = '1';
                 motherInfoSection.style.display = 'block';
                 motherInfoSection.style.opacity = '0';
                 motherInfoSection.style.transform = 'translateY(-20px)';
@@ -132,6 +133,7 @@
             // دالة إخفاء قسم الأم المتوفية
             function hideMotherSection() {
                 if (!isMotherSectionVisible) return;
+                document.getElementById('deceased_mother_section_opened').value = '0';
                 motherInfoSection.style.transition = 'all 0.3s ease';
                 motherInfoSection.style.opacity = '0';
                 motherInfoSection.style.transform = 'translateY(-20px)';

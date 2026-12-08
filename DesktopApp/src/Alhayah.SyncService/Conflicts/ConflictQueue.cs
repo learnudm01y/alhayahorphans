@@ -62,7 +62,7 @@ public sealed record ConflictSnapshot
 
 public sealed record ServerConflictMetadata
 {
-    public const string ExtensionName = "desktopServerConflict";
+    public const string ExtensionName = SyncRequestMetadata.ServerConflict;
 
     [JsonPropertyName("conflictUuid")]
     public required string ConflictUuid { get; init; }
@@ -70,7 +70,7 @@ public sealed record ServerConflictMetadata
 
 public sealed record ConflictResolutionDispatch
 {
-    public const string ExtensionName = "desktopConflictResolution";
+    public const string ExtensionName = SyncRequestMetadata.ConflictResolutionDispatch;
 
     [JsonPropertyName("conflictId")]
     public required Guid ConflictId { get; init; }
@@ -171,7 +171,7 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             Patches = request.Patches,
             ExtensionData = new Dictionary<string, JsonElement>
             {
-                ["desktopConflictSnapshot"] = JsonSerializer.SerializeToElement(snapshot)
+                [SyncRequestMetadata.ConflictSnapshot] = JsonSerializer.SerializeToElement(snapshot)
             }
         };
         SyncConflict created = new()
@@ -279,7 +279,19 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 .SingleOrDefaultAsync(item => item.OperationId == request.ResolutionOperationId.Value, cancellationToken);
             if (repeated is not null)
             {
-                ConflictResolutionDispatch dispatch = ReadDispatch(repeated);
+                ConflictResolutionDispatch? repeatedDispatch = TryReadDispatch(repeated);
+                if (repeatedDispatch is null)
+                {
+                    return new ConflictResolutionResponse
+                    {
+                        ConflictId = request.ConflictId,
+                        Status = "Unavailable",
+                        ResolutionOperationId = repeated.OperationId,
+                        ConflictVersion = 0
+                    };
+                }
+
+                ConflictResolutionDispatch dispatch = repeatedDispatch;
                 string repeatedDecision = request.Decision.Trim().ToLowerInvariant();
                 string[] repeatedFields = request.SelectedFields.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 string[] storedFields = dispatch.SelectedFields.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -292,12 +304,13 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 }
 
                 SyncConflict repeatedConflict = await context.SyncConflicts.SingleAsync(item => item.Id == request.ConflictId, cancellationToken);
+                TryReadSnapshot(repeatedConflict, out ConflictSnapshot? stored);
                 return new ConflictResolutionResponse
                 {
                     ConflictId = request.ConflictId,
-                    Status = repeated.Status == "Rejected" ? "Rejected" : repeatedConflict.Status,
+                    Status = repeated.Status == "Rejected" ? "Rejected" : stored is null ? "Unavailable" : repeatedConflict.Status,
                     ResolutionOperationId = repeated.OperationId,
-                    ConflictVersion = ReadSnapshot(repeatedConflict).ConflictVersion
+                    ConflictVersion = stored?.ConflictVersion ?? 0
                 };
             }
         }
@@ -319,7 +332,20 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
                 throw new InvalidOperationException("The conflict is not awaiting a decision.");
             }
 
-            ConflictSnapshot snapshot = ReadSnapshot(conflict);
+            if (!TryReadSnapshot(conflict, out ConflictSnapshot? snapshot) || snapshot is null)
+            {
+                // The review row itself cannot be read, so no decision may be taken on it and nothing is
+                // written. The damaged row stays in place for a review window, and no part of its content is
+                // returned to the caller or logged, because a snapshot carries record field values.
+                return new ConflictResolutionResponse
+                {
+                    ConflictId = conflict.Id,
+                    Status = "Unavailable",
+                    ResolutionOperationId = null,
+                    ConflictVersion = 0
+                };
+            }
+
             if (snapshot.ConflictVersion != request.ExpectedConflictVersion)
             {
                 throw new DbUpdateConcurrencyException("The conflict version is stale.");
@@ -490,6 +516,11 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>
+    /// Applies the server acknowledgement of a conflict decision. The status bookkeeping stays here; the
+    /// chain release is delegated to ReleaseHeldChain so the durable change sequence is the only causality
+    /// source and no held row can be rewritten into an acknowledgement the server never gave.
+    /// </summary>
     public async Task<bool> ConfirmAsync(
         LocalStoreDbContext context,
         Guid operationId,
@@ -499,12 +530,20 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         ArgumentNullException.ThrowIfNull(context);
         OutboxOperation? operation = await context.OutboxOperations
             .SingleOrDefaultAsync(item => item.OperationId == operationId, cancellationToken);
-        if (operation is null || operation.Status != "Sent" || operation.OperationType != "ConflictResolution")
+        if (operation is null || operation.Status != SyncCommitSequence.SentStatus ||
+            operation.OperationType != SyncCommitSequence.ConflictResolutionOperationType)
         {
             return false;
         }
 
-        ConflictResolutionDispatch dispatch = ReadDispatch(operation);
+        ConflictResolutionDispatch? dispatch = TryReadDispatch(operation);
+        if (dispatch is null)
+        {
+            // The resolution row cannot state which decision it carries, so no chain may be released from it.
+            // Refusing here leaves the acknowledgement of the other operations intact and keeps this chain held.
+            return false;
+        }
+
         SyncConflict? conflict = await context.SyncConflicts
             .SingleOrDefaultAsync(item => item.Id == dispatch.ConflictId, cancellationToken);
         if (conflict is null || conflict.Status != "PendingResolution")
@@ -512,54 +551,78 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             return false;
         }
 
-        ConflictSnapshot snapshot = ReadSnapshot(conflict);
-        SyncEnvelope resolutionEnvelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-            ?? throw new JsonException("The conflict resolution envelope is empty.");
+        bool snapshotReadable = TryReadSnapshot(conflict, out ConflictSnapshot? snapshot) && snapshot is not null;
         List<OutboxOperation> heldOperations = await context.OutboxOperations
             .Where(item => item.SourceId == conflict.SourceId && item.EntityType == conflict.EntityType &&
-                item.ClientUuid == conflict.ClientUuid && item.Status == "Held")
-            .ToListAsync(cancellationToken);
-        Guid[] orderedOperationIds = [.. heldOperations.Select(item => item.OperationId), operationId];
+                item.ClientUuid == conflict.ClientUuid && item.Status == SyncCommitSequence.HeldStatus)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        Guid[] chainOperationIds = [.. heldOperations.Select(item => item.OperationId), operationId];
         Dictionary<Guid, long> changeIds = await SyncCommitSequence.LoadChangeIdsAsync(
-            context, orderedOperationIds, cancellationToken).ConfigureAwait(false);
-        long? decisionChangeId = changeIds.TryGetValue(operationId, out long resolutionChangeId)
-            ? resolutionChangeId
-            : null;
-        foreach (OutboxOperation heldOperation in heldOperations)
+            context, chainOperationIds, cancellationToken).ConfigureAwait(false);
+        if (!changeIds.TryGetValue(operationId, out long decisionChangeId))
         {
-            bool coveredByDecision = decisionChangeId is not null
-                ? changeIds.TryGetValue(heldOperation.OperationId, out long heldChangeId) &&
-                    heldChangeId <= decisionChangeId.Value
-                : heldOperation.CreatedAtUtc <= resolutionEnvelope.OccurredAtUtc;
-            if (coveredByDecision)
-            {
-                heldOperation.Status = "Sent";
-                heldOperation.LastAttemptAtUtc = confirmedAtUtc;
-            }
-            else
-            {
-                heldOperation.Status = "Pending";
-            }
+            throw new InvalidOperationException(
+                "The confirmed decision has no durable change log row, so the held chain cannot be released without a change sequence.");
         }
+
+        ReleaseHeldChain(heldOperations, changeIds, decisionChangeId, dispatch.Resolution);
 
         conflict.Status = "Resolved";
         conflict.ResolvedAtUtc = confirmedAtUtc;
-        conflict.EnvelopeJson = JsonSerializer.Serialize(new SyncEnvelope
+        if (snapshotReadable && snapshot is not null)
         {
-            OperationId = conflict.OperationId,
-            SourceId = new SyncSourceId(conflict.SourceId),
-            DeviceId = "remote",
-            Entity = new EntityDescriptor { EntityType = conflict.EntityType, ClientUuid = conflict.ClientUuid, References = [] },
-            OperationType = SyncOperationType.Update,
-            OccurredAtUtc = conflict.CreatedAtUtc,
-            Patches = snapshot.Patches,
-            ExtensionData = new Dictionary<string, JsonElement>
+            conflict.EnvelopeJson = JsonSerializer.Serialize(new SyncEnvelope
             {
-                ["desktopConflictSnapshot"] = JsonSerializer.SerializeToElement(snapshot with { ConflictVersion = snapshot.ConflictVersion + 1 })
-            }
-        });
+                OperationId = conflict.OperationId,
+                SourceId = new SyncSourceId(conflict.SourceId),
+                DeviceId = "remote",
+                Entity = new EntityDescriptor { EntityType = conflict.EntityType, ClientUuid = conflict.ClientUuid, References = [] },
+                OperationType = SyncOperationType.Update,
+                OccurredAtUtc = conflict.CreatedAtUtc,
+                Patches = snapshot.Patches,
+                ExtensionData = new Dictionary<string, JsonElement>
+                {
+                    [SyncRequestMetadata.ConflictSnapshot] = JsonSerializer.SerializeToElement(
+                        snapshot with { ConflictVersion = snapshot.ConflictVersion + 1 })
+                }
+            });
+        }
+        // Without a readable snapshot the damaged body is left exactly as it is: the decision bookkeeping and
+        // the chain release come from the resolution row the sync service wrote, and a review window still has
+        // the original bytes to inspect. Nothing is invented from an unreadable document.
         await context.SaveChangesAsync(cancellationToken);
         return true;
+    }
+
+    /// <summary>
+    /// Decides, from the durable change sequence alone, which held rows the confirmed decision covers.
+    /// A held row is never marked Sent because the server never acknowledged it as an operation of its own.
+    /// When the reviewer discarded the local content (the "server" decision), the covered rows are closed as
+    /// Rejected so they cannot re-push values that decision replaced. When the reviewer kept local content
+    /// ("local" or "selected-fields"), covered rows return to the pending set: their fields belong to the
+    /// server and the change order replays them after the decision. A row whose change sequence cannot be read
+    /// is never assumed covered. Pending conflict resolutions are always released because they are the work
+    /// that unblocks the chain.
+    /// </summary>
+    private static void ReleaseHeldChain(
+        IReadOnlyList<OutboxOperation> heldOperations,
+        IReadOnlyDictionary<Guid, long> changeIds,
+        long decisionChangeId,
+        string resolution)
+    {
+        bool localContentDiscarded = string.Equals(resolution, "server", StringComparison.Ordinal);
+        foreach (OutboxOperation heldOperation in heldOperations)
+        {
+            bool coveredByDecision = changeIds.TryGetValue(heldOperation.OperationId, out long heldChangeId) &&
+                heldChangeId <= decisionChangeId;
+            bool resolutionOperation = string.Equals(
+                heldOperation.OperationType,
+                SyncCommitSequence.ConflictResolutionOperationType,
+                StringComparison.Ordinal);
+            heldOperation.Status = coveredByDecision && !resolutionOperation && localContentDiscarded
+                ? SyncCommitSequence.RejectedStatus
+                : SyncCommitSequence.PendingStatus;
+        }
     }
 
     public async Task RejectAsync(
@@ -575,16 +638,20 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             return;
         }
 
-        ConflictResolutionDispatch dispatch = ReadDispatch(operation);
-        SyncConflict? conflict = await context.SyncConflicts
-            .SingleOrDefaultAsync(item => item.Id == dispatch.ConflictId, cancellationToken);
-        operation.Status = "Rejected";
-        if (conflict is not null && conflict.Status == "PendingResolution")
+        ConflictResolutionDispatch? dispatch = TryReadDispatch(operation);
+        operation.Status = SyncCommitSequence.RejectedStatus;
+        if (dispatch is not null)
         {
-            conflict.Status = "PendingReview";
-            conflict.ResolvedAtUtc = null;
+            SyncConflict? conflict = await context.SyncConflicts
+                .SingleOrDefaultAsync(item => item.Id == dispatch.ConflictId, cancellationToken);
+            if (conflict is not null && conflict.Status == "PendingResolution")
+            {
+                conflict.Status = "PendingReview";
+                conflict.ResolvedAtUtc = null;
+            }
         }
-
+        // A resolution row whose body cannot be read is still closed as rejected: it will never be sent, and the
+        // conflict it pointed at keeps its state for a review window instead of the whole round failing.
         await context.SaveChangesAsync(cancellationToken);
     }
 
@@ -605,7 +672,7 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         try
         {
             SyncEnvelope? envelope = JsonSerializer.Deserialize<SyncEnvelope>(conflict.EnvelopeJson);
-            if (envelope?.ExtensionData?.TryGetValue("desktopConflictSnapshot", out JsonElement value) != true)
+            if (envelope?.ExtensionData?.TryGetValue(SyncRequestMetadata.ConflictSnapshot, out JsonElement value) != true)
             {
                 return false;
             }
@@ -619,21 +686,46 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>
+    /// Reads the decision marker from an in-memory envelope. A body whose marker cannot be parsed is treated as
+    /// absent so the caller falls back to the ordinary dispatch path instead of losing the whole round.
+    /// </summary>
     public static ConflictResolutionDispatch? TryReadDispatch(SyncEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        return envelope.ExtensionData?.TryGetValue(ConflictResolutionDispatch.ExtensionName, out JsonElement value) == true
-            ? value.Deserialize<ConflictResolutionDispatch>()
-            : null;
+        if (envelope.ExtensionData?.TryGetValue(ConflictResolutionDispatch.ExtensionName, out JsonElement value) != true)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.Deserialize<ConflictResolutionDispatch>();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
-    public static ConflictResolutionDispatch ReadDispatch(OutboxOperation operation)
+    /// <summary>
+    /// Reads the decision a resolution row carries without failing on a damaged body. A caller that cannot name
+    /// the decision must isolate that one chain instead of aborting the work of the operations beside it.
+    /// </summary>
+    public static ConflictResolutionDispatch? TryReadDispatch(OutboxOperation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-            ?? throw new JsonException("The outbox envelope is empty.");
-        return TryReadDispatch(envelope)
-            ?? throw new JsonException("The outbox operation is not a conflict resolution.");
+        SyncEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return envelope is null ? null : TryReadDispatch(envelope);
     }
 
     private static async Task ApplyCanonicalIdentityAsync(

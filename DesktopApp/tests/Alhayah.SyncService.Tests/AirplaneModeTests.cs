@@ -413,6 +413,96 @@ public sealed class AirplaneModeTests
     }
 
     [Fact]
+    public async Task Save_WithClientSuppliedInternalKeys_StoresOnlyServiceOwnedMetadata()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-ipc-boundary", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-ipc-boundary", Marker);
+        Guid operationId = Guid.NewGuid();
+        Guid clientUuid = Guid.NewGuid();
+        string spoofedReceipt = new('a', 64);
+        SaveEntityRequest template = NewCreateRequest(operationId, clientUuid);
+        SaveEntityRequest save = template with
+        {
+            Envelope = template.Envelope with
+            {
+                ExtensionData = new Dictionary<string, JsonElement>
+                {
+                    [SyncRequestMetadata.Receipt] = JsonSerializer.SerializeToElement(spoofedReceipt),
+                    [SyncRequestMetadata.LocalRequestBody] = JsonSerializer.SerializeToElement("POST /synthetic/smuggled"),
+                    [SyncRequestMetadata.LocalRequestPath] = JsonSerializer.SerializeToElement("/synthetic/smuggled"),
+                    [SyncRequestMetadata.CreatePayloadSnapshot] = JsonSerializer.SerializeToElement(new { displayName = "spoofed-snapshot" }),
+                    ["syntheticClientKey"] = JsonSerializer.SerializeToElement("kept")
+                }
+            }
+        };
+
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(RepositoryCommands.Save, save, session));
+
+        await using LocalStoreDbContext context = h.Store.CreateContext();
+        OutboxOperation stored = await context.OutboxOperations.SingleAsync(item => item.OperationId == operationId);
+        SyncEnvelope committed = JsonSerializer.Deserialize<SyncEnvelope>(stored.EnvelopeJson)!;
+        Assert.NotEqual(spoofedReceipt, committed.ExtensionData![SyncRequestMetadata.Receipt].GetString());
+        Assert.Equal(64, committed.ExtensionData[SyncRequestMetadata.Receipt].GetString()!.Length);
+        Assert.False(committed.ExtensionData.ContainsKey(SyncRequestMetadata.LocalRequestBody));
+        Assert.False(committed.ExtensionData.ContainsKey(SyncRequestMetadata.LocalRequestPath));
+        Assert.Equal(
+            "Synthetic Display",
+            committed.ExtensionData[SyncRequestMetadata.CreatePayloadSnapshot].GetProperty("displayName").GetString());
+        Assert.Equal("kept", committed.ExtensionData["syntheticClientKey"].GetString());
+        Assert.DoesNotContain("spoofed-snapshot", stored.EnvelopeJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("smuggled", stored.EnvelopeJson, StringComparison.Ordinal);
+        LocalChangeLogEntry change = await context.LocalChangeLog.SingleAsync(item => item.OperationId == operationId);
+        Assert.Equal(stored.EnvelopeJson, change.PayloadJson);
+    }
+
+    [Fact]
+    public async Task Save_WithReceiptOfAnotherCommittedOperation_DoesNotReplayThatOperation()
+    {
+        await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
+        await h.SeedUserAsync("synthetic-ipc-replay", Marker, TestPermissions.All);
+        LocalSession session = await h.LoginAsync("synthetic-ipc-replay", Marker);
+        Guid operationId = Guid.NewGuid();
+        Guid firstUuid = Guid.NewGuid();
+        Guid secondUuid = Guid.NewGuid();
+        ReadPayload<SaveEntityResponse>(await h.Client.SendAsync(
+            RepositoryCommands.Save, NewCreateRequest(operationId, firstUuid), session));
+        string storedReceipt;
+        await using (LocalStoreDbContext context = h.Store.CreateContext())
+        {
+            OutboxOperation committed = await context.OutboxOperations.SingleAsync(item => item.OperationId == operationId);
+            storedReceipt = JsonSerializer.Deserialize<SyncEnvelope>(committed.EnvelopeJson)!
+                .ExtensionData![SyncRequestMetadata.Receipt].GetString()!;
+        }
+
+        SaveEntityRequest collisionRequest = NewCreateRequest(operationId, secondUuid) with
+        {
+            PayloadJson = "{\"displayName\":\"Synthetic Second\",\"syntheticValue\":22}",
+            SearchText = "Synthetic Second 22"
+        };
+        SyncServiceResponse collision = await h.Client.SendAsync(
+            RepositoryCommands.Save,
+            collisionRequest with
+            {
+                Envelope = collisionRequest.Envelope with
+                {
+                    ExtensionData = new Dictionary<string, JsonElement>
+                    {
+                        [SyncRequestMetadata.Receipt] = JsonSerializer.SerializeToElement(storedReceipt)
+                    }
+                }
+            },
+            session);
+
+        Assert.False(collision.Success);
+        await using LocalStoreDbContext verification = h.Store.CreateContext();
+        Assert.Equal(1, await verification.OutboxOperations.CountAsync());
+        Assert.Equal(1, await verification.LocalChangeLog.CountAsync());
+        Assert.Equal(1, await verification.CachedEntities.CountAsync());
+        Assert.Equal(firstUuid, (await verification.CachedEntities.SingleAsync()).ClientUuid);
+    }
+
+    [Fact]
     public async Task Sponsorship_StalePatchDoesNotWrite_AndCriticalityIsEnforcedByService()
     {
         await using SyncServiceIpcHarness h = await SyncServiceIpcHarness.CreateAsync();
@@ -462,7 +552,7 @@ public sealed class AirplaneModeTests
         await using (LocalStoreDbContext context = h.Store.CreateContext())
         {
             ConflictQueue queue = new(TimeProvider.System);
-            await queue.HoldAsync(context, new HoldConflictRequest
+            await queue.HoldAsync(context, LaravelSource, new HoldConflictRequest
             {
                 EntityType = EntityTypes.Sponsorship, ClientUuid = local.ClientUuid, ConflictClass = ConflictClass.CriticalField,
                 RemotePayloadJson = "{\"identity_number\":\"synthetic-remote\"}", RemoteRowVersion = "remote-row",

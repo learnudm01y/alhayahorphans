@@ -1,0 +1,108 @@
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+json-object-off          Tests:    1 failed, 18 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+json-cut-off             Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+connection-tail-off      Tests:    1 failed, 18 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+path-rule-off            Tests:    2 failed, 17 passed (81 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+url-guard-off            Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a url host is not folded into a path
+ip-rule-off              Tests:    2 failed, 17 passed (75 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+iso8601-rule-off         Tests:    1 failed, 18 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+partial-date-rule-off    Tests:    1 failed, 18 passed (83 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+time-rule-off            Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+uuid-rule-off            Tests:    1 failed, 18 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+hash-rule-off            Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+digits-rule-off          Tests:    1 failed, 18 passed (79 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+placeholder-merge-off    Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+space-collapse-off       Tests:    1 failed, 18 passed (86 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+filename-never-folds     Tests:    2 failed, 17 passed (83 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+filename-always-folds    Tests:    1 failed, 18 passed (82 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+markers-empty            Tests:    2 failed, 17 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a message that is only context leaves an empty signature
+code-pad-off             Tests:    1 failed, 18 passed (85 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a short crc32 still yields four hex digits
+cap-rtrim-off            Tests:    2 failed, 17 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization is idempotent over every measured shape
+cap-raised               Tests:    1 failed, 18 passed (82 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+lowercase-off            Tests:    1 failed, 18 passed (83 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+path-after-filename      Tests:    1 failed, 18 passed (83 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+marker-order-swap        Tests:    1 failed, 18 passed (84 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+normalize-identity       Tests:    14 failed, 5 passed (42 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > signature code is stable across days and numbers
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a message that is only context leaves an empty signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+normalize-empty          Tests:    14 failed, 5 passed (46 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > unquoted placeholders survive and keep two reasons apart
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a url host is not folded into a path
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+
+final tree md5: 2a7ad48caa6166d14ebaa79eb06ad608 (expect 2a7ad48caa6166d14ebaa79eb06ad608)

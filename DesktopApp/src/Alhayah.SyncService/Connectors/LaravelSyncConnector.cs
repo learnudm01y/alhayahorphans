@@ -321,8 +321,8 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
         pending.AddRange(payload.Results
             .Where(result => !string.Equals(result.Status, "applied", StringComparison.OrdinalIgnoreCase))
             .Select(result => result.OperationId));
-        await _identities.ApplyPushResultsAsync(payload.Results, cancellationToken).ConfigureAwait(false);
-        await CaptureServerConflictsAsync(payload.Results, cancellationToken).ConfigureAwait(false);
+        ValidateServerConflicts(payload.Results);
+        await ApplyAcknowledgedResultsAsync(payload.Results, cancellationToken).ConfigureAwait(false);
         return new LaravelPushBatchResult
         {
             Results = payload.Results,
@@ -331,66 +331,37 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
     }
 
     /// <summary>
-    /// An operation may only leave this device once every earlier operation of its causal chain
-    /// (source, entity type, client UUID) reached a terminal state. Conflict resolutions are exempt
-    /// because they are the work that releases held chains.
+    /// Re-applies the device causality rule at the push boundary through the one truth source:
+    /// SyncCommitSequence.SelectSendable over the durable change log. An operation whose chain has a row
+    /// without a change log entry is never submitted, because its position in the sequence is unknowable.
+    /// No second ordering rule (timestamps or operation identifiers) may decide this here. A row the local
+    /// store already left terminal (Sent or Rejected) is a deliberate replay of the same idempotency key,
+    /// not pending work, so it stays submittable; a Held row never is.
     /// </summary>
     private async Task<HashSet<Guid>> LoadCausallyBlockedOperationIdsAsync(
         IReadOnlyList<SyncEnvelope> envelopes,
         CancellationToken cancellationToken)
     {
-        Guid[] submittedIds = [.. envelopes.Select(envelope => envelope.OperationId)];
+        Guid[] submittedIds = [.. envelopes.Select(envelope => envelope.OperationId).Distinct()];
+        if (submittedIds.Length == 0)
+        {
+            return [];
+        }
+
         await using LocalStoreDbContext context = _store.CreateContext();
-        List<OutboxOperation> submitted = await context.OutboxOperations
-            .AsNoTracking()
+        OutboxCommitSequence sequence = await SyncCommitSequence
+            .LoadPendingAsync(context, SourceId, cancellationToken)
+            .ConfigureAwait(false);
+        HashSet<Guid> sendable = [.. SyncCommitSequence.SelectSendable(sequence)
+            .Select(operation => operation.OperationId)];
+        OutboxOperation[] submittedRows = await context.OutboxOperations
             .Where(operation => submittedIds.Contains(operation.OperationId))
-            .ToListAsync(cancellationToken)
+            .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (submitted.Count == 0)
-        {
-            return [];
-        }
-
-        Guid[] clientUuids = [.. submitted.Select(operation => operation.ClientUuid).Distinct()];
-        List<OutboxOperation> unacked = await context.OutboxOperations
-            .AsNoTracking()
-            .Where(operation => clientUuids.Contains(operation.ClientUuid) &&
-                (operation.Status == SyncCommitSequence.PendingStatus || operation.Status == SyncCommitSequence.HeldStatus))
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        if (unacked.Count == 0)
-        {
-            return [];
-        }
-
-        Dictionary<Guid, long> changeIds = await SyncCommitSequence.LoadChangeIdsAsync(
-            context,
-            [.. unacked.Select(operation => operation.OperationId), .. submitted.Select(operation => operation.OperationId)],
-            cancellationToken).ConfigureAwait(false);
-        HashSet<Guid> blocked = [];
-        foreach (OutboxOperation operation in submitted)
-        {
-            if (operation.OperationType == SyncCommitSequence.ConflictResolutionOperationType ||
-                !changeIds.TryGetValue(operation.OperationId, out long changeId))
-            {
-                continue;
-            }
-
-            bool hasUnackedPredecessor = unacked.Any(item =>
-                item.OperationId != operation.OperationId &&
-                item.SourceId == operation.SourceId &&
-                item.EntityType == operation.EntityType &&
-                item.ClientUuid == operation.ClientUuid &&
-                item.OperationType != SyncCommitSequence.ConflictResolutionOperationType &&
-                changeIds.TryGetValue(item.OperationId, out long predecessorChangeId) &&
-                predecessorChangeId < changeId);
-            if (hasUnackedPredecessor)
-            {
-                blocked.Add(operation.OperationId);
-            }
-        }
-
-        return blocked;
+        HashSet<Guid> replays = [.. submittedRows
+            .Where(operation => operation.Status is SyncCommitSequence.SentStatus or SyncCommitSequence.RejectedStatus)
+            .Select(operation => operation.OperationId)];
+        return [.. submittedIds.Where(operationId => !sendable.Contains(operationId) && !replays.Contains(operationId))];
     }
 
     public async Task<LaravelAttachmentStatus> UploadAttachmentAsync(
@@ -630,7 +601,6 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
                 if (normal.Count > 0)
                 {
                     LaravelPushBatchResult pushed = await PushBatchAsync(normal, cancellationToken).ConfigureAwait(false);
-                    await AcknowledgeAppliedAsync(pushed.Results, cancellationToken).ConfigureAwait(false);
                     confirmed.AddRange(pushed.Results);
                     pending |= pushed.PendingOperationIds.Count > 0;
                 }
@@ -1070,11 +1040,14 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
         return operation;
     }
 
-    private async Task CaptureServerConflictsAsync(
-        IReadOnlyList<LaravelPushOperationResult> results,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Validates the conflict metadata Laravel returned for this batch and leaves the store untouched.
+    /// A committed outbox body is both the replay source and the idempotency input, so it is never rewritten
+    /// here: an annotation added after a rejected attempt would make the next replay send different bytes
+    /// under the same desktop:{operationId} key. The conflict uuid stays in the push result of this call.
+    /// </summary>
+    private static void ValidateServerConflicts(IReadOnlyList<LaravelPushOperationResult> results)
     {
-        Dictionary<Guid, ServerConflictMetadata> conflicts = [];
         foreach (LaravelPushOperationResult result in results.Where(item => item.Conflict.HasValue))
         {
             ServerConflictMetadata? metadata = result.Conflict!.Value.Deserialize<ServerConflictMetadata>();
@@ -1082,38 +1055,64 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             {
                 throw new LaravelSyncException("invalid_response", "Laravel returned an invalid conflict identifier.");
             }
-
-            conflicts[result.OperationId] = metadata;
         }
+    }
 
-        if (conflicts.Count == 0)
-        {
-            return;
-        }
-
-        Guid[] conflictIds = [.. conflicts.Keys];
+    /// <summary>
+    /// Commits an acknowledged batch as one unit: the identity map, the cache, the successor rebase and the
+    /// outbox status move together, so a crash cannot leave a chain identity-resolved while its create is
+    /// still pending and would therefore be replayed against values the server already accepted.
+    /// </summary>
+    private async Task ApplyAcknowledgedResultsAsync(
+        IReadOnlyList<LaravelPushOperationResult> results,
+        CancellationToken cancellationToken)
+    {
         await using LocalStoreDbContext context = _store.CreateContext();
-        List<OutboxOperation> operations = await context.OutboxOperations
-            .Where(operation => operation.Status == "Pending" && conflictIds.Contains(operation.OperationId))
-            .ToListAsync(cancellationToken)
+        await using IDbContextTransaction transaction = await context.Database
+            .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
-        foreach (OutboxOperation operation in operations)
+        try
         {
-            SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-                ?? throw new JsonException("The pending outbox envelope is empty.");
-            Dictionary<string, JsonElement> extensions = envelope.ExtensionData is null
-                ? []
-                : new Dictionary<string, JsonElement>(envelope.ExtensionData)
-            {
-                [ServerConflictMetadata.ExtensionName] = JsonSerializer.SerializeToElement(conflicts[operation.OperationId])
-            };
-            operation.EnvelopeJson = JsonSerializer.Serialize(envelope with { ExtensionData = extensions });
+            await _identities.ApplyPushResultsAsync(context, results, cancellationToken).ConfigureAwait(false);
+            await AcknowledgeAppliedAsync(context, results, cancellationToken).ConfigureAwait(false);
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task AcknowledgeAppliedAsync(
+        IReadOnlyList<LaravelPushOperationResult> results,
+        CancellationToken cancellationToken)
+    {
+        await using LocalStoreDbContext context = _store.CreateContext();
+        await using IDbContextTransaction transaction = await context.Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        try
+        {
+            await AcknowledgeAppliedAsync(context, results, cancellationToken).ConfigureAwait(false);
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Marks the acknowledged operations Sent inside the transaction the caller holds. A duplicate
+    /// acknowledgement selects nothing because only pending rows are eligible, so the attempt counters of an
+    /// already acknowledged operation stay untouched and no held row is rewritten.
+    /// </summary>
+    private async Task AcknowledgeAppliedAsync(
+        LocalStoreDbContext context,
         IReadOnlyList<LaravelPushOperationResult> results,
         CancellationToken cancellationToken)
     {
@@ -1126,32 +1125,17 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
             return;
         }
 
-        await using LocalStoreDbContext context = _store.CreateContext();
-        await using IDbContextTransaction transaction = await context.Database
-            .BeginTransactionAsync(cancellationToken)
+        List<OutboxOperation> operations = await context.OutboxOperations
+            .Where(operation => appliedIds.Contains(operation.OperationId) && operation.Status == "Pending")
+            .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        try
+        foreach (OutboxOperation operation in operations)
         {
-            List<OutboxOperation> operations = await context.OutboxOperations
-                .Where(operation => appliedIds.Contains(operation.OperationId) && operation.Status == "Pending")
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-            foreach (OutboxOperation operation in operations)
-            {
-                operation.Status = "Sent";
-                operation.AttemptCount++;
-                operation.LastAttemptAtUtc = _timeProvider.GetUtcNow();
-                await new ConflictQueue(_timeProvider).ConfirmAsync(
-                    context, operation.OperationId, operation.LastAttemptAtUtc.Value, cancellationToken).ConfigureAwait(false);
-            }
-
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            throw;
+            operation.Status = "Sent";
+            operation.AttemptCount++;
+            operation.LastAttemptAtUtc = _timeProvider.GetUtcNow();
+            await new ConflictQueue(_timeProvider).ConfirmAsync(
+                context, operation.OperationId, operation.LastAttemptAtUtc.Value, cancellationToken).ConfigureAwait(false);
         }
     }
 

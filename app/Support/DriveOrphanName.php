@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -18,6 +19,74 @@ use Illuminate\Support\Facades\Schema;
  */
 final class DriveOrphanName
 {
+    /** اسم المكفول حين لا يوجد اسم ولا هوية: مجلد معروف خير من مجلد فارغ. */
+    public const FALLBACK_PERSON = 'بدون-اسم';
+
+    /** اسم مجلد الجهة حين لا كافل مُلحَق ولا عمود جهة. */
+    public const FALLBACK_ORG = 'غير محدد';
+
+    /** سقف قطاع المسار، وهو نفسه سقف sanitizeDriveName في صفحة التحديث. */
+    private const SEGMENT_LIMIT = 120;
+
+    /**
+     * قطاع مجلد المكفول الموحَّد: {الاسم}_{الهوية}.
+     *
+     * الهوية جزء من الاسم لأن الأسماء تتكرر (أخوة، أو اسم شائع)؛ وبمن دونها
+     * يدمج درايڤ مجلدين لكفالتين مختلفتين أو يعيد إنشاء المجلد في كل مرة.
+     * تُحذف الهوية إذا كانت غائبة أو «0» حتى لا يبقى ذيل بلا معنى.
+     *
+     * @param object|null $sponsorship صف كفالة (Eloquent أو stdClass من join)
+     */
+    public static function folderName($sponsorship): string
+    {
+        $identity = self::folder(self::identity($sponsorship));
+        $name = self::folder(self::resolve($sponsorship));
+
+        if ($name === '') {
+            $name = self::FALLBACK_PERSON;
+        }
+
+        if ($identity === '' || $identity === '0') {
+            return $name;
+        }
+
+        $suffix = '_' . $identity;
+        $budget = max(1, self::SEGMENT_LIMIT - mb_strlen($suffix));
+
+        return self::truncate($name, $budget) . $suffix;
+    }
+
+    /**
+     * قطاع مجلد الجهة. المواقع تمرّر أشكلاً مختلفة للعلاقة نفسها: صفحة التحديث
+     * نموذج وعلاقته محمّلة، والكنترولر المجزأ stdClass ناتج join، ودوران
+     * الجدولة صف خام؛ فالترتيب يغطي الثلاثة ثم يسلّم بـ«غير محدد».
+     *
+     * relationLoaded عمداً: القراءة المباشرة لـ $sponsorship->sponsor تطلق
+     * استعلاماً لكل مرفوع في الدوريات، والمجلد لا يستحق ذلك.
+     *
+     * @param object|null $sponsorship
+     */
+    public static function orgName($sponsorship): string
+    {
+        $candidates = [];
+
+        if ($sponsorship instanceof Model && $sponsorship->relationLoaded('sponsor')) {
+            $candidates[] = $sponsorship->getRelation('sponsor')?->sponsor_name;
+        }
+
+        $candidates[] = $sponsorship->sponsor_name ?? null;
+        $candidates[] = $sponsorship->sponsoring_organization ?? null;
+
+        foreach ($candidates as $candidate) {
+            $org = self::folder((string) $candidate);
+
+            if ($org !== '') {
+                return $org;
+            }
+        }
+
+        return self::FALLBACK_ORG;
+    }
     /**
      * @param object|null $sponsorship صف كفالة (Eloquent أو stdClass)
      * @return string الاسم المنظّف، أو '' حين لا يوجد اسم ولا هوية
@@ -152,7 +221,20 @@ final class DriveOrphanName
         $name = str_replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], '-', $name);
         $name = trim($name, " .\t\n\r\0\x0B-");
 
-        return $name !== '' ? (string) mb_substr($name, 0, 120) : '';
+        return $name !== '' ? (string) mb_substr($name, 0, self::SEGMENT_LIMIT) : '';
+    }
+
+    /**
+     * قصّ الاسم مع بقاء ذيل الهوية كاملاً، ثم إعادة المنظّف حتى لا ينتهي
+     * القطاع بشرطة أو نقطة نتجت من القصّ.
+     */
+    private static function truncate(string $name, int $budget): string
+    {
+        if (mb_strlen($name) <= $budget) {
+            return $name;
+        }
+
+        return self::folder((string) mb_substr($name, 0, $budget)) ?: self::FALLBACK_PERSON;
     }
 
     private static function hasColumns(string $table, array $columns): bool

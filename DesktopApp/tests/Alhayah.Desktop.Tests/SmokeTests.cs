@@ -93,7 +93,8 @@ public sealed class SmokeTests
             new ConflictReviewViewModel(
                 new ConflictReviewClient(client, authentication, NullAppLogger.Instance)),
             new RegistrationViewModel(registration, () => null),
-            new SponsorshipViewModel(new SponsorshipService(new SponsorshipRepository(client), authentication, new AuditService(client), NullAppLogger.Instance)));
+            new SponsorshipViewModel(new SponsorshipService(new SponsorshipRepository(client), authentication, new AuditService(client), NullAppLogger.Instance)),
+            new AidExpenseViewModel(new AidExpenseService(new AidExpenseRepository(client), authentication, new AuditService(client), NullAppLogger.Instance)));
     }
 
     private static void EnsureApplicationResources()

@@ -189,15 +189,90 @@ public sealed record SponsorshipFinancialTotal(string Status, string CurrencyCod
 public sealed record SponsorshipFinancialProjection(
     bool IsAvailable,
     IReadOnlyList<SponsorshipFinancialTotal>? Totals,
-    string ReasonCode)
+    string ReasonCode,
+    int SkippedCount,
+    IReadOnlyList<string> StateCaveats)
 {
-    public static SponsorshipFinancialProjection Unavailable { get; } =
-        new(false, null, "local_source_grant_unavailable");
+    private static readonly string[] AllowedReasonCodes =
+    [
+        "local_source_grant_unavailable",
+        "entitlement_amounts_unreadable",
+        "no_stored_entitlement_amounts",
+        "stored_entitlement_amounts",
+        "partial_entitlement_amounts"
+    ];
 
-    public string Message => !IsAvailable
-        ? "المستحقات غير متاحة: لا يوجد منح موقّع للاستعلام من مصدر الخادم المحلي؛ القيمة ليست صفراً."
-        : Totals is { Count: > 0 }
-            ? "المبالغ الصريحة المخزنة للمستحقات، وليست رصيداً أو ديناً: " + string.Join("؛ ", Totals.Select(total =>
-                $"{total.Status} — {total.Amount.ToString("0.00", CultureInfo.InvariantCulture)} {total.CurrencyCode}"))
-            : "لا توجد مبالغ صريحة مخزنة لهذه الكفالة؛ الكميات لا تُحوّل إلى قيمة نقدية.";
+    /// <summary>
+    /// One entry per caveat code, in the same order, so a caller that shows the codes elsewhere cannot invent
+    /// wording that the record state does not support.
+    /// </summary>
+    private static readonly (string Code, string Text)[] AllowedStateCaveats =
+    [
+        ("blocked_deleted_reference", "مرجع هذا السجل محظور أو محذوف؛ قد لا تنتمي المبالغ المعروضة إلى كفالة نشطة."),
+        ("pending_reference", "مرجع هذا السجل لم تُحل هويته بعد؛ الربط الذي تُجمع المبالغ على أساسه غير مؤكد."),
+        ("conflicted_local_work", "للسجل تعارض لم يُحسم؛ الأرقام المعروضة نسخة محلية وقد تتغير بعد المراجعة."),
+        ("unconfirmed_local_work", "لم يؤكد الخادم آخر إجراء على السجل؛ النسخة المخزنة قد تكون أقدم من نسخة الخادم.")
+    ];
+
+    {
+        if (!AllowedReasonCodes.Contains(ReasonCode, StringComparer.Ordinal))
+        {
+            throw new InvalidDataException("رمز حالة العرض المالي غير معروف.");
+        }
+
+        if (SkippedCount < 0)
+        {
+            throw new InvalidDataException("عدد السجلات غير المقروءة غير صالح.");
+        }
+
+        string[] caveats = [.. StateCaveats.Distinct(StringComparer.Ordinal)];
+        foreach (string caveat in caveats)
+        {
+            if (Array.FindIndex(AllowedStateCaveats, item => item.Code == caveat) < 0)
+            {
+                throw new InvalidDataException("رمز تحفّظ حالة السجل غير معروف.");
+            }
+        }
+
+        StateCaveats = caveats;
+    }
+
+    /// <summary>The signed grant does not allow the local entitlement query at all.</summary>
+    public static SponsorshipFinancialProjection Unavailable { get; } =
+        new(false, null, "local_source_grant_unavailable", 0, []);
+
+    /// <summary>The entitlement query was allowed but failed; stored amounts can be neither shown nor denied.</summary>
+    public static SponsorshipFinancialProjection ReadFailure { get; } =
+        new(false, null, "entitlement_amounts_unreadable", 0, []);
+
+    private string StoredTotalsText => "المبالغ الصريحة المخزنة للمستحقات، وليست رصيداً أو ديناً: " +
+        string.Join("؛ ", (Totals ?? Array.Empty<SponsorshipFinancialTotal>()).Select(total =>
+            $"{total.Status} — {total.Amount.ToString("0.00", CultureInfo.InvariantCulture)} {total.CurrencyCode}"));
+
+    public string Message
+    {
+        get
+        {
+            string amounts = !IsAvailable
+                ? ReasonCode == "entitlement_amounts_unreadable"
+                    ? "تعذّر قراءة سجلات الكفالة؛ لا يمكن عرض مبالغ مخزنة أو تأكيد عدم وجودها."
+                    : "المستحقات غير متاحة: لا يوجد منح موقّع للاستعلام من مصدر الخادم المحلي؛ القيمة ليست صفراً."
+                : SkippedCount > 0
+                    ? (Totals is { Count: > 0 } ? StoredTotalsText + " — " : string.Empty)
+                      + $"لم تُقرأ {SkippedCount.ToString(CultureInfo.InvariantCulture)} سجلّاً تحمل مبالغ؛ ما هو معروض غير مكتمل ولا يصلح رقمًا معتمدًا."
+                    : Totals is { Count: > 0 }
+                        ? StoredTotalsText
+                        : "لا توجد مبالغ صريحة مخزنة لهذه الكفالة؛ الكميات لا تُحوّل إلى قيمة نقدية.";
+            return StateCaveatText is { Length: > 0 } caveat ? amounts + " تنبيه: " + caveat : amounts;
+        }
+    }
+
+    /// <summary>
+    /// The record's own state read is evidence about the totals, so a deleted reference or an unresolved local
+    /// decision is stated beside them instead of being dropped. An unavailable projection has no caveats.
+    /// </summary>
+    private string StateCaveatText => !IsAvailable || StateCaveats.Count == 0
+        ? string.Empty
+        : string.Join(" ", StateCaveats.Select(code =>
+            AllowedStateCaveats.First(item => string.Equals(item.Code, code, StringComparison.Ordinal)).Text));
 }

@@ -769,12 +769,16 @@
                 const motherShown = !!motherSection && !motherSection.hidden && !motherSection.classList.contains('d-none')
                     && window.getComputedStyle(motherSection).display !== 'none';
                 const motherPopulated = motherNames.some(name => namedValue(name)) || docsFor('deceased_mother').length > 0;
+                const guardianIsMother = namedValue('data_relationship') === '1';
+                const motherAlive = namedValue('mother_is_alive');
                 return {
                     deceased: namedValue('data_section_id') === '1',
-                    guardianIsMother: namedValue('data_relationship') === '1',
-                    motherAlive: namedValue('mother_is_alive'),
+                    guardianIsMother,
+                    motherAlive,
                     motherPopulated,
-                    motherActive: motherShown || motherPopulated || namedValue('mother_is_alive') === '0'
+                    // حالة الأم هي الحكم: الحية أو الوصية لا خانة متوفاة لها، فلا تُطلب حقولها ولا تُتحقق مرفقاتها
+                    motherActive: !guardianIsMother && motherAlive !== '1'
+                        && (motherAlive === '0' || motherShown || motherPopulated)
                 };
             };
             const cardLabel = (card, index, deceased = false) => {
@@ -887,7 +891,12 @@
                     checkDate(field('father_death_date'), 'تاريخ وفاة الأب');
                     if (state.motherPopulated && (state.motherAlive === '1' || state.guardianIsMother)
                         || state.guardianIsMother && state.motherAlive === '0') {
-                        add(field('data_relationship'), 'بيانات الأم المتوفاة تتعارض مع كون الأم على قيد الحياة أو كون الوصية هي الأم.');
+                        // الاعتراض على الخانة نفسها لا على صلة القرابة، مطابقاً لرسالة الخادم
+                        if (state.motherAlive === '1') {
+                            add(field('deceased_mother_id'), 'لا تُقبل خانة بيانات الأم المتوفاة لأن الأم قيد الحياة في البيانات الأساسية. صحّحي حالة الأم أو أفرغي الخانة.');
+                        } else {
+                            add(field('deceased_mother_id'), 'لا تُقبل خانة بيانات الأم المتوفاة لأن الوصية هي الأم. أفرغي هذه الخانة.');
+                        }
                     }
                     if (state.motherActive) {
                         Object.entries({ deceased_mother_id: 'رقم هوية الأم المتوفاة', deceased_mother_first_name: 'الاسم الأول للأم المتوفاة',

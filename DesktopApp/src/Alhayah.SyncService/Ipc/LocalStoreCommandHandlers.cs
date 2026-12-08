@@ -354,6 +354,16 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
             throw new SyncServiceException("unauthorized");
         }
 
+        // Trust boundary: every key the sync service owns is removed before the request is examined, hashed, or
+        // committed. Anything the caller put there (a receipt, a create payload snapshot, a request snapshot, a
+        // conflict payload) has no effect on what this device stores or replays.
+        save = save with
+        {
+            Envelope = save.Envelope with
+            {
+                ExtensionData = SyncRequestMetadata.WithoutInternalKeys(save.Envelope.ExtensionData)
+            }
+        };
         if (save.Envelope.Entity.EntityType == EntityTypes.Sponsorship)
         {
             await _sponsorshipWrites.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -372,26 +382,44 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
     private async Task<SaveEntityResponse> SaveSponsorshipAsync(
         SaveEntityRequest save, AuthenticatedSession authenticated, CancellationToken cancellationToken)
     {
-        const string receiptKey = "desktopSaveRequestSha256";
         if (!save.Envelope.SourceId.Value.StartsWith("laravel:", StringComparison.Ordinal) ||
-            save.Envelope.OperationType is not (SyncOperationType.Create or SyncOperationType.Update) ||
-            save.Envelope.ExtensionData?.ContainsKey(receiptKey) == true)
+            save.Envelope.OperationType is not (SyncOperationType.Create or SyncOperationType.Update))
             throw new SyncServiceException("invalid_request");
-        string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(save)));
+        List<FieldPatch> patches = [];
+        foreach (FieldPatch patch in save.Envelope.Patches)
+        {
+            FieldCriticality criticality = patch.FieldName switch
+            {
+                "notes" or "sponsoring_organization" => FieldCriticality.Mergeable,
+                "sponsor_id" or "internal_file_number" or "external_file_number" or "relation_id_number" or
+                "identity_number" or "orphan_name" or "sponsored_birth_date" or "guardian_name" or
+                "guardian_identity_number" or "sponsorship_duration_months" or "sponsorship_start_date" or
+                "sponsorship_end_date" or "sponsorship_type_id" or "sponsorship_status_id" or "person_type" => FieldCriticality.Critical,
+                _ => throw new SyncServiceException("invalid_request")
+            };
+            patches.Add(patch with { Criticality = criticality });
+        }
+
+        save = save with { Envelope = save.Envelope with { Patches = patches } };
+        string receipt = UnitOfWork.ComputeRequestReceipt(
+            save.Envelope,
+            save.Envelope.OperationType == SyncOperationType.Create ? save.PayloadJson : null,
+            save.SearchText);
         await using LocalStoreDbContext context = _store.CreateContext();
-        LocalChangeLogEntry? receipt = await context.LocalChangeLog.AsNoTracking()
+        LocalChangeLogEntry? committed = await context.LocalChangeLog.AsNoTracking()
             .SingleOrDefaultAsync(item => item.OperationId == save.Envelope.OperationId, cancellationToken)
             .ConfigureAwait(false);
-        if (receipt is not null)
+        if (committed is not null)
         {
-            using JsonDocument document = JsonDocument.Parse(receipt.PayloadJson);
-            if (receipt.SourceId != save.Envelope.SourceId.Value || receipt.EntityType != EntityTypes.Sponsorship ||
-                receipt.ClientUuid != save.Envelope.Entity.ClientUuid || receipt.DeviceId != save.Envelope.DeviceId ||
-                !document.RootElement.TryGetProperty(receiptKey, out JsonElement storedHash) ||
-                storedHash.ValueKind != JsonValueKind.String || storedHash.GetString() != hash)
+            using JsonDocument document = JsonDocument.Parse(committed.PayloadJson);
+            if (committed.SourceId != save.Envelope.SourceId.Value || committed.EntityType != EntityTypes.Sponsorship ||
+                committed.ClientUuid != save.Envelope.Entity.ClientUuid || committed.DeviceId != save.Envelope.DeviceId ||
+                !document.RootElement.TryGetProperty(SyncRequestMetadata.Receipt, out JsonElement storedReceipt) ||
+                storedReceipt.ValueKind != JsonValueKind.String ||
+                !string.Equals(storedReceipt.GetString(), receipt, StringComparison.Ordinal))
                 throw new SyncServiceException("operation_id_reused");
             CachedEntity replay = await context.CachedEntities.IgnoreQueryFilters().AsNoTracking().SingleAsync(item =>
-                item.SourceId == receipt.SourceId && item.EntityType == receipt.EntityType && item.ClientUuid == receipt.ClientUuid,
+                item.SourceId == committed.SourceId && item.EntityType == committed.EntityType && item.ClientUuid == committed.ClientUuid,
                 cancellationToken).ConfigureAwait(false);
             return new SaveEntityResponse { Entity = Map(replay) };
         }
@@ -412,27 +440,16 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
                 throw new SyncServiceException("unauthorized");
         }
         Dictionary<string, JsonElement> extension = save.Envelope.ExtensionData is null ? [] : new(save.Envelope.ExtensionData);
-        extension[receiptKey] = JsonSerializer.SerializeToElement(hash);
         if (save.Envelope.OperationType == SyncOperationType.Create)
         {
             using JsonDocument payload = JsonDocument.Parse(save.PayloadJson ?? throw new SyncServiceException("invalid_request"));
-            extension["desktopSponsorshipCreatePayload"] = payload.RootElement.Clone();
+            extension[SyncRequestMetadata.SponsorshipCreatePayload] = payload.RootElement.Clone();
         }
-        List<FieldPatch> patches = [];
-        foreach (FieldPatch patch in save.Envelope.Patches)
+
+        save = save with
         {
-            FieldCriticality criticality = patch.FieldName switch
-            {
-                "notes" or "sponsoring_organization" => FieldCriticality.Mergeable,
-                "sponsor_id" or "internal_file_number" or "external_file_number" or "relation_id_number" or
-                "identity_number" or "orphan_name" or "sponsored_birth_date" or "guardian_name" or
-                "guardian_identity_number" or "sponsorship_duration_months" or "sponsorship_start_date" or
-                "sponsorship_end_date" or "sponsorship_type_id" or "sponsorship_status_id" or "person_type" => FieldCriticality.Critical,
-                _ => throw new SyncServiceException("invalid_request")
-            };
-            patches.Add(patch with { Criticality = criticality });
-        }
-        save = save with { Envelope = save.Envelope with { ExtensionData = extension, Patches = patches } };
+            Envelope = save.Envelope with { ExtensionData = extension.Count == 0 ? null : extension }
+        };
         return await PersistSaveAsync(save, authenticated, cancellationToken).ConfigureAwait(false);
     }
 

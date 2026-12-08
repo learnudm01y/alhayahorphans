@@ -1530,10 +1530,12 @@ class SponsorshipController extends Controller
                 ]);
             } else {
                 $localFilePath = Storage::disk('public')->path($storagePath);
+                // الاستمارة تُوضع في بيت الأسرة نفسه: العمود الخام orphan_name كان
+                // يفتح مجلداً ثانياً باسم بلا هوية بجانب مجلد {الاسم}_{الهوية}.
                 $uploadResult = app(\App\Services\RcloneGoogleDriveService::class)->uploadFile(
                     $localFilePath,
-                    $sponsor->sponsor_name,
-                    $sponsorship->orphan_name ?? 'unknown',
+                    trim((string) $sponsor->sponsor_name) ?: \App\Support\DriveOrphanName::FALLBACK_ORG,
+                    \App\Support\DriveOrphanName::folderName($sponsorship),
                     'استمارة بيانات',
                     'pdf',
                     1

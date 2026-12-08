@@ -1,0 +1,7 @@
+=== placeholder-merge (matched 1 line)
+  Tests:    27 passed (107 assertions)
+=== space-collapse (matched 1 line)
+  FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces            
+  Tests:    1 failed, 26 passed (107 assertions)
+=== path-rule-after-filename indices {"path":36,"cb":39} close none
+restored: IDENTICAL

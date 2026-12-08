@@ -246,7 +246,7 @@ class Kernel extends ConsoleKernel
 
             $record->increment('retry_count');
 
-            [$associationName, $orphanName] = $this->driveUploadContext($record);
+            [$associationName, $orphanName, $orphanFolder] = $this->driveUploadContext($record);
 
             \App\Jobs\ProcessRcloneUploadJob::dispatch(
                 (int) $record->server_attachment_id,
@@ -255,7 +255,10 @@ class Kernel extends ConsoleKernel
                 $associationName,
                 $orphanName,
                 pathinfo($record->file_name, PATHINFO_FILENAME),
-                pathinfo($record->file_name, PATHINFO_EXTENSION)
+                pathinfo($record->file_name, PATHINFO_EXTENSION),
+                false,
+                null,
+                $orphanFolder
             );
 
             \Illuminate\Support\Facades\Log::warning(
@@ -265,20 +268,25 @@ class Kernel extends ConsoleKernel
     }
 
     /**
-     * اسم الجهة واسم المكفول لسجل رفع عالق.
+     * اسم الجهة واسم المكفول وقطاع مجلده لسجل رفع عالق.
      *
      * كان الكنس يرسل 'General' و'Unknown_{entity_id}'، فينشئ على درايڤ مجلدات
      * لا تنتمي لأي أسرة (وأرقامها توحي بتكرار الأسماء) ثم يكرر نفس الملف تحت
-     * اسم مختلف لو أعيدت المهمة لاحقاً بمسار صحيح.
+     * اسم مختلف لو أعيدت المهمة لاحقاً بمسار صحيح. الآن يقرأ من الدالة الوحيدة
+     * DriveOrphanName، فيعطي القطاع نفسه الذي يعطيه مسار الرفع الحيّ.
      *
      * entity_type = 'sponsorship' يحمل رقم الكفالة، وبقية الأدوار تحمل هوية
      * الشخص؛ ونسخة الموبايل لا تملك أيهما موثوقاً، لذلك تُقرأ الهوية من صف
      * المرفق نفسه. كل هذا اختياري: الفشل يرجع للقيم القديمة ولا يوقف الكنس.
+     *
+     * @return array{0: string, 1: string, 2: string} [الجهة، اسم الملف، قطاع المجلد]
      */
     private function driveUploadContext($record): array
     {
-        $associationName = 'General';
-        $orphanName = 'Unknown_' . $record->entity_id;
+        $unknown = 'Unknown_' . $record->entity_id;
+        $associationName = $unknown;
+        $orphanName = $unknown;
+        $orphanFolder = $unknown;
 
         try {
             $attachment = $record->server_attachment_id
@@ -286,43 +294,42 @@ class Kernel extends ConsoleKernel
                 : null;
             $identity = trim((string) ($attachment?->person_identity_number ?? ''));
 
+            // sponsors.sponsor_name داخل نفس الاستعلام: orgName() تقرأ خاصية
+            // join، واستعلام إضافي لكل سجل في دورة نصف ساعة ليس ضرورياً.
             $sponsorship = null;
 
             if ($record->entity_type === 'sponsorship' && ctype_digit((string) $record->entity_id)) {
                 $sponsorship = \Illuminate\Support\Facades\DB::table('sponsorships')
-                    ->where('id', (int) $record->entity_id)
+                    ->leftJoin('sponsors', 'sponsorships.sponsor_id', '=', 'sponsors.id')
+                    ->select('sponsorships.*', 'sponsors.sponsor_name')
+                    ->where('sponsorships.id', (int) $record->entity_id)
                     ->first();
             }
 
             if (!$sponsorship && $identity !== '') {
                 $sponsorship = \Illuminate\Support\Facades\DB::table('sponsorships')
+                    ->leftJoin('sponsors', 'sponsorships.sponsor_id', '=', 'sponsors.id')
+                    ->select('sponsorships.*', 'sponsors.sponsor_name')
                     ->where('identity_number', $identity)
                     ->orWhere('guardian_identity_number', $identity)
                     ->first();
             }
 
-            $sponsorName = $sponsorship && $sponsorship->sponsor_id
-                ? trim((string) \Illuminate\Support\Facades\DB::table('sponsors')
-                    ->where('id', (int) $sponsorship->sponsor_id)
-                    ->value('sponsor_name'))
-                : '';
-
-            $associationName = $sponsorName
-                ?: trim((string) ($sponsorship->sponsoring_organization ?? ''))
-                ?: $associationName;
-
-            $resolvedOwner = \App\Support\DriveOwnerName::resolve($identity);
-
-            $orphanName = \App\Support\DriveOrphanName::resolve($sponsorship)
-                ?: trim((string) $resolvedOwner)
-                ?: $orphanName;
+            if ($sponsorship) {
+                $associationName = \App\Support\DriveOrphanName::orgName($sponsorship);
+                $orphanFolder = \App\Support\DriveOrphanName::folderName($sponsorship);
+                $orphanName = \App\Support\DriveOrphanName::resolve($sponsorship) ?: $orphanFolder;
+            } else {
+                // لا كفالة: يبقى صاحب الوثيقة من الهوية إن عُرف، وإلا أثر الرقم.
+                $orphanName = trim((string) \App\Support\DriveOwnerName::resolve($identity)) ?: $unknown;
+            }
         } catch (\Throwable $exception) {
             \Illuminate\Support\Facades\Log::warning('DRIVE_REDRIVE_CONTEXT_FALLBACK: ' . $exception->getMessage(), [
                 'google_drive_upload_id' => $record->id,
             ]);
         }
 
-        return [$associationName, $orphanName];
+        return [$associationName, $orphanName, $orphanFolder];
     }
 
     /**

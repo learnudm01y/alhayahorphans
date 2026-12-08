@@ -2421,4 +2421,217 @@ class PublicRegistrationValidationTest extends TestCase
         $this->assertStringContainsString("report('promise_rejection'", $rendered);
         $this->assertStringEndsWith('/api/client-log', route('client.log'));
     }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // الأم المتوفية عند أم حية أو وصيةٍ هي الأم: حالة الأم هي الحكم لا امتلاء الخانة
+    // ══════════════════════════════════════════════════════════════════════
+
+    private const DECEASED_MOTHER_INPUTS = [
+        'deceased_mother_id', 'deceased_mother_first_name', 'deceased_mother_second_name',
+        'deceased_mother_third_name', 'deceased_mother_last_name', 'mother_death_date', 'mother_death_reason',
+    ];
+
+    private const DECEASED_MOTHER_COLUMNS = [
+        'mother_id', 'mother_first_name', 'mother_second_name', 'mother_third_name',
+        'mother_last_name', 'mother_death_date', 'mother_death_reason',
+    ];
+
+    private function deceasedMotherFilled(array $data): array
+    {
+        return array_replace($data, [
+            'deceased_mother_id' => '444444444',
+            'deceased_mother_first_name' => 'مريم',
+            'deceased_mother_second_name' => 'أحمد',
+            'deceased_mother_third_name' => 'محمد',
+            'deceased_mother_last_name' => 'الأسرة',
+            'mother_death_date' => '2021-02-03',
+            'mother_death_reason' => '1',
+        ]);
+    }
+
+    public function test_hidden_deceased_mother_block_is_discarded_for_a_living_mother(): void
+    {
+        $data = $this->deceasedMotherFilled($this->motherData(true));
+        $data['attachments'] = [
+            0 => ['person_identity_number' => 'main', 'file_type' => 'identity'],
+            1 => [
+                'person_identity_number' => 'deceased_mother', 'file_type' => 'death',
+                'temp_path' => 'temp_uploads/123456/mother-death.jpg',
+            ],
+        ];
+        Storage::disk('public')->put('temp_uploads/123456/mother-death.jpg', 'x');
+        $request = $this->requestFor($data);
+
+        $this->invoke('discardHiddenDeceasedMother', [$request]);
+
+        foreach (self::DECEASED_MOTHER_INPUTS as $field) {
+            $this->assertNull($request->input($field), $field.' كان يجب أن يُمسح مع الخانة المخفية');
+        }
+        $this->assertSame([0], array_keys($request->input('attachments')), 'مرفق الأم المتوفية يجب أن يُستبعد');
+        $this->assertFalse(Storage::disk('public')->exists('temp_uploads/123456/mother-death.jpg'));
+        // بعد التجاهل: لا رفض ولا وثيقة وفاة إلزامية على الأم
+        $this->assertNull($this->invoke('validatePublicRegistration', [$request]));
+        $this->assertArrayNotHasKey('deceased_mother', $this->invoke('publicDocumentGroups', [$request, '123456']));
+    }
+
+    public function test_hidden_deceased_mother_block_is_discarded_when_the_guardian_is_the_mother(): void
+    {
+        $request = $this->requestFor($this->deceasedMotherFilled($this->orphanData()));
+
+        $this->invoke('discardHiddenDeceasedMother', [$request]);
+
+        foreach (self::DECEASED_MOTHER_INPUTS as $field) {
+            $this->assertNull($request->input($field), $field.' كان يجب أن يُمسح لأن الوصية هي الأم');
+        }
+        $this->assertNull($this->invoke('validatePublicRegistration', [$request]));
+    }
+
+    public function test_opened_deceased_mother_block_is_rejected_instead_of_being_silently_dropped(): void
+    {
+        $data = $this->deceasedMotherFilled($this->motherData(true));
+        $data['deceased_mother_section_opened'] = '1';
+        $request = $this->requestFor($data);
+
+        $this->invoke('discardHiddenDeceasedMother', [$request]);
+
+        $this->assertSame('444444444', $request->input('deceased_mother_id'), 'فتح الخانة يعني فعل المستخدم فلا تُمسح بصمت');
+        $errors = $this->assertInvalid(
+            fn () => $this->invoke('validatePublicRegistration', [$request]),
+            ['mother_is_alive', 'deceased_mother_id']
+        );
+        $messages = implode(' ', array_merge($errors['mother_is_alive'], $errors['deceased_mother_id']));
+        // سبب الرفض لا يجوز أن يطلب تعديل صلة القرابة
+        $this->assertStringNotContainsString('صلة القرابة', $messages);
+        $this->assertStringContainsString('لم يتم حفظ الطلب', $messages);
+    }
+
+    public function test_opened_deceased_mother_block_is_rejected_when_the_guardian_is_the_mother(): void
+    {
+        $data = $this->deceasedMotherFilled($this->orphanData());
+        $data['deceased_mother_section_opened'] = '1';
+
+        $errors = $this->assertInvalid(
+            fn () => $this->invoke('validatePublicRegistration', [$this->requestFor($data)]),
+            ['deceased_mother_id']
+        );
+        $this->assertStringContainsString('الوصية هي الأم', $errors['deceased_mother_id'][0]);
+    }
+
+    public function test_deceased_mother_inputs_survive_when_the_mother_is_declared_dead(): void
+    {
+        foreach (['1', '0', null] as $flag) {
+            $data = $this->motherData(false);
+            if ($flag !== null) {
+                $data['deceased_mother_section_opened'] = $flag;
+            }
+            $request = $this->requestFor($data);
+
+            $this->invoke('discardHiddenDeceasedMother', [$request]);
+
+            $this->assertSame('444444444', $request->input('deceased_mother_id'));
+            $this->assertSame('2021-02-03', $request->input('mother_death_date'), 'flag=' . var_export($flag, true));
+        }
+        $this->assertNull($this->invoke('validatePublicRegistration', [$this->requestFor($this->motherData(false))]));
+    }
+
+    public function test_deceased_mother_document_group_is_skipped_for_a_living_mother(): void
+    {
+        $request = $this->requestFor($this->deceasedMotherFilled($this->motherData(true)));
+
+        $this->assertArrayNotHasKey('deceased_mother', $this->invoke('publicDocumentGroups', [$request, '123456']));
+        $this->assertArrayHasKey('deceased_mother', $this->invoke('publicDocumentGroups', [
+            $this->requestFor($this->motherData(false)), '123456',
+        ]));
+    }
+
+    public function test_dead_people_mother_columns_are_nulled_for_a_living_mother(): void
+    {
+        $alive = $this->invoke('deceasedMotherColumnValues', [
+            $this->requestFor($this->deceasedMotherFilled($this->motherData(true))),
+        ]);
+        $this->assertSame(array_fill_keys(self::DECEASED_MOTHER_COLUMNS, null), $alive);
+
+        $guardianIsMother = $this->invoke('deceasedMotherColumnValues', [
+            $this->requestFor($this->deceasedMotherFilled($this->orphanData())),
+        ]);
+        $this->assertSame(array_fill_keys(self::DECEASED_MOTHER_COLUMNS, null), $guardianIsMother);
+
+        $dead = $this->invoke('deceasedMotherColumnValues', [$this->requestFor($this->motherData(false))]);
+        $this->assertSame('444444444', $dead['mother_id']);
+        $this->assertSame('2021-02-03', $dead['mother_death_date']);
+    }
+
+    public function test_living_mother_save_clears_stale_deceased_portal_values(): void
+    {
+        $this->createPromotionSchema();
+        $staleRows = [
+            'field_mother_status' => 'متوفية',
+            'field_mother_id' => '444444444',
+            'field_mother_first_name' => 'مريم',
+            'field_mother_death_date' => '2021-02-03',
+            'field_mother_death_reason' => '1',
+            'field_living_mother_first_name' => 'مريم القديمة',
+        ];
+        foreach ($staleRows as $fieldKey => $fieldValue) {
+            \App\Models\PortalGeneralRegistrationFieldValue::create([
+                'file_id_number' => '123456', 'identity_number' => '111111111',
+                'field_key' => $fieldKey, 'field_value' => $fieldValue,
+            ]);
+        }
+
+        $this->invoke('saveLivingMotherToPortal', [
+            $this->requestFor($this->motherData(true)), '123456', '444444444', false,
+        ]);
+
+        $saved = \App\Models\PortalGeneralRegistrationFieldValue::where('file_id_number', 123456)
+            ->pluck('field_value', 'field_key');
+        $this->assertSame('حية', $saved['field_mother_status']);
+        $this->assertSame('مريم', $saved['field_living_mother_first_name']);
+        foreach (['field_mother_id', 'field_mother_first_name', 'field_mother_death_date', 'field_mother_death_reason'] as $key) {
+            $this->assertArrayNotHasKey($key, $saved->all(), $key.' بقايا أم متوفية يجب أن تُحذف');
+        }
+    }
+
+    public function test_full_store_ignores_hidden_deceased_mother_for_a_living_mother(): void
+    {
+        $this->createPromotionSchema();
+        $data = $this->deceasedMotherFilled($this->motherData(true));
+        // هوية غير مرتبطة بملف آخر: المسار العادي للحفظ لا طابور التحويل
+        $data['data_id_number'] = '888888888';
+        $data['attachments'] = [];
+        $files = [];
+        foreach ([['main', 'identity'], ['family_0', 'identity'], ['deceased_father', 'death'], ['deceased_mother', 'death']] as $offset => [$person, $type]) {
+            $data['attachments'][$offset] = ['person_identity_number' => $person, 'file_type' => $type];
+            $files[$offset] = ['file' => UploadedFile::fake()->image($person.'.jpg')];
+        }
+        $request = $this->requestFor($data);
+        $request->files->set('attachments', $files);
+
+        $response = $this->controller->store($request);
+
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame(1, DB::table('dead_people')->count(), 'صف المتوفين يبقى لأجل الأب المتوفى');
+        foreach (self::DECEASED_MOTHER_COLUMNS as $column) {
+            $this->assertNull(DB::table('dead_people')->value($column), $column.' لا يجب أن يُكتب لأم حية');
+        }
+        $this->assertSame('333333333', DB::table('dead_people')->value('father_id'));
+        $this->assertSame(3, DB::table('attachments')->count(), 'مرفق الأم المتوفية لا يصل إلى الموقع');
+        $this->assertSame([], DB::table('attachments')->where('person_identity_number', '444444444')->pluck('id')->all());
+        $this->assertSame('حية', \App\Models\PortalGeneralRegistrationFieldValue::where('file_id_number', 123456)
+            ->where('field_key', 'field_mother_status')->value('field_value'));
+    }
+
+    public function test_registration_page_marks_the_deceased_mother_block_state_and_stops_blaming_relationship(): void
+    {
+        $deceased = file_get_contents(base_path('resources/views/user/generalRegistration/component/deceased.blade.php'));
+        $this->assertStringContainsString('name="deceased_mother_section_opened"', $deceased);
+
+        $toggle = file_get_contents(base_path('resources/views/user/generalRegistration/javascript/manageDaedTap.blade.php'));
+        $this->assertMatchesRegularExpression('/function showMotherSection\(\)[\s\S]{0,700}deceased_mother_section_opened[^\n]*= *\'1\'/', $toggle);
+        $this->assertMatchesRegularExpression('/function hideMotherSection\(\)[\s\S]{0,700}deceased_mother_section_opened[^\n]*= *\'0\'/', $toggle);
+
+        $manage = file_get_contents(base_path('resources/views/user/generalRegistration/javascript/manageForm.blade.php'));
+        $this->assertStringNotContainsString("add(field('data_relationship'), 'بيانات الأم المتوفاة", $manage);
+        $this->assertMatchesRegularExpression('/add\(field\(\'deceased_mother_id\'\), [^\n]*الأم المتوفاة[^\n]*قيد الحياة/', $manage);
+    }
 }

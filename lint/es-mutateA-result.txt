@@ -1,0 +1,14 @@
+partial-date-rule: matched 1
+  FAILED  Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature                
+  Tests:    1 failed, 26 passed (110 assertions)
+merge-rule: matched 1
+  FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces            
+  Tests:    1 failed, 26 passed (112 assertions)
+iso-rule: matched 1
+  FAILED  Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse                          
+  Tests:    1 failed, 26 passed (111 assertions)
+order-swap: path@36 cb@39 close@47
+  order-swap result:
+  FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed                     
+  Tests:    1 failed, 26 passed (110 assertions)
+restored: IDENTICAL

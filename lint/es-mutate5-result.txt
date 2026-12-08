@@ -1,0 +1,15 @@
+  FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+      196▕         $normalized = ErrorSignature::normalize($raw);
+    Tests:    1 failed, 25 passed (93 assertions)
+  Tests:    26 passed (102 assertions)
+  FAILED  Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+      337▕         $one = ErrorSignature::normalize('أُغلقت الجلسة 03:10:01 تمهيدًا');
+      338▕         $two = ErrorSignature::normalize('أُغلقت الجلسة 04:11:59 تمهيدًا');
+    Tests:    1 failed, 25 passed (101 assertions)
+placeholder-merge: NEEDLE MATCHED 0 LINES (expected 1)
+  Tests:    26 passed (102 assertions)
+json-cut-clean: (deleted lines 30-83)
+  LINT BROKEN: PHP Parse error:  Unclosed '{' on line 22 in app/Support/PortalDiagnostics/ErrorSignature.
+  NO OUTPUT (command produced nothing)
+path-rule-after-filename: ANCHORS NOT FOUND
+restored: IDENTICAL

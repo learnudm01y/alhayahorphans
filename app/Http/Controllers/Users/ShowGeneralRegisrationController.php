@@ -3923,7 +3923,10 @@ $groupedFields = $sorted;
                     ]);
                 }
 
-                $organizationName = $sponsorship->sponsor?->sponsor_name ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
+                // مجلد موحَّد {اسم المكفول}_{هويته} كما في بقية المسارات، واسم
+                // الملف يبقى من resolve() بلا هوية لأن الهوية عمود مستقل فيه.
+                $organizationName = DriveOrphanName::orgName($sponsorship);
+                $orphanFolder = DriveOrphanName::folderName($sponsorship);
                 $orphanName = DriveOrphanName::resolve($sponsorship) ?: (string) $sponsorship->identity_number;
 
                 Log::info('ATTACHMENTS_UPLOAD_START', [
@@ -3990,8 +3993,8 @@ $groupedFields = $sorted;
                         throw new \Exception('فشل الاتصال بـ Rclone. تأكد من إعدادات RCLONE_PATH و RCLONE_REMOTE_NAME في ملف .env');
                     }
 
-                    // إنشاء مسار المجلد: temp/اسم الجمعية/اسم الشخص
-                    $basePath = $rcloneService->createFolderStructure($organizationName, $orphanName);
+                    // إنشاء مسار المجلد: temp/اسم الجمعية/اسم المكفول_هويته
+                    $basePath = $rcloneService->createFolderStructure($organizationName, $orphanFolder);
 
                     // مسار التخزين المحلي
                     $fileIdNumber = $sponsorship->relation_id_number ?: $sponsorship->internal_file_number;
@@ -4033,7 +4036,7 @@ $groupedFields = $sorted;
                             $uploadResult = $rcloneService->uploadFile(
                                 $file->getRealPath(),
                                 $organizationName,
-                                $orphanName,
+                                $orphanFolder,
                                 $driveFileName,
                                 $extension,
                                 $fileIndex
@@ -4198,7 +4201,7 @@ $groupedFields = $sorted;
 
                     $temporaryFolder = $driveService->getOrCreateFolder($this->sanitizeDriveName('temporary'), $driveParentId);
                     $orgFolder = $driveService->getOrCreateFolder($this->sanitizeDriveName($organizationName), $temporaryFolder['id']);
-                    $personFolder = $driveService->getOrCreateFolder($this->sanitizeDriveName($orphanName), $orgFolder['id']);
+                    $personFolder = $driveService->getOrCreateFolder($this->sanitizeDriveName($orphanFolder), $orgFolder['id']);
 
                     foreach ($validAttachments as $docTypeId => $files) {
                     // الحصول على نوع المستند
@@ -4922,8 +4925,8 @@ $groupedFields = $sorted;
         $disk = Storage::disk('public');
         $driveEnabled = (bool) ($sponsorship->sponsor?->google_drive_enabled ?? false)
             && (bool) config('services.rclone.enabled', false);
-        $organizationName = $sponsorship->sponsor?->sponsor_name
-            ?: ($sponsorship->sponsoring_organization ?: 'غير محدد');
+        $organizationName = DriveOrphanName::orgName($sponsorship);
+        $orphanFolder = DriveOrphanName::folderName($sponsorship);
         $orphanName = DriveOrphanName::resolve($sponsorship) ?: (string) $sponsorship->identity_number;
         $storedAttachmentIds = [];
         $driveUploads = [];
@@ -4983,7 +4986,9 @@ $groupedFields = $sorted;
                     // البطاقة تملأ «الاسم» بلقب الدور عند غياب الاسم المسجَّل،
                     // واللقب ليس اسماً: نُمرّره null فتتولّى المهمة حلّ الاسم من
                     // هوية المرفق، وإن فشلته بقي الاسم كما هو باسم المكفول.
-                    ($person['name'] ?? '') !== ($person['label'] ?? '') ? trim((string) $person['name']) : null
+                    ($person['name'] ?? '') !== ($person['label'] ?? '') ? trim((string) $person['name']) : null,
+                    // بيت الأسرة الموحَّد، لا اسم صاحب البطاقة.
+                    $orphanFolder
                 );
             } catch (\Throwable $exception) {
                 // القيد الفريد (local_file_hash + entity_type + entity_id) يرفض

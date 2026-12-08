@@ -62,41 +62,20 @@ public sealed class OperationsController(
         CreateAidEntitlementRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.Envelope.OperationId != request.OperationId ||
-            request.Envelope.OperationType != SyncOperationType.Create ||
-            request.Envelope.Entity.EntityType != "AidEntitlement" ||
-            request.Envelope.Entity.ClientUuid == Guid.Empty ||
-            string.IsNullOrWhiteSpace(request.BeneficiaryIdentityNumberSnapshot) ||
-            string.IsNullOrWhiteSpace(request.BeneficiaryFullNameSnapshot) ||
-            string.IsNullOrWhiteSpace(request.Status) ||
-            request.Amount.HasValue != !string.IsNullOrWhiteSpace(request.CurrencyCode))
+        string? failure = EntitlementValidation.Validate(request);
+        if (failure is not null)
         {
-            return BadRequest();
+            return BadRequest(failure);
         }
 
-        EntityReference[] sponsorshipReferences = request.Envelope.Entity.References
-            .Where(reference => reference.FieldName == "sponsorship_client_uuid")
-            .ToArray();
-        if (request.SponsorshipClientUuid is Guid sponsorshipUuid)
-        {
-            if (sponsorshipReferences.Length != 1 ||
-                sponsorshipReferences[0].TargetEntityType != EntityTypes.Sponsorship ||
-                sponsorshipReferences[0].TargetClientUuid != sponsorshipUuid ||
-                sponsorshipReferences[0].Kind != EntityReferenceKind.Field)
-            {
-                return BadRequest();
-            }
-        }
-        else if (sponsorshipReferences.Length != 0)
-        {
-            return BadRequest();
-        }
-
+        string status = EntitlementValidation.NormalizeStatus(request.Status);
+        string? currencyCode = EntitlementValidation.NormalizeCurrencyCode(request.CurrencyCode);
+        string canonicalId = EntityTypes.LocalCanonicalId(request.Envelope.Entity.ClientUuid);
         string deviceId = GetDeviceId();
         await _idempotencyService.RegisterClientUuidAsync(
-            "AidEntitlement",
+            EntityTypes.AidEntitlement,
             request.Envelope.Entity.ClientUuid,
-            $"local:{request.Envelope.Entity.ClientUuid:N}",
+            canonicalId,
             cancellationToken).ConfigureAwait(false);
         LocalOperationResult result = await _idempotencyService.ExecuteAsync(
             request.OperationId,
@@ -104,15 +83,32 @@ public sealed class OperationsController(
             deviceId,
             "aid_entitlement.create",
             request.Envelope,
-            (db, envelope, _) =>
+            async (db, envelope, token) =>
             {
+                bool compositeKeyTaken = await db.AidEntitlements
+                    .IgnoreQueryFilters()
+                    .AnyAsync(
+                        item => item.FamilyFileIdNumber == request.FamilyFileIdNumber &&
+                            item.FamilyMemberClientUuid == request.FamilyMemberClientUuid &&
+                            item.AidCycleId == request.AidCycleId &&
+                            item.AidCategoryId == request.AidCategoryId,
+                        token)
+                    .ConfigureAwait(false);
+                if (compositeKeyTaken)
+                {
+                    return LocalBusinessResult.Conflict(
+                        envelope.Entity.ClientUuid,
+                        null,
+                        EntitlementValidation.CollisionConflictType);
+                }
+
                 AidEntitlement entitlement = new()
                 {
                     Id = envelope.Entity.ClientUuid,
                     FamilyFileIdNumber = request.FamilyFileIdNumber,
                     FamilyMemberClientUuid = request.FamilyMemberClientUuid,
-                    BeneficiaryIdentityNumberSnapshot = request.BeneficiaryIdentityNumberSnapshot,
-                    BeneficiaryFullNameSnapshot = request.BeneficiaryFullNameSnapshot,
+                    BeneficiaryIdentityNumberSnapshot = request.BeneficiaryIdentityNumberSnapshot.Trim(),
+                    BeneficiaryFullNameSnapshot = request.BeneficiaryFullNameSnapshot.Trim(),
                     AidCycleId = request.AidCycleId,
                     AidCategoryId = request.AidCategoryId,
                     AidItemId = request.AidItemId,
@@ -121,14 +117,14 @@ public sealed class OperationsController(
                     SponsorshipClientUuid = request.SponsorshipClientUuid,
                     Amount = request.Amount,
                     Quantity = request.Quantity,
-                    CurrencyCode = request.CurrencyCode,
-                    Status = request.Status,
+                    CurrencyCode = currencyCode,
+                    Status = status,
                     EligibleAt = request.EligibleAt,
                     Notes = request.Notes,
                     LastModifiedByDeviceId = deviceId
                 };
                 db.AidEntitlements.Add(entitlement);
-                return Task.FromResult(LocalBusinessResult.Completed(entitlement.Id, 1));
+                return LocalBusinessResult.Completed(entitlement.Id, 1);
             },
             cancellationToken).ConfigureAwait(false);
         return ToActionResult(result);
@@ -237,6 +233,208 @@ public sealed class OperationsController(
 
     private string GetDeviceId() => User.FindFirstValue(DeviceClaimTypes.DeviceId)
         ?? throw new InvalidOperationException("The authenticated device claim is missing.");
+}
+
+/// <summary>
+/// The server-side contract for a locally created aid entitlement: which values are accepted at all, how they
+/// are normalized before they are stored, and the conflict signal used when the composite key is already held by
+/// a row the query filter hides (including a soft-deleted one). Every rejection returns a stable machine code so
+/// the desktop can show which rule failed instead of a contentless HTTP status.
+/// </summary>
+public static class EntitlementValidation
+{
+    public const string CollisionConflictType = "duplicate_entitlement_key";
+    public const string SponsorshipReferenceField = "sponsorship_client_uuid";
+    public const string FamilyMemberReferenceField = "family_member_client_uuid";
+    public const int BeneficiaryIdentityMaxLength = 100;
+    public const int BeneficiaryFullNameMaxLength = 400;
+
+    private static readonly string[] AcceptedStatuses = ["approved", "rejected", "cancelled"];
+    private static readonly string[] AcceptedReferenceFields =
+        [SponsorshipReferenceField, FamilyMemberReferenceField];
+
+    public static IReadOnlyList<string> StatusValues => AcceptedStatuses;
+
+    public static string NormalizeStatus(string status) => status.Trim().ToLowerInvariant();
+
+    public static string? NormalizeCurrencyCode(string? currencyCode) =>
+        string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant();
+
+    public static string? Validate(CreateAidEntitlementRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        SyncEnvelope envelope = request.Envelope;
+        if (envelope.OperationId != request.OperationId ||
+            envelope.OperationType != SyncOperationType.Create ||
+            !string.Equals(envelope.Entity.EntityType, EntityTypes.AidEntitlement, StringComparison.Ordinal) ||
+            StatesAnIdentityTheServerWouldNotAssign(envelope.Entity))
+        {
+            return FailureCodes.Envelope;
+        }
+
+        if (envelope.Entity.ClientUuid == Guid.Empty)
+        {
+            return FailureCodes.ClientUuid;
+        }
+
+        if (envelope.ExtensionData is { } metadata &&
+            metadata.Keys.Any(SyncRequestMetadata.InternalKeys.Contains))
+        {
+            return FailureCodes.InternalMetadata;
+        }
+
+        if (request.FamilyFileIdNumber == 0)
+        {
+            return FailureCodes.FamilyFileIdNumber;
+        }
+
+        if (OutsideLength(request.BeneficiaryIdentityNumberSnapshot, BeneficiaryIdentityMaxLength))
+        {
+            return FailureCodes.BeneficiaryIdentity;
+        }
+
+        if (OutsideLength(request.BeneficiaryFullNameSnapshot, BeneficiaryFullNameMaxLength))
+        {
+            return FailureCodes.BeneficiaryFullName;
+        }
+
+        if (request.AidCycleId == Guid.Empty)
+        {
+            return FailureCodes.AidCycleId;
+        }
+
+        if (request.AidCategoryId == Guid.Empty)
+        {
+            return FailureCodes.AidCategoryId;
+        }
+
+        if (request.DonorOrganizationId == Guid.Empty)
+        {
+            return FailureCodes.DonorOrganization;
+        }
+
+        if (request.AidItemId == Guid.Empty || request.SupplierId == Guid.Empty ||
+            request.FamilyMemberClientUuid == Guid.Empty || request.SponsorshipClientUuid == Guid.Empty)
+        {
+            return FailureCodes.OptionalIdentifier;
+        }
+
+        if (!AcceptedStatuses.Contains(NormalizeStatus(request.Status), StringComparer.Ordinal))
+        {
+            return FailureCodes.Status;
+        }
+
+        if (request.Amount is decimal amount && amount <= 0m)
+        {
+            return FailureCodes.Amount;
+        }
+
+        if (request.Quantity is decimal quantity && quantity <= 0m)
+        {
+            return FailureCodes.Quantity;
+        }
+
+        string? currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        if (currencyCode is not null && !IsCurrencyCode(currencyCode))
+        {
+            return FailureCodes.CurrencyCode;
+        }
+
+        bool moneySupplied = request.Amount is not null;
+        bool currencySupplied = currencyCode is not null;
+        if (moneySupplied != currencySupplied)
+        {
+            return FailureCodes.CurrencyCode;
+        }
+
+        return ValidateReferences(request, envelope);
+    }
+
+    /// <summary>
+    /// The create endpoint assigns the entitlement identity itself, so a request may state one only in the single
+    /// spelling that identity has. A request carrying any other form is refused rather than stored under two ids.
+    /// </summary>
+    private static bool StatesAnIdentityTheServerWouldNotAssign(EntityDescriptor entity) =>
+        entity.CanonicalId is string canonicalId &&
+        !string.Equals(canonicalId, EntityTypes.LocalCanonicalId(entity.ClientUuid), StringComparison.Ordinal);
+
+    private static bool OutsideLength(string value, int maxLength) =>
+        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength;
+
+    private static bool IsCurrencyCode(string value) =>
+        value.Length == 3 && value.All(char.IsLetter) && value == value.ToUpperInvariant();
+
+    private static string? ValidateReferences(CreateAidEntitlementRequest request, SyncEnvelope envelope)
+    {
+        List<EntityReference> references = envelope.Entity.References;
+        string[] fieldNames = [.. references.Select(reference => reference.FieldName)];
+        if (fieldNames.Distinct(StringComparer.Ordinal).Count() != fieldNames.Length)
+        {
+            return FailureCodes.DuplicateReferenceField;
+        }
+
+        if (fieldNames.Any(name => string.IsNullOrWhiteSpace(name)) ||
+            fieldNames.Any(name => !AcceptedReferenceFields.Contains(name, StringComparer.Ordinal)))
+        {
+            return FailureCodes.ReferenceField;
+        }
+
+        foreach (EntityReference reference in references)
+        {
+            if (reference.Kind != EntityReferenceKind.Field ||
+                reference.TargetClientUuid is not Guid targetUuid ||
+                targetUuid == Guid.Empty ||
+                reference.IsDeleted)
+            {
+                return FailureCodes.ReferenceTarget;
+            }
+
+            if (reference.FieldName == SponsorshipReferenceField)
+            {
+                if (reference.TargetEntityType != EntityTypes.Sponsorship ||
+                    targetUuid != request.SponsorshipClientUuid)
+                {
+                    return FailureCodes.ReferenceTarget;
+                }
+            }
+            else if (reference.TargetEntityType != EntityTypes.Family || targetUuid != request.FamilyMemberClientUuid)
+            {
+                return FailureCodes.ReferenceTarget;
+            }
+        }
+
+        bool referencesSponsorship = fieldNames.Contains(SponsorshipReferenceField, StringComparer.Ordinal);
+        bool referencesMember = fieldNames.Contains(FamilyMemberReferenceField, StringComparer.Ordinal);
+        bool sponsorsSupplied = request.SponsorshipClientUuid is not null;
+        bool memberSupplied = request.FamilyMemberClientUuid is not null;
+        if (referencesSponsorship != sponsorsSupplied || referencesMember != memberSupplied)
+        {
+            return FailureCodes.ReferenceField;
+        }
+
+        return null;
+    }
+
+    public static class FailureCodes
+    {
+        public const string Envelope = "entitlement_envelope";
+        public const string ClientUuid = "entitlement_client_uuid";
+        public const string InternalMetadata = "entitlement_internal_metadata";
+        public const string FamilyFileIdNumber = "entitlement_family_file_id";
+        public const string BeneficiaryIdentity = "entitlement_beneficiary_identity";
+        public const string BeneficiaryFullName = "entitlement_beneficiary_name";
+        public const string AidCycleId = "entitlement_aid_cycle";
+        public const string AidCategoryId = "entitlement_aid_category";
+        public const string DonorOrganization = "entitlement_donor_organization";
+        public const string OptionalIdentifier = "entitlement_optional_identifier";
+        public const string Status = "entitlement_status";
+        public const string Amount = "entitlement_amount";
+        public const string Quantity = "entitlement_quantity";
+        public const string CurrencyCode = "entitlement_currency_code";
+        public const string ReferenceField = "entitlement_reference_field";
+        public const string ReferenceTarget = "entitlement_reference_target";
+        public const string DuplicateReferenceField = "entitlement_duplicate_reference";
+    }
 }
 
 public sealed class CreateAidOperationRequest

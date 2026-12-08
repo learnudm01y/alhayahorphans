@@ -60,12 +60,12 @@ public sealed class SponsorshipRepository(ISyncServiceClient client, TimeProvide
         List<RepositoryEntity> matches = [];
         foreach (string sourceId in sourceIds)
         {
-            IReadOnlyList<RepositoryEntity> rows = await QueryAllAsync("AidEntitlement", token, sourceId)
+            IReadOnlyList<RepositoryEntity> rows = await QueryAllAsync(EntityTypes.AidEntitlement, token, sourceId)
                 .ConfigureAwait(false);
             foreach (RepositoryEntity row in rows)
             {
                 JsonObject payload = JsonNode.Parse(row.PayloadJson)!.AsObject();
-                if (payload["sponsorshipClientUuid"]?.GetValue<Guid>() == sponsorshipClientUuid)
+                if (payload[EntitlementPayload.SponsorshipClientUuid]?.GetValue<Guid>() == sponsorshipClientUuid)
                 {
                     matches.Add(row);
                 }

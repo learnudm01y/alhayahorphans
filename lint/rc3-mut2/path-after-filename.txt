@@ -1,0 +1,41 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.27s
+  ✓ normalization collapses ids paths ips and sql                                                                0.07s
+  ✓ a pathological message is cut to the signature cap                                                           0.06s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.12s
+  ✓ a short crc32 still yields four hex digits                                                                   0.13s
+  ✓ paths and file names leave no volatile fragment                                                              0.12s
+  ✓ dates written inside a message do not split a signature                                                      0.23s
+  ✓ a marker with or without variation selector shares one code                                                  0.19s
+  ✓ collapsing a token never merges two different messages                                                       0.10s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.12s
+  ✓ a message that is only context leaves an empty signature                                                     0.24s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.11s
+  ✓ a bare clock time in a message still collapses                                                               0.15s
+  ✓ a json object inside a message keeps the text after it                                                       0.13s
+  ✓ a stable file name stays while an upload name folds                                                          0.07s
+  ⨯ the path rules apply before file names are weighed                                                           0.08s
+  ✓ a url host is not folded into a path                                                                         0.11s
+  ✓ normalization is idempotent over every measured shape                                                        0.09s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.13s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+  Failed asserting that 'عطل في <path>:12 عند التحميل' [UTF-8](length: 43) does not contain ":12" [ASCII](length: 3).
+
+  at tests\Feature\PortalDiagnosticsTest.php:392
+    388▕         // قاعدةُ الأسماء بقي `:12` خارج `<path>` وتغيّر الرمز بتبديل السطحين (recheck-2 §N5).
+    389▕         $windows = ErrorSignature::normalize('💥 عطل في E:\\laragon\\www\\x\\a.php:12 عند التحميل');
+    390▕
+    391▕         $this->assertStringContainsString('<path>', $windows);
+  ➜ 392▕         $this->assertStringNotContainsString(':12', $windows);
+    393▕         $this->assertStringNotContainsString('laragon', $windows);
+    394▕
+    395▕         $linux = ErrorSignature::normalize('💥 عطل في /var/www/html/alhayahorphans/app/X.php:12 عند التحميل');
+    396▕         $this->assertStringContainsString('<path>', $linux);
+
+  1   tests\Feature\PortalDiagnosticsTest.php:392
+
+
+  Tests:    1 failed, 18 passed (83 assertions)
+  Duration: 2.84s

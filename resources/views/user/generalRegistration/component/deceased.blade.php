@@ -89,6 +89,8 @@
 
           <!-- Add Toggle Button -->
           <div class="col-12 mb-3">
+              {{-- يفتح الزر الخانة مرة ثم يغلقها: الحالة تُرسل ليقرر الخادم تجاهل بقايا الخانة المخفية --}}
+              <input type="hidden" name="deceased_mother_section_opened" id="deceased_mother_section_opened" value="{{ old('deceased_mother_section_opened', '0') }}">
               <button type="button" class="btn btn-primary w-100" id="toggleMotherInfo">
                   <i class="fas fa-plus me-2"></i>إضافة بيانات الأم المتوفية
               </button>

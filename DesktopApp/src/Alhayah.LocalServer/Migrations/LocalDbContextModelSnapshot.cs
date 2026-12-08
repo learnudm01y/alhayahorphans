@@ -332,6 +332,8 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
                 .HasMaxLength(64)
                 .HasColumnType("TEXT")
                 .HasColumnName("deleted_by_device_id");
+            // Declared with the entity's CLR type: 20261206000100_AidEntitlements.cs:20 fixes the column as
+            // Column<ulong>(type: "TEXT"), so the migration's explicit type is the schema truth here.
             entity.Property<ulong>("FamilyFileIdNumber")
                 .HasColumnType("TEXT")
                 .HasColumnName("family_file_id_number");

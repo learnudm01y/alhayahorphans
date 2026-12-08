@@ -80,7 +80,7 @@ public sealed class LocalStoreCrudTests
             Assert.NotNull(tombstone.DeletedAtUtc);
             Assert.Equal("synthetic-device", tombstone.DeletedByDeviceId);
             Assert.Equal(3, await context.OutboxOperations.CountAsync());
-            Assert.Equal(3, (await new OutboxRepository(context).GetPendingAsync()).Count);
+            Assert.Equal(3, await context.OutboxOperations.CountAsync(item => item.Status == "Pending"));
             Assert.Equal(3, await context.LocalChangeLog.CountAsync());
             Assert.Equal(3, await context.AuditEntries.CountAsync());
             ClientIdentityMappingEntity identity = await context.ClientIdentityMap

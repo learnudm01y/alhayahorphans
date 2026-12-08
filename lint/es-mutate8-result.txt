@@ -1,0 +1,6 @@
+anchors: {"path":36,"cb":39,"digits":61}
+callback close line: none
+filename-before-path:
+  FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed                     
+  Tests:    1 failed, 26 passed (106 assertions)
+restored: IDENTICAL

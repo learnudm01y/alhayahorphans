@@ -91,18 +91,20 @@ public sealed class OutboxProcessor
                 }
 
                 int attemptCount = operation.AttemptCount + 1;
+                SyncEnvelope? envelope = ReadDispatchEnvelope(operation);
+                if (envelope is null)
+                {
+                    // No transport retry can repair a committed body that cannot be read or that contradicts
+                    // its own row. The row is parked outside the dispatch set on its own, so the rest of the
+                    // source round keeps draining and only this chain stays blocked until a review resolves it.
+                    await ParkUnreadableAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 bool deliveryStarted = false;
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-                        ?? throw new JsonException("The outbox envelope is empty.");
-                    if (envelope.OperationId != operation.OperationId ||
-                        !string.Equals(envelope.SourceId.Value, operation.SourceId, StringComparison.Ordinal))
-                    {
-                        throw new JsonException("The outbox envelope identity does not match its operation.");
-                    }
-
                     deliveryStarted = true;
                     OutboxDelivery delivery = new(operation.OperationId, operation.SourceId, envelope);
                     bool confirmed = true;
@@ -184,6 +186,51 @@ public sealed class OutboxProcessor
         {
             _passGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Reads the committed envelope of a pending row. A body that cannot be parsed, is empty, or names another
+    /// operation or source than its own row is unreadable, because dispatching it would guess at the request.
+    /// </summary>
+    private static SyncEnvelope? ReadDispatchEnvelope(OutboxOperation operation)
+    {
+        SyncEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        if (envelope is null || envelope.OperationId != operation.OperationId ||
+            !string.Equals(envelope.SourceId.Value, operation.SourceId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return envelope;
+    }
+
+    private async Task ParkUnreadableAsync(Guid operationId, CancellationToken cancellationToken)
+    {
+        await using LocalStoreDbContext context = _store.CreateContext();
+        OutboxOperation? operation = await context.OutboxOperations.SingleOrDefaultAsync(
+            item => item.OperationId == operationId && item.SourceId == _sourceId && item.Status == "Pending",
+            cancellationToken).ConfigureAwait(false);
+        if (operation is null)
+        {
+            return;
+        }
+
+        operation.Status = SyncCommitSequence.HeldStatus;
+        operation.AttemptCount++;
+        operation.LastAttemptAtUtc = _timeProvider.GetUtcNow();
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        _logger.LogWarning(
+            new EventId(28112),
+            "An outbox row was held for review because its committed body could not be read; no content was logged.");
     }
 
     private bool TryGetNextRetry(OutboxOperation operation, out DateTimeOffset nextRetry)

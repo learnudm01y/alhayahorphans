@@ -1,0 +1,30 @@
+    public function test_no_catalog_pattern_is_ill_formed_or_matches_everything(): void
+    {
+        foreach (ErrorCatalog::entries() as $row) {
+            $pattern = $row['pattern'];
+            $warning = null;
+            set_error_handler(static function (int $no, string $msg) use (&$warning): bool {
+                $warning = $msg;
+
+                return true;
+            });
+            $empty = @preg_match($pattern, '');
+            $random = @preg_match($pattern, 'توقيع لم نره قط 42');
+            restore_error_handler();
+
+            $this->assertNull($warning, 'تحذير أثناء تصريف النمط: '.$pattern);
+            $this->assertSame(0, $empty, 'نمط بفرع بديل فارغ يطابق كل شيء: '.$pattern);
+            $this->assertSame(0, $random, 'نمط يبتلع سطرًا عشوائيًا: '.$pattern);
+        }
+    }
+
+    public function test_a_raw_error_line_is_not_hijacked_by_a_level_pattern(): void
+    {
+        $raw = '[2026-12-08 03:10:01] production.ERROR: شيء غريب لم يُصنَّف';
+        $described = ErrorCatalog::describe($raw, 'ERROR', 'server');
+
+        $this->assertFalse($described['known'], 'قاعدة مستوى ابتلعت سطرًا غير مصنّف');
+        $this->assertSame('حرج', $described['severity']);
+        $this->assertSame('server', $described['family']);
+        $this->assertSame('غير مصنّف بعد — أضِفه إلى الكتالوج إن تكرر.', $described['cause']);
+    }

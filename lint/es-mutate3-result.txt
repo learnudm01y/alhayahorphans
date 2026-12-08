@@ -1,0 +1,14 @@
+path-rule: FAILED Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+filename-rule: FAILED Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+ip-rule: FAILED Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+date-rule: FAILED Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+time-rule: FAILED Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+uuid-rule: FAILED Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+hash-rule: FAILED Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+digits-rule: FAILED Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+json-cut: FAILED Tests\Feature\PortalDiagnosticsTest > signature code is stable across days and numbers ErrorException FAILED Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql ErrorException FAILED Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap ErrorException
+connection-tail: FAILED Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+marker-order: FAILED Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+code-padding: FAILED Tests\Feature\PortalDiagnosticsTest > a short crc32 still yields four hex digits
+signature-cap: FAILED Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+restored: IDENTICAL

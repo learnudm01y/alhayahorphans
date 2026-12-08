@@ -1,0 +1,46 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.30s
+  ✓ normalization collapses ids paths ips and sql                                                                0.19s
+  ✓ a pathological message is cut to the signature cap                                                           0.07s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.07s
+  ✓ a short crc32 still yields four hex digits                                                                   0.10s
+  ✓ paths and file names leave no volatile fragment                                                              0.06s
+  ✓ dates written inside a message do not split a signature                                                      0.06s
+  ✓ a marker with or without variation selector shares one code                                                  0.08s
+  ✓ collapsing a token never merges two different messages                                                       0.07s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.09s
+  ✓ a message that is only context leaves an empty signature                                                     0.07s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.07s
+  ⨯ a bare clock time in a message still collapses                                                               0.09s
+  ✓ a json object inside a message keeps the text after it                                                       0.08s
+  ✓ a stable file name stays while an upload name folds                                                          0.06s
+  ✓ the path rules apply before file names are weighed                                                           0.09s
+  ✓ a url host is not folded into a path                                                                         0.07s
+  ✓ normalization is idempotent over every measured shape                                                        0.10s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.13s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+  Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'أُغلقت الجلسة 03:10:01 تمهيدًا'
++'أُغلقت الجلسة 04:11:59 تمهيدًا'
+
+  at tests\Feature\PortalDiagnosticsTest.php:353
+    349▕         // السطر يسقط تثبيت القاعدة دون أن يفشل أي اختبار آخر.
+    350▕         $one = ErrorSignature::normalize('أُغلقت الجلسة 03:10:01 تمهيدًا');
+    351▕         $two = ErrorSignature::normalize('أُغلقت الجلسة 04:11:59 تمهيدًا');
+    352▕
+  ➜ 353▕         $this->assertSame($one, $two);
+    354▕         $this->assertStringContainsString('<time>', $one);
+    355▕     }
+    356▕
+    357▕     public function test_a_json_object_inside_a_message_keeps_the_text_after_it(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:353
+
+
+  Tests:    1 failed, 18 passed (85 assertions)
+  Duration: 2.27s

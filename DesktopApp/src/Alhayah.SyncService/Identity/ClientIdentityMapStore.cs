@@ -42,6 +42,40 @@ public sealed class ClientIdentityMapStore
         IReadOnlyList<LaravelPushOperationResult> results,
         CancellationToken cancellationToken)
     {
+        await using LocalStoreDbContext context = _store.CreateContext();
+        await ApplyPushResultsAsync(context, results, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Applies an acknowledged push through the context the caller already holds. A caller that opened a
+    /// transaction — the outbox acknowledgement — gets the identity map, the cache, the successor rebase and
+    /// the pending-reference rewrite inside that same transaction, so an acknowledgement can never become
+    /// durable in one table while it is still missing from another.
+    /// </summary>
+    public async Task ApplyPushResultsAsync(
+        LocalStoreDbContext context,
+        IReadOnlyList<LaravelPushOperationResult> results,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (context.Database.CurrentTransaction is not null)
+        {
+            await ApplyAcknowledgementAsync(context, results, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await using IDbContextTransaction transaction = await context.Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await ApplyAcknowledgementAsync(context, results, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ApplyAcknowledgementAsync(
+        LocalStoreDbContext context,
+        IReadOnlyList<LaravelPushOperationResult> results,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(results);
         LaravelPushOperationResult[] reported = results
             .Where(result => string.Equals(result.Status, "applied", StringComparison.OrdinalIgnoreCase))
@@ -51,10 +85,6 @@ public sealed class ClientIdentityMapStore
             return;
         }
 
-        await using LocalStoreDbContext context = _store.CreateContext();
-        await using IDbContextTransaction transaction = await context.Database
-            .BeginTransactionAsync(cancellationToken)
-            .ConfigureAwait(false);
         ClientIdentityMap identities = await LoadIdentityMapAsync(context, cancellationToken).ConfigureAwait(false);
         foreach (LaravelPushOperationResult result in reported)
         {
@@ -134,7 +164,6 @@ public sealed class ClientIdentityMapStore
             applied.Select(result => result.OperationId).ToHashSet(),
             cancellationToken).ConfigureAwait(false);
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ClientIdentityMap> LoadIdentityMapAsync(
@@ -184,8 +213,17 @@ public sealed class ClientIdentityMapStore
                 continue;
             }
 
-            SyncEnvelope original = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
-                ?? throw new JsonException("A pending outbox envelope is empty.");
+            SyncEnvelope? original = ReadPendingEnvelope(operation);
+            if (original is null)
+            {
+                // One unreadable body may not abort the identity pass of every other chain. The row is parked
+                // as Held, which is durable and keeps its own chain blocked, because a Held member is never
+                // dispatchable; no content of the row is logged or copied anywhere.
+                operation.Status = SyncCommitSequence.HeldStatus;
+                changed++;
+                continue;
+            }
+
             SyncEnvelope resolved = identities.ResolvePendingReferences(original);
             if (original.OperationType == SyncOperationType.Create)
             {
@@ -207,6 +245,22 @@ public sealed class ClientIdentityMapStore
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// Reads a pending row's committed body. An unparseable document is reported as unreadable instead of
+    /// thrown, so one damaged row cannot roll back the acknowledgement of the operations beside it.
+    /// </summary>
+    private static SyncEnvelope? ReadPendingEnvelope(OutboxOperation operation)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void ValidateAppliedResult(LaravelPushOperationResult result)

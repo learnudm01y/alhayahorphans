@@ -1,0 +1,262 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.39s
+  ⨯ normalization collapses ids paths ips and sql                                                                0.14s
+  ⨯ a pathological message is cut to the signature cap                                                           0.12s
+  ⨯ uuids and truncated json tails do not split a signature                                                      0.16s
+  ✓ a short crc32 still yields four hex digits                                                                   0.12s
+  ⨯ paths and file names leave no volatile fragment                                                              0.14s
+  ⨯ dates written inside a message do not split a signature                                                      0.12s
+  ✓ a marker with or without variation selector shares one code                                                  0.13s
+  ⨯ collapsing a token never merges two different messages                                                       0.13s
+  ⨯ unquoted placeholders survive and keep two reasons apart                                                     0.16s
+  ✓ a message that is only context leaves an empty signature                                                     0.18s
+  ⨯ iso 8601 timestamps inside a message collapse                                                                0.14s
+  ⨯ a bare clock time in a message still collapses                                                               0.09s
+  ⨯ a json object inside a message keeps the text after it                                                       0.09s
+  ⨯ a stable file name stays while an upload name folds                                                          0.11s
+  ⨯ the path rules apply before file names are weighed                                                           0.10s
+  ⨯ a url host is not folded into a path                                                                         0.10s
+  ✓ normalization is idempotent over every measured shape                                                        0.11s
+  ⨯ collapsing leaves no adjacent placeholders or double spaces                                                  0.12s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+  Failed asserting that '' [ASCII](length: 0) contains "<ip>" [ASCII](length: 4).
+
+  at tests\Feature\PortalDiagnosticsTest.php:201
+    197▕         $normalized = ErrorSignature::normalize($raw);
+    198▕
+    199▕         // النواشير نفسها لا غياب النص: حذف قاعدة IP يترك `<n>.<n>.80.<n>` بلا `<ip>`،
+    200▕         // وحذف قاعدة المسار يترك `laragon`، وحذف قاعدة الأرقام يترك `1054`.
+  ➜ 201▕         $this->assertStringContainsString('<ip>', $normalized);
+    202▕         $this->assertStringContainsString('<path>', $normalized);
+    203▕         $this->assertStringContainsString('<n>', $normalized);
+    204▕         $this->assertStringNotContainsString('162.158.80.178', $normalized);
+    205▕         $this->assertStringNotContainsString('laragon', $normalized);
+
+  1   tests\Feature\PortalDiagnosticsTest.php:201
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+  Failed asserting that 0 is identical to 160.
+
+  at tests\Feature\PortalDiagnosticsTest.php:219
+    215▕         // فتتغيّر الحرفة الأخيرة وينفصل الرمز — التوقيع يجب أن يكون نقطة تثبيت (recheck-2 §N7).
+    216▕         $spaced = ErrorSignature::normalize(str_repeat('خطأ معروف ', 60));
+    217▕         $solid = ErrorSignature::normalize(str_repeat('خ', 200));
+    218▕
+  ➜ 219▕         $this->assertSame(160, mb_strlen($solid));
+    220▕         $this->assertLessThanOrEqual(160, mb_strlen($spaced));
+    221▕         $this->assertSame($spaced, ErrorSignature::normalize($spaced));
+    222▕         $this->assertSame(ErrorSignature::code($spaced), ErrorSignature::code(ErrorSignature::normalize($spaced)));
+    223▕     }
+
+  1   tests\Feature\PortalDiagnosticsTest.php:219
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+  Failed asserting that '' [ASCII](length: 0) contains "<hash>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:230
+    226▕     {
+    227▕         $withUuid = ErrorSignature::normalize('فشل رفع الملف 9f2b1c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d في الخادم');
+    228▕         $otherUuid = ErrorSignature::normalize('فشل رفع الملف 1111aaaa-bbbb-cccc-dddd-eeeeffff0000 في الخادم');
+    229▕
+  ➜ 230▕         $this->assertStringContainsString('<hash>', $withUuid);
+    231▕         $this->assertSame($withUuid, $otherUuid);
+    232▕
+    233▕         // رسالة حسمها LogTailer عند 4000 حرف يفقد قوسه الأخير: بلا القصّ البديل يدخل جسم
+    234▕         // JSON الخام إلى التوقيع فتانشقّ الحادثة الواحدة إلى رمزَين.
+
+  1   tests\Feature\PortalDiagnosticsTest.php:230
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+  Failed asserting that '' [ASCII](length: 0) contains "<path>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:259
+    255▕         $relative = ErrorSignature::normalize('app/SupportPortalDiagnosticsFoo.php(123): ->method()');
+    256▕
+    257▕         $this->assertStringNotContainsString('alhayahorphans', $directory);
+    258▕         $this->assertStringNotContainsString('supportportaldiagnosticsfoo', $relative);
+  ➜ 259▕         $this->assertStringContainsString('<path>', $relative);
+    260▕     }
+    261▕
+    262▕     public function test_dates_written_inside_a_message_do_not_split_a_signature(): void
+    263▕     {
+
+  1   tests\Feature\PortalDiagnosticsTest.php:259
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+  Failed asserting that '' [ASCII](length: 0) contains "<date>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:270
+    266▕         $nightOne = ErrorSignature::normalize('فشل cron nightly 2026-12-07 03:00:01 تعطلت المهمة');
+    267▕         $nightTwo = ErrorSignature::normalize('فشل cron nightly 2026-12-08 04:11:59 تعطلت المهمة');
+    268▕
+    269▕         $this->assertSame($nightOne, $nightTwo);
+  ➜ 270▕         $this->assertStringContainsString('<date>', $nightOne);
+    271▕         $this->assertStringNotContainsString('2026-12-07', $nightOne);
+    272▕         $this->assertStringNotContainsString('03:00:01', $nightOne);
+    273▕
+    274▕         // تاريخٌ بلا وقت، وطابع `Ymd-His` داخل اسم أرشيف: هذان من فرع القاعدة الجزئية وحدها،
+
+  1   tests\Feature\PortalDiagnosticsTest.php:270
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+  Failed asserting that '' [ASCII](length: 0) contains "<hash>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:309
+    305▕         // خرجت عائلتان مختلفتان برمز واحد، وهو أسوأ من تفتّت الحادثة.
+    306▕         $upload = ErrorSignature::normalize('فشل الرفع uid=3f2a1b8c9d4e5f6a');
+    307▕         $store = ErrorSignature::normalize('فشل التسجيل uid=3f2a1b8c9d4e5f6a');
+    308▕
+  ➜ 309▕         $this->assertStringContainsString('<hash>', $upload);
+    310▕         $this->assertNotSame(ErrorSignature::code($upload), ErrorSignature::code($store));
+    311▕     }
+    312▕
+    313▕     public function test_unquoted_placeholders_survive_and_keep_two_reasons_apart(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:309
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > unquoted placeholders survive and keep two reasons apart
+  Failed asserting that '' [ASCII](length: 0) contains "{step}" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:320
+    316▕         // ولو ابتُلع لذاب «تعذر الاتصال» و«الترخيص منتهي» في حادثة واحدة أمام المدير.
+    317▕         $timeout = ErrorSignature::normalize('فشل في المرحلة {step}: تعذر الاتصال بالخادم');
+    318▕         $license = ErrorSignature::normalize('فشل في المرحلة {step}: الترخيص منتهي الصلاحية');
+    319▕
+  ➜ 320▕         $this->assertStringContainsString('{step}', $timeout);
+    321▕         $this->assertNotSame(ErrorSignature::code($timeout), ErrorSignature::code($license));
+    322▕     }
+    323▕
+    324▕     public function test_a_message_that_is_only_context_leaves_an_empty_signature(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:320
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+  Failed asserting that '' [ASCII](length: 0) contains "<date>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:342
+    338▕         $offset = ErrorSignature::normalize('انتهى الرمز في 2026-12-07T03:10:01+03:00');
+    339▕
+    340▕         $this->assertSame($one, $two);
+    341▕         $this->assertSame($one, $offset);
+  ➜ 342▕         $this->assertStringContainsString('<date>', $one);
+    343▕         $this->assertStringNotContainsString('03:10', $one);
+    344▕     }
+    345▕
+    346▕     public function test_a_bare_clock_time_in_a_message_still_collapses(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:342
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+  Failed asserting that '' [ASCII](length: 0) contains "<time>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:354
+    350▕         $one = ErrorSignature::normalize('أُغلقت الجلسة 03:10:01 تمهيدًا');
+    351▕         $two = ErrorSignature::normalize('أُغلقت الجلسة 04:11:59 تمهيدًا');
+    352▕
+    353▕         $this->assertSame($one, $two);
+  ➜ 354▕         $this->assertStringContainsString('<time>', $one);
+    355▕     }
+    356▕
+    357▕     public function test_a_json_object_inside_a_message_keeps_the_text_after_it(): void
+    358▕     {
+
+  1   tests\Feature\PortalDiagnosticsTest.php:354
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+  Failed asserting that '' [ASCII](length: 0) contains "حاول المستخدم" [UTF-8](length: 25).
+
+  at tests\Feature\PortalDiagnosticsTest.php:364
+    360▕         // لابتلع «حاول المستخدم لاحقًا» لذاب سببان مختلفان خلف نفس القوس (recheck-2 §N3).
+    361▕         $retry = ErrorSignature::normalize('خطأ في الإرسال {"code":422} حاول المستخدم لاحقًا');
+    362▕         $expired = ErrorSignature::normalize('خطأ في الإرسال {"code":422} انتهت حصة المستفيد');
+    363▕
+  ➜ 364▕         $this->assertStringContainsString('حاول المستخدم', $retry);
+    365▕         $this->assertStringNotContainsString('422', $retry);
+    366▕         $this->assertNotSame(ErrorSignature::code($retry), ErrorSignature::code($expired));
+    367▕     }
+    368▕
+
+  1   tests\Feature\PortalDiagnosticsTest.php:364
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+  Failed asserting that '' [ASCII](length: 0) contains "dashboard.blade.php" [ASCII](length: 19).
+
+  at tests\Feature\PortalDiagnosticsTest.php:378
+    374▕         $payment = ErrorSignature::normalize('تعذر عرض payment.blade.php');
+    375▕         $uploadOne = ErrorSignature::normalize('مرفق لم يُحفظ 400792495_20261207-031001_ab12cd34.jpg');
+    376▕         $uploadTwo = ErrorSignature::normalize('مرفق لم يُحفظ 511122334_20261208-191500_9f8e7d6c.jpg');
+    377▕
+  ➜ 378▕         $this->assertStringContainsString('dashboard.blade.php', $dashboard);
+    379▕         $this->assertNotSame(ErrorSignature::code($dashboard), ErrorSignature::code($payment));
+    380▕         $this->assertStringContainsString('<path>', $uploadOne);
+    381▕         $this->assertStringNotContainsString('400792495', $uploadOne);
+    382▕         $this->assertSame(ErrorSignature::code($uploadOne), ErrorSignature::code($uploadTwo));
+
+  1   tests\Feature\PortalDiagnosticsTest.php:378
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+  Failed asserting that '' [ASCII](length: 0) contains "<path>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:391
+    387▕         // الترتيب حرج: قاعدة المسار تُطوى أولًا فيبتلع فرعُ الجذر ما بعد الاسم، ولو سبقتْه
+    388▕         // قاعدةُ الأسماء بقي `:12` خارج `<path>` وتغيّر الرمز بتبديل السطحين (recheck-2 §N5).
+    389▕         $windows = ErrorSignature::normalize('💥 عطل في E:\\laragon\\www\\x\\a.php:12 عند التحميل');
+    390▕
+  ➜ 391▕         $this->assertStringContainsString('<path>', $windows);
+    392▕         $this->assertStringNotContainsString(':12', $windows);
+    393▕         $this->assertStringNotContainsString('laragon', $windows);
+    394▕
+    395▕         $linux = ErrorSignature::normalize('💥 عطل في /var/www/html/alhayahorphans/app/X.php:12 عند التحميل');
+
+  1   tests\Feature\PortalDiagnosticsTest.php:391
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a url host is not folded into a path
+  Failed asserting that '' [ASCII](length: 0) contains "http://api1.example.com/v1" [ASCII](length: 26).
+
+  at tests\Feature\PortalDiagnosticsTest.php:407
+    403▕         // نهاية مختلفتان `htt<path>` واحدة، وهو اندماج كان قائمًا في الجولتين السابقتين.
+    404▕         $one = ErrorSignature::normalize('timeout http://api1.example.com/v1');
+    405▕         $two = ErrorSignature::normalize('refused http://api2.example.com/v1');
+    406▕
+  ➜ 407▕         $this->assertStringContainsString('http://api1.example.com/v1', $one);
+    408▕         $this->assertNotSame(ErrorSignature::code($one), ErrorSignature::code($two));
+    409▕     }
+    410▕
+    411▕     public function test_normalization_is_idempotent_over_every_measured_shape(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:407
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+  Failed asserting that '' [ASCII](length: 0) contains "<path>" [ASCII](length: 6).
+
+  at tests\Feature\PortalDiagnosticsTest.php:441
+    437▕         $spaced = ErrorSignature::normalize('خطأ في الإرسال {"code":422} حاول المستخدم');
+    438▕
+    439▕         $this->assertStringNotContainsString('<path><path>', $job);
+    440▕         $this->assertStringNotContainsString('<path> <path>', $job);
+  ➜ 441▕         $this->assertStringContainsString('<path>', $job);
+    442▕         $this->assertSame(ErrorSignature::code($job), ErrorSignature::code($other));
+    443▕         $ips = ErrorSignature::normalize('رُفض من 162.158.80.178 162.158.80.179 ثلاث مرات');
+    444▕         $this->assertStringContainsString('<ip>', $ips);
+    445▕         $this->assertStringNotContainsString('<ip> <ip>', $ips);
+
+  1   tests\Feature\PortalDiagnosticsTest.php:441
+
+
+  Tests:    14 failed, 5 passed (46 assertions)
+  Duration: 3.01s

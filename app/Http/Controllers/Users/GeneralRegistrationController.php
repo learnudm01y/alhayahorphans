@@ -730,7 +730,12 @@ class GeneralRegistrationController extends Controller
                 $validator->errors()->add('additional_deceased', 'بيانات المتوفين متاحة في قسم الأيتام فقط.');
             }
             if ($motherDeceased && (!$needsMother || in_array($request->input('mother_is_alive'), ['1', 1], true))) {
-                $validator->errors()->add('mother_is_alive', 'حالة الأم تتعارض مع بيانات الأم المتوفاة. يرجى تصحيح الحالة.');
+                // الخانة فُتحت فعلاً: يُرفض بسبب واضح على حقول الأم المتوفية، ولا يُطلب تعديل صلة القرابة
+                $reason = $needsMother
+                    ? 'الأم مسجَّلة في البيانات الأساسية على أنها على قيد الحياة، فلا يمكن حفظها في خانة الأم المتوفية. صحّحي حالة الأم إلى «متوفية» إن كانت متوفاة فعلاً، أو أفرغي خانة بيانات الأم المتوفية. لم يتم حفظ الطلب.'
+                    : 'الوصية هي الأم لذلك لا يمكن تسجيل الأم كمتوفاة في خانة بيانات الأم المتوفية. أفرغي هذه الخانة. لم يتم حفظ الطلب.';
+                $validator->errors()->add('mother_is_alive', $reason);
+                $validator->errors()->add('deceased_mother_id', $reason);
             }
             if ($motherDeceased && $needsMother && $request->input('mother_id') !== $request->input('deceased_mother_id')) {
                 $validator->errors()->add('deceased_mother_id', 'رقم هوية الأم في البيانات الأساسية لا يطابق رقمها في بيانات المتوفين.');
@@ -767,6 +772,166 @@ class GeneralRegistrationController extends Controller
             }
         });
         $validator->validate();
+    }
+
+    /** حقول خانة «بيانات الأم المتوفية» كما يرسلها نموذج التسجيل. */
+    private const DECEASED_MOTHER_INPUTS = [
+        'deceased_mother_id', 'deceased_mother_first_name', 'deceased_mother_second_name',
+        'deceased_mother_third_name', 'deceased_mother_last_name', 'mother_death_date', 'mother_death_reason',
+    ];
+
+    /** أعمدة الأم في dead_people المقابلة لخانة الأم المتوفية. */
+    private const DECEASED_MOTHER_COLUMNS = [
+        'mother_id', 'mother_first_name', 'mother_second_name', 'mother_third_name',
+        'mother_last_name', 'mother_death_date', 'mother_death_reason',
+    ];
+
+    /** مفاتيح بوابة الأم المتوفية في portal_general_registration_field_values. */
+    private const DECEASED_MOTHER_PORTAL_KEYS = [
+        'field_mother_status', 'field_mother_id', 'field_mother_first_name', 'field_mother_second_name',
+        'field_mother_third_name', 'field_mother_last_name', 'field_mother_death_date', 'field_mother_death_reason',
+    ];
+
+    /**
+     * مصدر الحقيقة في حالة الأم هو إعلان النموذج لا امتلاء خانة المتوفية:
+     * الوصية هي الأم، أو حالة الأم «حية».
+     */
+    private function motherDeclaredAlive(Request $request): bool
+    {
+        $relationship = $request->input('data_relationship');
+
+        if (is_scalar($relationship) && (string) $relationship === '1') {
+            return true;
+        }
+
+        if (in_array($request->input('data_relationship_text'), ['أم', 'الأم'], true)) {
+            return true;
+        }
+
+        $isAlive = $request->input('mother_is_alive');
+
+        return is_scalar($isAlive) && (string) $isAlive === '1';
+    }
+
+    /**
+     * إخفاء خانة الأم المتوفية يعني أن قيمها بقايا النسخ الآلي أو المسودة، لا قرار المستخدم:
+     * تُمسح الحقول وتُستبعد مرفقاتها وملفاتها المؤقتة قبل التحقق، فلا تُكتب في dead_people
+     * ولا تُطالب شهادة وفاة بأمٍّ حية. أما عند فتح الخانة صراحةً فلا تُمسح القيم، لأن
+     * validatePublicRegistration هو من يرفض بالسبب المفصّل بدل إسكات التناقض بصمت.
+     */
+    private function discardHiddenDeceasedMother(Request $request): void
+    {
+        if (!$this->motherDeclaredAlive($request)) {
+            return;
+        }
+
+        if (is_scalar($request->input('deceased_mother_section_opened'))
+            && (string) $request->input('deceased_mother_section_opened') === '1') {
+            return;
+        }
+
+        $hasFieldValues = $request->anyFilled(self::DECEASED_MOTHER_INPUTS);
+        $attachments = $request->input('attachments');
+        $discardedIndexes = [];
+        $tempPaths = [];
+        $deceasedMotherIdentity = is_scalar($request->input('deceased_mother_id'))
+            ? trim((string) $request->input('deceased_mother_id')) : '';
+        $guardianIdentity = is_scalar($request->input('data_id_number'))
+            ? trim((string) $request->input('data_id_number')) : '';
+
+        // هوية المعيل تُستثنى: وسمٌ مطابق لها يخص بطاقة الوصي لا خانة الأم
+        if ($deceasedMotherIdentity === $guardianIdentity) {
+            $deceasedMotherIdentity = '';
+        }
+
+        if (is_array($attachments)) {
+            foreach ($attachments as $index => $attachment) {
+                if (!is_array($attachment)) {
+                    continue;
+                }
+
+                $person = is_scalar($attachment['person_identity_number'] ?? null)
+                    ? trim((string) $attachment['person_identity_number']) : '';
+                $isDeceasedMotherZone = in_array($person, ['deceased_mother', 'default_mother'], true)
+                    || ($deceasedMotherIdentity !== '' && $person === $deceasedMotherIdentity);
+
+                if (!$isDeceasedMotherZone) {
+                    continue;
+                }
+
+                $discardedIndexes[] = $index;
+
+                if (is_string($attachment['temp_path'] ?? null)) {
+                    $tempPaths[] = $attachment['temp_path'];
+                }
+            }
+        }
+
+        if (!$hasFieldValues && $discardedIndexes === []) {
+            return;
+        }
+
+        $request->merge(array_fill_keys(self::DECEASED_MOTHER_INPUTS, null));
+
+        if ($discardedIndexes !== []) {
+            // الفهارس الأصلية لبقية المرفقات تبقى كما هي حتى لا تتغير مطابقة family_{idx}
+            $remaining = $attachments;
+            $remainingFiles = is_array($request->files->get('attachments')) ? $request->files->get('attachments') : [];
+            foreach ($discardedIndexes as $index) {
+                unset($remaining[$index], $remainingFiles[$index]);
+            }
+            $request->merge(['attachments' => $remaining]);
+            // كومة الملفات تُنقّى أيضاً: Request::all() يدمجها، وبقاؤها تُبقي خانة فارضة التحقق
+            $request->files->set('attachments', $remainingFiles);
+        }
+
+        $this->deleteTempAttachments($tempPaths);
+
+        Log::info('🗑️ تجاهل خانة الأم المتوفية لأن الأم حية أو هي الوصية', [
+            'cleared_fields' => $hasFieldValues ? count(self::DECEASED_MOTHER_INPUTS) : 0,
+            'discarded_attachments' => count($discardedIndexes),
+        ]);
+    }
+
+    /** حذف ملفات الرفع المؤقتة المستبعدة، بمسار بوابة التسجيل فقط. */
+    private function deleteTempAttachments(array $tempPaths): void
+    {
+        $disk = \Storage::disk('public');
+
+        foreach (array_unique($tempPaths) as $tempPath) {
+            if (preg_match(self::TEMP_ATTACHMENT_PATH_PATTERN, $tempPath) !== 1
+                || in_array(basename($tempPath), ['.', '..'], true)) {
+                continue;
+            }
+
+            try {
+                $disk->delete($tempPath);
+            } catch (\Throwable $exception) {
+                Log::warning('تعذر حذف ملف مؤقت مستبعد: '
+                    . PortalErrorMessages::maskTechnical($exception->getMessage()));
+            }
+        }
+    }
+
+    /**
+     * أعمدة الأم في dead_people: لا تُكتب من خانة الأم المتوفية إذا أعلن النموذج أنها حية،
+     * حتى لو وصلت قيمها بتعديل يدوي على الطلب.
+     */
+    private function deceasedMotherColumnValues(Request $request): array
+    {
+        if ($this->motherDeclaredAlive($request)) {
+            return array_fill_keys(self::DECEASED_MOTHER_COLUMNS, null);
+        }
+
+        return [
+            'mother_id' => $request->input('deceased_mother_id'),
+            'mother_first_name' => $request->input('deceased_mother_first_name'),
+            'mother_second_name' => $request->input('deceased_mother_second_name'),
+            'mother_third_name' => $request->input('deceased_mother_third_name'),
+            'mother_last_name' => $request->input('deceased_mother_last_name'),
+            'mother_death_date' => $request->input('mother_death_date'),
+            'mother_death_reason' => $request->input('mother_death_reason'),
+        ];
     }
 
     public function approveGuardianPromotion(MemberTransferRequest $transfer, ?int $reviewerId)
@@ -908,6 +1073,8 @@ class GeneralRegistrationController extends Controller
                         unset($rawFamilyMembers['template']);
                         $request->merge(['family_members' => $rawFamilyMembers]);
                     }
+                    // حالة الأم هي الحكم: خانة الأم المتوفية المخفية لا تُكتب ولا تُطلب
+                    $this->discardHiddenDeceasedMother($request);
                     $this->validatePublicRegistration($request);
                 } elseif (is_array($rawFamilyMembers)) {
                     $rawFamilyMembers = array_filter($rawFamilyMembers, function ($member) {
@@ -1578,15 +1745,7 @@ class GeneralRegistrationController extends Controller
                         'father_id' => $request->input('father_id'),
                         'father_death_date' => $request->input('father_death_date'),
                         'father_death_reason' => $request->input('father_death_reason'),
-                        // بيانات الأم
-                        'mother_first_name' => $request->input('deceased_mother_first_name'),
-                        'mother_second_name' => $request->input('deceased_mother_second_name'),
-                        'mother_third_name' => $request->input('deceased_mother_third_name'),
-                        'mother_last_name' => $request->input('deceased_mother_last_name'),
-                        'mother_id' => $request->input('deceased_mother_id'),
-                        'mother_death_date' => $request->input('mother_death_date'),
-                        'mother_death_reason' => $request->input('mother_death_reason'),
-                    ];
+                    ] + $this->deceasedMotherColumnValues($request);
 
                     if ($existingDeadRecord) {
                         $existingDeadRecord->update($deceasedData);
@@ -1663,7 +1822,8 @@ class GeneralRegistrationController extends Controller
             $guardianRelationshipText = $request->input('data_relationship_text', '');
             $motherIsAlive = $request->input('mother_is_alive');
             // الهوية تتبع الحالة المعلنة: الحية من mother_id والمتوفاة من deceased_mother_id
-            $motherId = $motherIsAlive === '1'
+            $motherIsDeclaredAlive = $this->motherDeclaredAlive($request);
+            $motherId = $motherIsDeclaredAlive
                 ? ($request->input('mother_id') ?: $request->input('deceased_mother_id'))
                 : ($request->input('deceased_mother_id') ?: $request->input('mother_id'));
             $motherFilled = $request->filled('mother_first_name') || $request->filled('mother_last_name') || !empty($motherId)
@@ -1694,7 +1854,7 @@ class GeneralRegistrationController extends Controller
                 // ═══════════════════════════════════════════════════════════
                 // الحالة 2: المعيل ليس الأم — حفظ حسب الحالة (حية/متوفية)
                 // ═══════════════════════════════════════════════════════════
-                if ($motherIsAlive === '1') {
+                if ($motherIsDeclaredAlive) {
                     // الأم حية — حفظ البيانات في portal_general_registration_field_values
                     $this->saveLivingMotherToPortal($request, $fileIdNumber, $motherId, false);
                     Log::info('✅ تم حفظ بيانات الأم الحية في portal_general_registration_field_values', [
@@ -2820,7 +2980,7 @@ class GeneralRegistrationController extends Controller
         }
         if ((string) $request->input('data_section_id') === '1') {
             $groups['deceased_father'] = ['identity' => $request->input('father_id'), 'label' => 'الأب المتوفى', 'context' => 'deceased'];
-            if ($request->filled('deceased_mother_id')) {
+            if ($request->filled('deceased_mother_id') && !$this->motherDeclaredAlive($request)) {
                 $groups['deceased_mother'] = ['identity' => $request->input('deceased_mother_id'), 'label' => 'الأم المتوفاة', 'context' => 'deceased'];
             }
             foreach ($request->input('additional_deceased', []) ?? [] as $index => $person) {
@@ -4032,6 +4192,17 @@ class GeneralRegistrationController extends Controller
         $fieldIdentityNumber = $guardianIsMother
             ? $guardianIdentity
             : ($motherId ?: $guardianIdentity);
+
+        // بقايا بوابة الأم المتوفية من طلب سابق تُحذف، وإلا بقي تاريخ وفاة لأم حية
+        try {
+            \App\Models\PortalGeneralRegistrationFieldValue::query()
+                ->where('file_id_number', $fileIdNumber)
+                ->whereIn('field_key', self::DECEASED_MOTHER_PORTAL_KEYS)
+                ->delete();
+        } catch (\Throwable $exception) {
+            Log::warning('تعذر تنظيف بقايا بوابة الأم المتوفية: '
+                . PortalErrorMessages::maskTechnical($exception->getMessage()));
+        }
 
         foreach ($portalFields as $fieldKey => $fieldValue) {
             if (is_null($fieldValue) || $fieldValue === '') {

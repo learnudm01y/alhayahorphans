@@ -44,7 +44,7 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
-            string receipt = RequestReceipt(envelope, payloadJson, searchText);
+            string receipt = ComputeRequestReceipt(envelope, payloadJson, searchText);
             CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
                 .ConfigureAwait(false);
             if (replay is not null)
@@ -118,7 +118,7 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
-            string receipt = RequestReceipt(envelope, null, searchText);
+            string receipt = ComputeRequestReceipt(envelope, null, searchText);
             CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
                 .ConfigureAwait(false);
             if (replay is not null)
@@ -169,7 +169,7 @@ public sealed class UnitOfWork
             .ConfigureAwait(false);
         try
         {
-            string receipt = RequestReceipt(envelope, null, null);
+            string receipt = ComputeRequestReceipt(envelope, null, null);
             CachedEntity? replay = await ResolveCommittedRequestAsync(envelope, receipt, cancellationToken)
                 .ConfigureAwait(false);
             if (replay is not null)
@@ -208,17 +208,15 @@ public sealed class UnitOfWork
         return entity ?? throw new KeyNotFoundException("The active cached entity was not found.");
     }
 
-    private string RequestReceipt(SyncEnvelope envelope, string? payloadJson, string? searchText)
+    /// <summary>
+    /// Computes the receipt that identifies one write request. Only the server-visible parts of the request
+    /// take part: the envelope without its extension data, the payload, and the search text. A receipt arriving
+    /// inside an envelope is never read, because that would let a client choose the identity of a committed
+    /// operation and replay somebody else's request under a matching operation identifier.
+    /// </summary>
+    public static string ComputeRequestReceipt(SyncEnvelope envelope, string? payloadJson, string? searchText)
     {
-        if (envelope.ExtensionData is not null &&
-            envelope.ExtensionData.TryGetValue(SyncRequestMetadata.Receipt, out JsonElement supplied) &&
-            supplied.ValueKind == JsonValueKind.String &&
-            supplied.GetString() is string suppliedReceipt &&
-            suppliedReceipt.Length == 64)
-        {
-            return suppliedReceipt;
-        }
-
+        ArgumentNullException.ThrowIfNull(envelope);
         JsonObject request = new()
         {
             ["envelope"] = JsonSerializer.SerializeToNode(envelope with { ExtensionData = null })
@@ -291,19 +289,39 @@ public sealed class UnitOfWork
 
     private static string CommittedEnvelopeJson(SyncEnvelope envelope, string? payloadJson, string receipt)
     {
-        Dictionary<string, JsonElement> extension = envelope.ExtensionData is null
-            ? []
-            : new Dictionary<string, JsonElement>(envelope.ExtensionData)
-            {
-                [SyncRequestMetadata.Receipt] = JsonSerializer.SerializeToElement(receipt)
-            };
-        extension.Remove(SyncRequestMetadata.CreatePayloadSnapshot);
+        Dictionary<string, JsonElement> extension = SyncRequestMetadata.WithoutInternalKeys(envelope.ExtensionData)
+            ?? [];
+        extension[SyncRequestMetadata.Receipt] = JsonSerializer.SerializeToElement(receipt);
         if (envelope.OperationType == SyncOperationType.Create && payloadJson is not null)
         {
-            extension[SyncRequestMetadata.CreatePayloadSnapshot] = JsonDocument.Parse(payloadJson).RootElement.Clone();
+            JsonElement snapshot = JsonDocument.Parse(payloadJson).RootElement.Clone();
+            extension[SyncRequestMetadata.CreatePayloadSnapshot] = snapshot;
+            if (envelope.Entity.EntityType == EntityTypes.Sponsorship &&
+                CarriesCreatePayload(envelope.ExtensionData, SyncRequestMetadata.SponsorshipCreatePayload, payloadJson))
+            {
+                extension[SyncRequestMetadata.SponsorshipCreatePayload] = snapshot;
+            }
         }
 
         return JsonSerializer.Serialize(envelope with { ExtensionData = extension });
+    }
+
+    /// <summary>
+    /// The sponsorship create snapshot is the one inbound internal key a committed body may keep, and only when
+    /// it states the very payload this create is committing. A different value is a client trying to choose the
+    /// body Laravel will see on a later retry, so it is dropped instead of stored.
+    /// </summary>
+    private static bool CarriesCreatePayload(
+        IReadOnlyDictionary<string, JsonElement>? extensionData,
+        string key,
+        string payloadJson)
+    {
+        if (extensionData is null || !extensionData.TryGetValue(key, out JsonElement value))
+        {
+            return false;
+        }
+
+        return JsonNode.DeepEquals(JsonNode.Parse(value.GetRawText()), JsonNode.Parse(payloadJson));
     }
 
     private async Task AddSynchronizationArtifactsAsync(

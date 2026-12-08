@@ -1,0 +1,69 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.24s
+  ✓ normalization collapses ids paths ips and sql                                                                0.05s
+  ⨯ a pathological message is cut to the signature cap                                                           0.06s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.05s
+  ✓ a short crc32 still yields four hex digits                                                                   0.05s
+  ✓ paths and file names leave no volatile fragment                                                              0.05s
+  ✓ dates written inside a message do not split a signature                                                      0.05s
+  ✓ a marker with or without variation selector shares one code                                                  0.07s
+  ✓ collapsing a token never merges two different messages                                                       0.06s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.05s
+  ✓ a message that is only context leaves an empty signature                                                     0.05s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.06s
+  ✓ a bare clock time in a message still collapses                                                               0.06s
+  ✓ a json object inside a message keeps the text after it                                                       0.06s
+  ✓ a stable file name stays while an upload name folds                                                          0.06s
+  ✓ the path rules apply before file names are weighed                                                           0.07s
+  ✓ a url host is not folded into a path                                                                         0.11s
+  ⨯ normalization is idempotent over every measured shape                                                        0.09s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.05s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+  Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف '
++'خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف'
+
+  at tests\Feature\PortalDiagnosticsTest.php:221
+    217▕         $solid = ErrorSignature::normalize(str_repeat('خ', 200));
+    218▕
+    219▕         $this->assertSame(160, mb_strlen($solid));
+    220▕         $this->assertLessThanOrEqual(160, mb_strlen($spaced));
+  ➜ 221▕         $this->assertSame($spaced, ErrorSignature::normalize($spaced));
+    222▕         $this->assertSame(ErrorSignature::code($spaced), ErrorSignature::code(ErrorSignature::normalize($spaced)));
+    223▕     }
+    224▕
+    225▕     public function test_uuids_and_truncated_json_tails_do_not_split_a_signature(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:221
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization is idempotent over every measured shape
+  not idempotent: خطأ معروف خطأ معروف خطأ معروف
+Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف '
++'خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف خطأ معروف'
+
+  at tests\Feature\PortalDiagnosticsTest.php:426
+    422▕         ];
+    423▕
+    424▕         foreach ($shapes as $shape) {
+    425▕             $once = ErrorSignature::normalize($shape);
+  ➜ 426▕             $this->assertSame($once, ErrorSignature::normalize($once), 'not idempotent: '.mb_substr($shape, 0, 30));
+    427▕             $this->assertSame(ErrorSignature::code($once), ErrorSignature::code(ErrorSignature::normalize($once)));
+    428▕         }
+    429▕     }
+    430▕     public function test_collapsing_leaves_no_adjacent_placeholders_or_double_spaces(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:426
+
+
+  Tests:    2 failed, 17 passed (84 assertions)
+  Duration: 1.64s

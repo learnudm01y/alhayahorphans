@@ -1,6 +1,5 @@
 using Alhayah.Contracts.Domain;
 using Alhayah.LocalData.Data;
-using Alhayah.LocalData.Repositories;
 using Alhayah.LocalData.Services;
 using Alhayah.SyncService.Outbox;
 using Alhayah.SyncService.Services;
@@ -26,7 +25,7 @@ public sealed class OutboxTests
         await using LocalStoreDbContext context = harness.Store.CreateContext();
         Assert.Single(await context.CachedEntities.Where(item => item.ClientUuid == clientUuid).ToArrayAsync());
         Assert.Single(await context.LocalChangeLog.Where(item => item.OperationId == operationId).ToArrayAsync());
-        OutboxOperation pending = Assert.Single(await new OutboxRepository(context).GetPendingAsync());
+        OutboxOperation pending = await context.OutboxOperations.SingleAsync(item => item.Status == "Pending");
         Assert.Equal(operationId, pending.OperationId);
         Assert.Single(await context.AuditEntries.Where(item => item.OperationId == operationId).ToArrayAsync());
     }

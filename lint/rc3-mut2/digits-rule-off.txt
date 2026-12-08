@@ -1,0 +1,41 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.29s
+  ⨯ normalization collapses ids paths ips and sql                                                                0.06s
+  ✓ a pathological message is cut to the signature cap                                                           0.06s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.06s
+  ✓ a short crc32 still yields four hex digits                                                                   0.06s
+  ✓ paths and file names leave no volatile fragment                                                              0.06s
+  ✓ dates written inside a message do not split a signature                                                      0.11s
+  ✓ a marker with or without variation selector shares one code                                                  0.08s
+  ✓ collapsing a token never merges two different messages                                                       0.06s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.07s
+  ✓ a message that is only context leaves an empty signature                                                     0.06s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.07s
+  ✓ a bare clock time in a message still collapses                                                               0.07s
+  ✓ a json object inside a message keeps the text after it                                                       0.08s
+  ✓ a stable file name stays while an upload name folds                                                          0.08s
+  ✓ the path rules apply before file names are weighed                                                           0.08s
+  ✓ a url host is not folded into a path                                                                         0.07s
+  ✓ normalization is idempotent over every measured shape                                                        0.07s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.07s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+  Failed asserting that 'عطل أثناء التسجيل العام في <path> و <ip> و sqlstate[42s22]: column not found: 1054 unknown column 'user_type' …' [UTF-8](length: 137) contains "<n>" [ASCII](length: 3).
+
+  at tests\Feature\PortalDiagnosticsTest.php:203
+    199▕         // النواشير نفسها لا غياب النص: حذف قاعدة IP يترك `<n>.<n>.80.<n>` بلا `<ip>`،
+    200▕         // وحذف قاعدة المسار يترك `laragon`، وحذف قاعدة الأرقام يترك `1054`.
+    201▕         $this->assertStringContainsString('<ip>', $normalized);
+    202▕         $this->assertStringContainsString('<path>', $normalized);
+  ➜ 203▕         $this->assertStringContainsString('<n>', $normalized);
+    204▕         $this->assertStringNotContainsString('162.158.80.178', $normalized);
+    205▕         $this->assertStringNotContainsString('laragon', $normalized);
+    206▕         $this->assertStringNotContainsString('1054', $normalized);
+    207▕         $this->assertStringContainsString('unknown column', $normalized);
+
+  1   tests\Feature\PortalDiagnosticsTest.php:203
+
+
+  Tests:    1 failed, 18 passed (79 assertions)
+  Duration: 1.87s

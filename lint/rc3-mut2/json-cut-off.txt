@@ -1,0 +1,41 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.36s
+  ✓ normalization collapses ids paths ips and sql                                                                0.10s
+  ✓ a pathological message is cut to the signature cap                                                           0.06s
+  ⨯ uuids and truncated json tails do not split a signature                                                      0.08s
+  ✓ a short crc32 still yields four hex digits                                                                   0.09s
+  ✓ paths and file names leave no volatile fragment                                                              0.07s
+  ✓ dates written inside a message do not split a signature                                                      0.06s
+  ✓ a marker with or without variation selector shares one code                                                  0.08s
+  ✓ collapsing a token never merges two different messages                                                       0.06s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.06s
+  ✓ a message that is only context leaves an empty signature                                                     0.05s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.06s
+  ✓ a bare clock time in a message still collapses                                                               0.05s
+  ✓ a json object inside a message keeps the text after it                                                       0.05s
+  ✓ a stable file name stays while an upload name folds                                                          0.06s
+  ✓ the path rules apply before file names are weighed                                                           0.06s
+  ✓ a url host is not folded into a path                                                                         0.05s
+  ✓ normalization is idempotent over every measured shape                                                        0.06s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.09s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+  Failed asserting that 'فشل الرفع {"blob":"ككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككككك' [UTF-8](length: 309) does not contain "blob" [ASCII](length: 4).
+
+  at tests\Feature\PortalDiagnosticsTest.php:237
+    233▕         // رسالة حسمها LogTailer عند 4000 حرف يفقد قوسه الأخير: بلا القصّ البديل يدخل جسم
+    234▕         // JSON الخام إلى التوقيع فتانشقّ الحادثة الواحدة إلى رمزَين.
+    235▕         $truncated = ErrorSignature::normalize('⛔ فشل الرفع {"blob":"'.str_repeat('ك', 200));
+    236▕
+  ➜ 237▕         $this->assertStringNotContainsString('blob', $truncated);
+    238▕         $this->assertSame(ErrorSignature::normalize('⛔ فشل الرفع'), $truncated);
+    239▕     }
+    240▕
+    241▕     public function test_a_short_crc32_still_yields_four_hex_digits(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:237
+
+
+  Tests:    1 failed, 18 passed (85 assertions)
+  Duration: 2.03s

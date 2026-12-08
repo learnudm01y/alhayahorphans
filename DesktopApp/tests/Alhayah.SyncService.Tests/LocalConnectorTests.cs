@@ -660,6 +660,100 @@ public sealed class LocalConnectorTests
     }
 
     [Fact]
+    public async Task PushPendingAsync_WithADamagedCommittedBody_HoldsOnlyThatOperation_AndStillPushesTheHealthyOne()
+    {
+        Guid damagedOperationId = Guid.NewGuid();
+        Guid damagedUuid = Guid.NewGuid();
+        Guid healthyOperationId = Guid.NewGuid();
+        Guid healthyUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(request =>
+        {
+            if (request.Method == HttpMethod.Get && request.PathAndQuery.StartsWith("/local/changes", StringComparison.Ordinal))
+            {
+                return JsonResponse(FeedJson("after-damaged-row", false));
+            }
+
+            return JsonResponse(OperationResultJson(healthyOperationId, healthyUuid, "Completed"));
+        });
+        await SeedAidAsync(fixture.Harness, damagedOperationId, damagedUuid);
+        await SeedAidAsync(
+            fixture.Harness,
+            healthyOperationId,
+            healthyUuid,
+            DateTimeOffset.Parse("2026-11-25T10:00:02Z"));
+        string damagedBody;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            // The committed body can no longer be read, so nothing about the request is known. Guessing a body would
+            // send a record the user never committed, and failing the round would stall the healthy chain beside it.
+            OutboxOperation damaged = await context.OutboxOperations
+                .SingleAsync(operation => operation.OperationId == damagedOperationId);
+            damaged.EnvelopeJson = "{\"notAnEnvelope\":true}";
+            await context.SaveChangesAsync();
+            damagedBody = damaged.EnvelopeJson;
+        }
+
+        await fixture.Connector.SynchronizeNowAsync(CancellationToken.None);
+
+        Assert.Equal("Held", await OutboxStatusAsync(fixture, damagedOperationId));
+        Assert.Equal("Sent", await OutboxStatusAsync(fixture, healthyOperationId));
+        Assert.Single(fixture.Handler.Requests.Where(request => request.Method == HttpMethod.Post));
+        await using LocalStoreDbContext verification = fixture.Harness.Store.CreateContext();
+        OutboxOperation parked = await verification.OutboxOperations
+            .SingleAsync(operation => operation.OperationId == damagedOperationId);
+        Assert.Equal(damagedBody, parked.EnvelopeJson, StringComparer.Ordinal);
+        Assert.Equal(1, parked.AttemptCount);
+        Assert.NotNull(parked.LastAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task PushPendingAsync_WithAnUnresolvedReference_KeepsThatRowPendingAndStillPushesTheHealthyChain()
+    {
+        Guid blockedOperationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        Guid healthyOperationId = Guid.NewGuid();
+        Guid healthyUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(request =>
+        {
+            if (request.Method == HttpMethod.Get && request.PathAndQuery.StartsWith("/local/changes", StringComparison.Ordinal))
+            {
+                return JsonResponse(FeedJson("after-deferred-reference", false));
+            }
+
+            return JsonResponse(OperationResultJson(healthyOperationId, healthyUuid, "Completed"));
+        });
+        // Seeded first so its durable change_id puts it at the head of the dispatch set: the starved operation is
+        // the one behind it, which is exactly what the old batch-level escape used to deny.
+        string deferredBody;
+        await SeedEntitlementAsync(fixture.Harness, blockedOperationId, entitlementId, sponsorshipUuid, targetCanonicalId: null);
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            OutboxOperation deferred = await context.OutboxOperations
+                .SingleAsync(operation => operation.OperationId == blockedOperationId);
+            deferredBody = deferred.EnvelopeJson;
+        }
+
+        await SeedAidAsync(fixture.Harness, healthyOperationId, healthyUuid);
+
+        SynchronizeNowResult result = await fixture.Connector.SynchronizeNowAsync(CancellationToken.None);
+
+        // An identity that has not been resolved yet becomes resolvable when the referenced create is
+        // acknowledged, so the row must stay in the retryable set. Parking it as Held, or counting a server
+        // attempt for a request that never left the device, would make the reference impossible to fill later.
+        Assert.Equal("Pending", result.Status);
+        Assert.Equal("Pending", await OutboxStatusAsync(fixture, blockedOperationId));
+        Assert.Equal("Sent", await OutboxStatusAsync(fixture, healthyOperationId));
+        Assert.Single(fixture.Handler.Requests.Where(request => request.Method == HttpMethod.Post));
+        await using LocalStoreDbContext verification = fixture.Harness.Store.CreateContext();
+        OutboxOperation deferredRow = await verification.OutboxOperations
+            .SingleAsync(operation => operation.OperationId == blockedOperationId);
+        Assert.Equal(deferredBody, deferredRow.EnvelopeJson, StringComparer.Ordinal);
+        Assert.Equal(0, deferredRow.AttemptCount);
+        Assert.Null(deferredRow.LastAttemptAtUtc);
+    }
+
+    [Fact]
     public async Task PushAsync_WithIncompleteCompletedResult_DoesNotAcknowledgeOutbox()
     {
         Guid operationId = Guid.NewGuid();
@@ -821,12 +915,56 @@ public sealed class LocalConnectorTests
         Assert.Equal(sponsorshipUuid, root.GetProperty("sponsorshipClientUuid").GetGuid());
         Assert.Equal(80.00m, root.GetProperty("amount").GetDecimal());
         Assert.Equal("ILS", root.GetProperty("currencyCode").GetString());
-        Assert.Equal("eligible", root.GetProperty("status").GetString());
+        Assert.Equal("approved", root.GetProperty("status").GetString());
         SyncEnvelope sentEnvelope = JsonSerializer.Deserialize<SyncEnvelope>(root.GetProperty("envelope"))!;
         EntityReference reference = Assert.Single(sentEnvelope.Entity.References);
         Assert.Equal(sponsorshipUuid, reference.TargetClientUuid);
         Assert.Equal(sponsorshipCanonicalId, reference.TargetCanonicalId);
+        // Positive enumeration: the entitlement identity that is on the wire is exactly the unified local form the
+        // server assigns, and no other spelling of either identity appears anywhere in the body.
+        Assert.Equal($"local:{entitlementId:D}", sentEnvelope.Entity.CanonicalId, StringComparer.Ordinal);
+        Assert.Contains($"local:{entitlementId:D}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain($"local:{entitlementId:N}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain($"local:{entitlementId:B}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain($"local:{entitlementId:X}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain($"local:{entitlementId.ToString("D").ToUpperInvariant()}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain(EntityTypes.LocalCanonicalId(sponsorshipUuid), request.BodyText, StringComparison.Ordinal);
         Assert.DoesNotContain($"local:{sponsorshipUuid:D}", request.BodyText, StringComparison.Ordinal);
+        Assert.DoesNotContain($"local:{sponsorshipUuid:N}", request.BodyText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PushAsync_WithAidEntitlement_AndStaleDurableIdentity_SendsTheUnifiedFormOnly()
+    {
+        Guid operationId = Guid.NewGuid();
+        Guid entitlementId = Guid.NewGuid();
+        Guid sponsorshipUuid = Guid.NewGuid();
+        await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(request =>
+            request.Method == HttpMethod.Post && request.PathAndQuery == "/local/operations/entitlements"
+                ? JsonResponse(OperationResultJson(operationId, entitlementId, "Completed"))
+                : JsonResponse("{}", HttpStatusCode.NotFound));
+        await SeedEntitlementAsync(fixture.Harness, operationId, entitlementId, sponsorshipUuid,
+            $"laravel:sponsorship:{sponsorshipUuid:N}");
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            OutboxOperation stale = await context.OutboxOperations.SingleAsync(operation =>
+                operation.OperationId == operationId);
+            SyncEnvelope stored = JsonSerializer.Deserialize<SyncEnvelope>(stale.EnvelopeJson)!;
+            stale.EnvelopeJson = JsonSerializer.Serialize(stored with
+            {
+                Entity = stored.Entity with { CanonicalId = $"local:{entitlementId:N}" }
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await fixture.Connector.PushAsync(await LoadEnvelopeAsync(fixture, operationId), CancellationToken.None);
+
+        RecordedRequest request = Assert.Single(fixture.Handler.Requests);
+        using JsonDocument body = JsonDocument.Parse(request.BodyText!);
+        SyncEnvelope sentEnvelope = JsonSerializer.Deserialize<SyncEnvelope>(
+            body.RootElement.GetProperty("envelope"))!;
+        Assert.Equal(EntityTypes.LocalCanonicalId(entitlementId), sentEnvelope.Entity.CanonicalId, StringComparer.Ordinal);
+        Assert.DoesNotContain($"local:{entitlementId:N}", request.BodyText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1111,11 +1249,11 @@ public sealed class LocalConnectorTests
         Guid sponsorshipUuid,
         string? targetCanonicalId)
     {
-        SyncEnvelope envelope = LocalEnvelope(operationId, entitlementId, "AidEntitlement") with
+        SyncEnvelope envelope = LocalEnvelope(operationId, entitlementId, EntityTypes.AidEntitlement) with
         {
             Entity = new EntityDescriptor
             {
-                EntityType = "AidEntitlement",
+                EntityType = EntityTypes.AidEntitlement,
                 ClientUuid = entitlementId,
                 CanonicalId = null,
                 References =
@@ -1146,7 +1284,7 @@ public sealed class LocalConnectorTests
             amount = 80.00m,
             quantity = 2.5m,
             currencyCode = "ILS",
-            status = "eligible",
+            status = "approved",
             eligibleAt = DateTimeOffset.Parse("2026-12-01T08:00:00Z"),
             notes = "Synthetic entitlement note"
         });

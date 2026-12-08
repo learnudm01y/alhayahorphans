@@ -13,6 +13,7 @@ public partial class MainWindow : Window
         ConnectionSettingsHost.Content = new ConnectionSettingsView(viewModel.ConnectionSettings);
         RegistrationHost.Content = new RegistrationView { DataContext = viewModel.Registration };
         SponsorshipHost.Content = new SponsorshipView { DataContext = viewModel.Sponsorship };
+        AidExpenseHost.Content = new AidExpenseView { DataContext = viewModel.AidExpense };
         ConflictReviewHost.Content = new ConflictReviewView { DataContext = viewModel.ConflictReview };
     }
 }

@@ -1,0 +1,2 @@
+FAILED  Tests\Feature\PortalDiagnosticsTest > a raw error line is not hijacked by a level pattern                    
+Tests:    1 failed, 44 passed (250 assertions)

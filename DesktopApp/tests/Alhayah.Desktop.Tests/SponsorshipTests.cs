@@ -190,44 +190,226 @@ public sealed class SponsorshipTests
                 SourceId = "local:synthetic",
                 Permissions = [LocalPermissions.Query]
             }]);
+        // Every seeded row below is a row the Local Server accepts: status from the accepted set, money only
+        // together with a currency, quantity-only rows with neither. The proof is the grouping, not a defence.
         Guid sponsorshipId = h.Seed(new JsonObject { ["amount"] = 150m, ["currency_code"] = "USD" });
-        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "eligible");
-        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "eligible");
-        h.SeedEntitlement(sponsorshipId, 50m, "ILS", "delivered");
-        h.SeedEntitlement(sponsorshipId, 30m, "USD", "eligible");
-        h.SeedEntitlement(sponsorshipId, null, "ILS", "eligible", quantity: 500m);
-        h.SeedEntitlement(sponsorshipId, 75m, "", "eligible");
-        h.SeedEntitlement(sponsorshipId, 75m, "ILS", "");
-        h.SeedEntitlement(Guid.NewGuid(), 777m, "ILS", "eligible");
-        h.SeedEntitlement(sponsorshipId, 400m, "ILS", "eligible", deleted: true);
+        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "approved");
+        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "approved");
+        h.SeedEntitlement(sponsorshipId, 30m, "USD", "approved");
+        h.SeedEntitlement(sponsorshipId, 15m, "ILS", "cancelled");
+        h.SeedEntitlement(sponsorshipId, 50m, "ILS", "rejected");
+        h.SeedEntitlement(sponsorshipId, null, null, "approved", quantity: 500m);
+        h.SeedEntitlement(Guid.NewGuid(), 777m, "ILS", "approved");
+        h.SeedEntitlement(sponsorshipId, 400m, "ILS", "approved", deleted: true);
 
         SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
 
         Assert.True(result.IsAvailable);
+        Assert.Equal("stored_entitlement_amounts", result.ReasonCode);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.NotNull(result.Totals);
+        Assert.Collection(
+            result.Totals,
+            total =>
+            {
+                Assert.Equal("approved", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(100m, total.Amount);
+            },
+            total =>
+            {
+                Assert.Equal("approved", total.Status);
+                Assert.Equal("USD", total.CurrencyCode);
+                Assert.Equal(30m, total.Amount);
+            },
+            total =>
+            {
+                Assert.Equal("cancelled", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(15m, total.Amount);
+            },
+            total =>
+            {
+                Assert.Equal("rejected", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(50m, total.Amount);
+            });
+        Assert.DoesNotContain("777", result.Message);
+        Assert.DoesNotContain("400", result.Message);
+        Assert.DoesNotContain("500", result.Message);
+        Assert.DoesNotContain("لم تُقرأ", result.Message);
+        Assert.All(h.Queries.Where(query => query.SourceId == "local:synthetic"), query =>
+            Assert.Equal(EntityTypes.AidEntitlement, query.EntityType));
+    }
+
+    [Fact]
+    public async Task FinancialProjection_WithRowsStoredBeforeServerValidation_CountsThemAndKeepsValidTotals()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        // A build predating the create-path validation (OperationsController.EntitlementValidation refuses money
+        // without a currency and a status outside its accepted set) can leave exactly these rows in local storage,
+        // and a Laravel page can carry a null the desktop column allows. This is that legacy shape: money whose
+        // status or currency is absent. It is NOT proof that the current server accepts such a request — the
+        // rejection itself is proven in AidEntitlementOperationsTests.
+        Guid sponsorshipId = h.Seed(new JsonObject { ["amount"] = 150m, ["currency_code"] = "USD" });
+        h.SeedEntitlement(sponsorshipId, 90m, "ILS", "approved");
+        h.SeedEntitlement(sponsorshipId, 75m, null, "approved");
+        h.SeedEntitlement(sponsorshipId, 75m, "ILS", null);
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.True(result.IsAvailable);
+        Assert.Equal("partial_entitlement_amounts", result.ReasonCode);
+        Assert.Equal(2, result.SkippedCount);
+        Assert.NotNull(result.Totals);
+        Assert.Collection(
+            result.Totals,
+            total =>
+            {
+                Assert.Equal("approved", total.Status);
+                Assert.Equal("ILS", total.CurrencyCode);
+                Assert.Equal(90m, total.Amount);
+            });
+        Assert.DoesNotContain("75", result.Message);
+        Assert.Contains("لم تُقرأ 2 سجلّاً", result.Message);
+        Assert.Contains("غير مكتمل", result.Message);
+    }
+
+    [Theory]
+    [InlineData(SyncStateCodes.Conflict, "conflicted_local_work")]
+    [InlineData(SyncStateCodes.Held, "unconfirmed_local_work")]
+    [InlineData(SyncStateCodes.Deferred, "unconfirmed_local_work")]
+    [InlineData(SyncStateCodes.Queued, "unconfirmed_local_work")]
+    [InlineData(SyncStateCodes.Sent, null)]
+    public async Task FinancialProjection_StatesTheRecordSyncEvidenceInsteadOfDiscardingIt(
+        string syncState,
+        string? expectedCaveat)
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(sponsorshipId, 90m, "ILS", "approved");
+        h.SyncState = syncState;
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.True(result.IsAvailable);
+        Assert.NotNull(result.Totals);
+        Assert.Equal(90m, Assert.Single(result.Totals).Amount);
+        if (expectedCaveat is null)
+        {
+            Assert.Empty(result.StateCaveats);
+            Assert.DoesNotContain("تنبيه:", result.Message);
+            return;
+        }
+
+        Assert.Equal(expectedCaveat, Assert.Single(result.StateCaveats));
+        Assert.Contains("تنبيه:", result.Message);
+    }
+
+    [Fact]
+    public async Task FinancialProjection_WithBlockedDeletedReference_StatesThatEvidenceWithTheTotals()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(sponsorshipId, 90m, "ILS", "approved");
+        h.SyncState = SyncStateCodes.Sent;
+        h.IdentityStateOverride = IdentityStateCodes.BlockedDeleted;
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.Equal("blocked_deleted_reference", Assert.Single(result.StateCaveats));
+        Assert.Contains("محظور أو محذوف", result.Message);
+        Assert.Contains("90.00", result.Message);
+    }
+
+    [Fact]
+    public async Task FinancialProjection_UnavailableReadHasNoStateCaveats()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync();
+        Guid sponsorshipId = h.Seed(new JsonObject());
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.False(result.IsAvailable);
+        Assert.Empty(result.StateCaveats);
+        Assert.DoesNotContain("تنبيه:", result.Message);
+    }
+
+    [Fact]
+    public async Task FinancialProjection_FoldsStatusAndCurrencyCaseIntoOneTotalPerMoney()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "approved");
+        h.SeedEntitlement(sponsorshipId, 20m, " ils ", " Approved ");
+        h.SeedEntitlement(sponsorshipId, 15m, "USD", "REJECTED");
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.Equal(0, result.SkippedCount);
         Assert.Equal("stored_entitlement_amounts", result.ReasonCode);
         Assert.NotNull(result.Totals);
         Assert.Collection(
             result.Totals,
             total =>
             {
-                Assert.Equal("delivered", total.Status);
-                Assert.Equal("ILS", total.CurrencyCode);
-                Assert.Equal(50m, total.Amount);
-            },
-            total =>
-            {
-                Assert.Equal("eligible", total.Status);
+                Assert.Equal("approved", total.Status);
                 Assert.Equal("ILS", total.CurrencyCode);
                 Assert.Equal(100m, total.Amount);
             },
             total =>
             {
-                Assert.Equal("eligible", total.Status);
+                Assert.Equal("rejected", total.Status);
                 Assert.Equal("USD", total.CurrencyCode);
-                Assert.Equal(30m, total.Amount);
+                Assert.Equal(15m, total.Amount);
             });
-        Assert.All(h.Queries.Where(query => query.SourceId == "local:synthetic"), query =>
-            Assert.Equal("AidEntitlement", query.EntityType));
+    }
+
+    [Fact]
+    public async Task FinancialProjection_WithUnreadableMoney_StatesPartialInsteadOfAbsence()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        // The first row is a stored payload whose money cannot be parsed, which no accepted create request can
+        // produce; it is here only to prove the counter. The second is the contract-valid quantity-only shape:
+        // no money and therefore no currency.
+        h.SeedEntitlement(sponsorshipId, null, "ILS", "approved", rawAmount: "\"not-a-number\"");
+        h.SeedEntitlement(sponsorshipId, null, null, "approved", quantity: 4m);
+
+        SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
+
+        Assert.True(result.IsAvailable);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Equal("partial_entitlement_amounts", result.ReasonCode);
+        Assert.NotNull(result.Totals);
+        Assert.Empty(result.Totals);
+        Assert.DoesNotContain("لا توجد مبالغ صريحة مخزنة", result.Message);
+        Assert.Contains("غير مكتمل", result.Message);
     }
 
     [Fact]
@@ -240,7 +422,7 @@ public sealed class SponsorshipTests
                 Permissions = [LocalPermissions.Query]
             }]);
         Guid sponsorshipId = h.Seed(new JsonObject());
-        h.SeedEntitlement(sponsorshipId, null, null, "eligible", quantity: 12m);
+        h.SeedEntitlement(sponsorshipId, null, null, "approved", quantity: 12m);
 
         SponsorshipFinancialProjection result = await h.Service.ReadFinancialsAsync(sponsorshipId);
 
@@ -268,6 +450,59 @@ public sealed class SponsorshipTests
         Assert.DoesNotContain(h.Queries, query => query.SourceId == "local:synthetic");
     }
 
+    [Fact]
+    public async Task FinancialProjection_WithNonGuidSponsorshipKey_FailsLoudlyNotAsSilentlyEmpty()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject());
+        h.SeedEntitlement(
+            sponsorshipId,
+            80m,
+            "ILS",
+            "approved",
+            rawSponsorshipOwner: "\"not-a-guid\"");
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => h.Service.ReadFinancialsAsync(sponsorshipId));
+    }
+
+    [StaFact]
+    public async Task Open_WithUnreadableEntitlementRow_KeepsEditorAndStatesUnreadable()
+    {
+        await using SponsorshipHarness h = await SponsorshipHarness.CreateAsync(
+            sourceGrants: [new LocalSourcePermissionGrant
+            {
+                SourceId = "local:synthetic",
+                Permissions = [LocalPermissions.Query]
+            }]);
+        Guid sponsorshipId = h.Seed(new JsonObject
+        {
+            ["sponsorship_status_id"] = 7m,
+            ["amount"] = 80m,
+            ["currency_code"] = "ILS"
+        });
+        h.SeedEntitlement(
+            sponsorshipId,
+            80m,
+            "ILS",
+            "approved",
+            rawSponsorshipOwner: "\"not-a-guid\"");
+        SponsorshipViewModel vm = new(h.Service);
+        await vm.LoadAsync();
+        vm.SelectedRecord = Assert.Single(vm.Results);
+
+        await vm.OpenCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.Edit);
+        Assert.Equal(sponsorshipId, vm.Edit.ClientUuid);
+        Assert.Contains("تعذّر قراءة سجلات الكفالة", vm.FinancialText);
+        Assert.DoesNotContain("لا توجد مبالغ صريحة مخزنة", vm.FinancialText);
+    }
+
     [StaFact]
     public async Task OpenAndRefreshState_LoadFinancialProjectionInsteadOfStaticPlaceholder()
     {
@@ -278,14 +513,14 @@ public sealed class SponsorshipTests
                 Permissions = [LocalPermissions.Query]
             }]);
         Guid sponsorshipId = h.Seed(new JsonObject());
-        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "eligible");
+        h.SeedEntitlement(sponsorshipId, 80m, "ILS", "approved");
         SponsorshipViewModel vm = new(h.Service);
         await vm.LoadAsync();
         vm.SelectedRecord = Assert.Single(vm.Results);
 
         await vm.OpenCommand.ExecuteAsync(null);
         string openedText = vm.FinancialText;
-        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "eligible");
+        h.SeedEntitlement(sponsorshipId, 20m, "ILS", "approved");
         await vm.RefreshStateCommand.ExecuteAsync(null);
 
         Assert.Contains("80", openedText);
@@ -536,6 +771,7 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
     public List<QueryEntitiesRequest> Queries { get; } = [];
     public List<AuditEventRequest> Audits { get; } = [];
     public string SyncState { get; set; } = SyncStateCodes.Queued;
+    public string? IdentityStateOverride { get; set; }
     public DateTimeOffset? LastPull { get; set; }
     public Func<Task>? BeforeSave { get; set; }
     public bool LoseNextAcknowledgment { get; set; }
@@ -579,23 +815,27 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
         string? currencyCode,
         string? status,
         decimal? quantity = null,
-        bool deleted = false)
+        bool deleted = false,
+        string? rawAmount = null,
+        string? rawSponsorshipOwner = null)
     {
         Guid id = Guid.NewGuid();
         JsonObject payload = new()
         {
-            ["sponsorshipClientUuid"] = sponsorshipUuid,
-            ["amount"] = amount,
-            ["quantity"] = quantity,
-            ["currencyCode"] = currencyCode,
-            ["status"] = status
+            [EntitlementPayload.Amount] = rawAmount is null ? amount : JsonNode.Parse(rawAmount),
+            [EntitlementPayload.Quantity] = quantity,
+            [EntitlementPayload.CurrencyCode] = currencyCode,
+            [EntitlementPayload.Status] = status
         };
+        payload[EntitlementPayload.SponsorshipClientUuid] = rawSponsorshipOwner is null
+            ? JsonValue.Create(sponsorshipUuid)
+            : JsonNode.Parse(rawSponsorshipOwner);
         Rows[id] = new RepositoryEntity
         {
             ClientUuid = id,
             SourceId = "local:synthetic",
-            EntityType = "AidEntitlement",
-            CanonicalId = $"local:{id:D}",
+            EntityType = EntityTypes.AidEntitlement,
+            CanonicalId = EntityTypes.LocalCanonicalId(id),
             PayloadJson = payload.ToJsonString(),
             RowVersion = "1",
             CreatedAtUtc = DateTimeOffset.Parse("2026-12-01T00:00:00Z", CultureInfo.InvariantCulture),
@@ -650,7 +890,8 @@ internal sealed class SponsorshipHarness : IAsyncDisposable
                     ClientUuid = entity.ClientUuid, RowVersion = entity.RowVersion, CanonicalId = entity.CanonicalId,
                     SyncState = SyncState, HasConflict = SyncState == SyncStateCodes.Conflict,
                     ConflictClass = SyncState == SyncStateCodes.Conflict ? "CriticalField" : null,
-                    IdentityState = references.Any(r => r.TargetCanonicalId is null) ? IdentityStateCodes.PendingReference : IdentityStateCodes.Ready,
+                    IdentityState = IdentityStateOverride
+                        ?? (references.Any(r => r.TargetCanonicalId is null) ? IdentityStateCodes.PendingReference : IdentityStateCodes.Ready),
                     References = references.Select(r => new EntityStateReference
                     {
                         FieldName = r.FieldName, TargetEntityType = r.TargetEntityType, TargetClientUuid = r.TargetClientUuid,

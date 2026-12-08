@@ -1991,10 +1991,11 @@ class GenerateOrphanReportPdf implements ShouldQueue
 
             // إعداد البيانات للرفع على Google Drive
             // 1. اسم الجمعية فقط (بدون رقم الملف)
-            $organizationName = $sponsor->sponsor_name;
+            $organizationName = trim((string) $sponsor->sponsor_name) ?: \App\Support\DriveOrphanName::FALLBACK_ORG;
 
-            // 2. اسم الشخص المكفول فقط
-            $personName = $sponsorship->orphan_name ?? 'unknown';
+            // 2. بيت الأسرة الموحَّد {الاسم}_{الهوية} — لا العمود الخام، وإلا
+            //    انقسمت ملفات المكفول بين مجلدين متشابهين على درايڤ.
+            $personName = \App\Support\DriveOrphanName::folderName($sponsorship);
 
             // 3. اسم الملف في Google Drive: "استمارة بيانات"
             $documentTypeName = 'استمارة بيانات';

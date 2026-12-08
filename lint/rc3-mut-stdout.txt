@@ -1,0 +1,93 @@
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+restored: IDENTICAL
+json-object-off          INVALID-PHP PHP Parse error:  syntax error, unexpected token "if" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 30  Parse error: syntax error, unexpected token "if" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 30 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+json-cut-off             Tests:    1 failed, 26 passed (112 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+connection-tail-off      INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 37  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 37 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+path-rule-off            INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 40  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 40 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+url-guard-off            INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 40  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 40 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+ip-rule-off              INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 53  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 53 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+iso8601-rule-off         INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 54  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 54 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+partial-date-rule-off    INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 55  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 55 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+time-rule-off            INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 57  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 57 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+uuid-rule-off            INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 60  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 60 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+hash-rule-off            INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 62  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 62 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+digits-rule-off          INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 65  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 65 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+placeholder-merge-off    INVALID-PHP PHP Parse error:  syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 66  Parse error: syntax error, unexpected variable "$text" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 66 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+space-collapse-off       INVALID-PHP PHP Parse error:  syntax error, unexpected token "return" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 70  Parse error: syntax error, unexpected token "return" in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php on line 70 Errors parsing E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php
+filename-never-folds     Tests:    2 failed, 25 passed (110 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+filename-always-folds    Tests:    1 failed, 26 passed (109 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+markers-empty            Tests:    2 failed, 25 passed (111 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a message that is only context leaves an empty signature
+code-pad-off             Tests:    1 failed, 26 passed (112 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a short crc32 still yields four hex digits
+cap-rtrim-off            Tests:    2 failed, 25 passed (111 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization is idempotent over every measured shape
+cap-raised               Tests:    1 failed, 26 passed (109 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+lowercase-off            Tests:    1 failed, 26 passed (110 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+path-after-filename      Tests:    1 failed, 26 passed (110 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+marker-order-swap        Tests:    1 failed, 26 passed (111 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+normalize-identity       Tests:    14 failed, 13 passed (69 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > signature code is stable across days and numbers
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a marker with or without variation selector shares one code
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a message that is only context leaves an empty signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+normalize-empty          Tests:    14 failed, 13 passed (73 assertions)
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > normalization collapses ids paths ips and sql
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a pathological message is cut to the signature cap
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > uuids and truncated json tails do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > paths and file names leave no volatile fragment
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > dates written inside a message do not split a signature
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing a token never merges two different messages
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > unquoted placeholders survive and keep two reasons apart
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > iso 8601 timestamps inside a message collapse
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a bare clock time in a message still collapses
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a json object inside a message keeps the text after it
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > the path rules apply before file names are weighed
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > a url host is not folded into a path
+                         | FAILED | Tests\Feature\PortalDiagnosticsTest > collapsing leaves no adjacent placeholders or double spaces
+
+final tree md5: 2a7ad48caa6166d14ebaa79eb06ad608 (expect 2a7ad48caa6166d14ebaa79eb06ad608)

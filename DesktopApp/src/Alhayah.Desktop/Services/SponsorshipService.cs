@@ -68,7 +68,12 @@ public sealed class SponsorshipService(
     public async Task<SponsorshipFinancialProjection> ReadFinancialsAsync(Guid clientUuid, CancellationToken token = default)
     {
         Guard(CanRead);
-        _ = await repository.ReadStateAsync(clientUuid, token).ConfigureAwait(false);
+        EntityStateResponse state = await repository.ReadStateAsync(clientUuid, token).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(state.RowVersion))
+        {
+            throw new InvalidDataException("لم تُتح نسخة السجل المحلية؛ لا تُعرض المستحقات دونها.");
+        }
+
         IReadOnlyList<RepositoryEntity>? entitlements = await repository.ReadEntitlementsAsync(clientUuid, token)
             .ConfigureAwait(false);
         if (entitlements is null)
@@ -77,17 +82,21 @@ public sealed class SponsorshipService(
         }
 
         Dictionary<(string Status, string CurrencyCode), decimal> grouped = [];
+        int unreadableCount = 0;
         foreach (RepositoryEntity entitlement in entitlements)
         {
-            JsonObject payload = JsonNode.Parse(entitlement.PayloadJson)!.AsObject();
-            if (!TryReadDecimal(payload["amount"], out decimal amount))
+            if (!TryReadEntitlementAmount(
+                    entitlement.PayloadJson,
+                    out bool storesMoney,
+                    out string status,
+                    out string currencyCode,
+                    out decimal amount))
             {
+                unreadableCount++;
                 continue;
             }
 
-            string status = ReadRequiredText(payload["status"]);
-            string currencyCode = ReadRequiredText(payload["currencyCode"]);
-            if (status.Length == 0 || currencyCode.Length == 0)
+            if (!storesMoney)
             {
                 continue;
             }
@@ -95,15 +104,95 @@ public sealed class SponsorshipService(
             grouped[(status, currencyCode)] = grouped.GetValueOrDefault((status, currencyCode)) + amount;
         }
 
-        SponsorshipFinancialTotal[] totals = grouped
-            .OrderBy(item => item.Key.Status, StringComparer.Ordinal)
-            .ThenBy(item => item.Key.CurrencyCode, StringComparer.Ordinal)
-            .Select(item => new SponsorshipFinancialTotal(item.Key.Status, item.Key.CurrencyCode, item.Value))
-            .ToArray();
-        return new SponsorshipFinancialProjection(
-            true,
-            totals,
-            totals.Length == 0 ? "no_stored_entitlement_amounts" : "stored_entitlement_amounts");
+        SponsorshipFinancialTotal[] totals =
+        [
+            .. grouped
+                .OrderBy(item => item.Key.Status, StringComparer.Ordinal)
+                .ThenBy(item => item.Key.CurrencyCode, StringComparer.Ordinal)
+                .Select(item => new SponsorshipFinancialTotal(item.Key.Status, item.Key.CurrencyCode, item.Value))
+        ];
+        string reasonCode = unreadableCount > 0
+            ? "partial_entitlement_amounts"
+            : totals.Length > 0
+                ? "stored_entitlement_amounts"
+                : "no_stored_entitlement_amounts";
+        return new SponsorshipFinancialProjection(true, totals, reasonCode, unreadableCount,
+            ReadStateCaveats(state));
+    }
+
+    /// <summary>
+    /// Turns the state read that gates the projection into stated limits on the numbers. The codes describe only
+    /// what the record's own state says: a reference that is blocked or deleted, a reference whose identity is
+    /// still unresolved, a conflict awaiting review, and any local work the server has not confirmed. A record
+    /// already sent carries no caveat.
+    /// </summary>
+    private static IReadOnlyList<string> ReadStateCaveats(EntityStateResponse state)
+    {
+        List<string> caveats = [];
+        if (state.IdentityState == IdentityStateCodes.BlockedDeleted)
+        {
+            caveats.Add("blocked_deleted_reference");
+        }
+
+        if (state.IdentityState == IdentityStateCodes.PendingReference)
+        {
+            caveats.Add("pending_reference");
+        }
+
+        if (state.SyncState == SyncStateCodes.Conflict)
+        {
+            caveats.Add("conflicted_local_work");
+        }
+
+        if (state.SyncState is SyncStateCodes.Held or SyncStateCodes.Deferred or SyncStateCodes.Queued
+            or SyncStateCodes.CommittedLocal or SyncStateCodes.NotFound)
+        {
+            caveats.Add("unconfirmed_local_work");
+        }
+
+        return caveats;
+    }
+
+    /// <summary>
+    /// Reads one entitlement row for the projection. An entitlement that stores a quantity instead of money is
+    /// not an error and contributes nothing; a row whose money, status or currency cannot be classified is
+    /// reported so the caller can state that its totals are incomplete. Status and currency are folded to one
+    /// case so "ILS" and "ils" cannot produce two totals for the same money.
+    /// </summary>
+    private static bool TryReadEntitlementAmount(
+        string payloadJson,
+        out bool storesMoney,
+        out string status,
+        out string currencyCode,
+        out decimal amount)
+    {
+        storesMoney = true;
+        status = string.Empty;
+        currencyCode = string.Empty;
+        amount = 0m;
+        try
+        {
+            JsonObject payload = JsonNode.Parse(payloadJson)!.AsObject();
+            if (!payload.TryGetPropertyValue(EntitlementPayload.Amount, out JsonNode? amountNode) ||
+                amountNode is null)
+            {
+                storesMoney = false;
+                return true;
+            }
+
+            if (!TryReadDecimal(amountNode, out amount))
+            {
+                return false;
+            }
+
+            status = ReadRequiredText(payload[EntitlementPayload.Status]).ToLowerInvariant();
+            currencyCode = ReadRequiredText(payload[EntitlementPayload.CurrencyCode]).ToUpperInvariant();
+            return status.Length > 0 && currencyCode.Length > 0;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     public async Task<SponsorshipSaveResult> SaveAsync(SponsorshipSubmission submission, CancellationToken token = default)

@@ -1,0 +1,25 @@
+
+   PASS  Tests\Feature\PortalDiagnosticsTest
+  ✓ continuation lines join their entry                                                                          1.11s  
+  ✓ missing and undecodable files never throw                                                                    0.08s  
+  ✓ readraw keeps nginx lines that group would drop                                                              0.12s  
+  ✓ outside allowlist is denied                                                                                  0.12s  
+  ✓ gz archives are tailed not headed                                                                            0.32s  
+  ✓ an oversized message is capped                                                                               0.12s  
+  ✓ an oversized context is not decoded                                                                          0.16s  
+  ✓ tail budget never reads more than configured bytes                                                           0.53s  
+  ✓ signature code is stable across days and numbers                                                             0.17s  
+  ✓ normalization collapses ids paths ips and sql                                                                0.13s  
+  ✓ a pathological message is cut to the signature cap                                                           0.09s  
+  ✓ uuids and truncated json tails do not split a signature                                                      0.11s  
+  ✓ a short crc32 still yields four hex digits                                                                   0.08s  
+  ✓ paths and file names leave no volatile fragment                                                              0.15s  
+  ✓ dates written inside a message do not split a signature                                                      0.11s  
+  ✓ a marker with or without variation selector shares one code                                                  0.10s  
+  ✓ collapsing a token never merges two different messages                                                       0.13s  
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.18s  
+  ✓ a message that is only context leaves an empty signature                                                     0.18s  
+
+  Tests:    19 passed (64 assertions)
+  Duration: 6.00s
+
