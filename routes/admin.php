@@ -343,7 +343,10 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::get('records-management/{id}/show', [RecordsManagementEditController::class, 'show'])->name('records.management.show');
     Route::post('records-management/get-additional-info', [RecordsManagementEditController::class, 'getAdditionalInfo'])->name('records.management.getAdditionalInfo');
     Route::post('records-management/update-portal-field', [RecordsManagementEditController::class, 'updatePortalFieldValue'])->name('records.management.updatePortalField');
-    Route::get('records-management/{id}/export-family-report', [RecordsManagementEditController::class, 'exportFamilyReport'])->name('records.management.export-family-report');
+    // بناء «تقرير العائلة» في الخلفية ثم تنزيل الملف الجاهز (بدل البناء داخل الطلب)
+    Route::post('records-management/{id}/export-family-report', [RecordsManagementEditController::class, 'startFamilyReportExport'])->name('records.management.exportFamilyReport');
+    Route::get('records-management/export-family-report-status', [RecordsManagementEditController::class, 'familyReportExportStatus'])->name('records.management.familyReportExportStatus');
+    Route::get('records-management/export-family-report-download', [RecordsManagementEditController::class, 'downloadFamilyReportExport'])->name('records.management.familyReportExportDownload');
      // AJAX: جلب سجلات موظف مع pagination
     Route::get('ajax/admin-records/{admin}', [RecordsManagementEditController::class, 'ajaxAdminRecords'])->name('ajax.admin-records');
      // AJAX: جلب سجلات موظف مع pagination

@@ -31,7 +31,10 @@ use App\Models\GuardianBankAccount;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use App\Jobs\GenerateFamilyReportPdfJob;
 use App\Services\CivilRegistryScoutSearchService;
+use App\Services\ExportStatus;
+use App\Support\FamilyReportExport;
 use Barryvdh\Snappy\Facades\SnappyPdf as PDF;
 
 class RecordsManagementEditController extends Controller
@@ -2364,6 +2367,118 @@ class RecordsManagementEditController extends Controller
         $person->is_sponsored = \App\Models\Sponsorship::where('identity_number', $person->person_id)->exists();
 
         return $person;
+    }
+
+    /**
+     * بدء بناء «تقرير العائلة» في الخلفية — يرد خلال أقل من ثانية.
+     *
+     * البناء كان يحدث داخل الطلب نفسه (4–7 ثوانٍ + ~11 ميغابايت)، فيبقى التبويب
+     * فارغاً عبر Cloudflare حتى يظن الموظف أن الزر لا يعمل.
+     */
+    public function startFamilyReportExport(Request $request, $id)
+    {
+        $recordId = (int) $id;
+        if (!Data::where('id', $recordId)->exists()) {
+            abort(404, 'السجل غير موجود');
+        }
+
+        $params = FamilyReportExport::paramsFrom($request->all());
+        $statusKey = FamilyReportExport::statusKey($recordId, $params);
+        $userId = (int) $request->user()->id;
+
+        $existing = ExportStatus::get($statusKey);
+        if ($existing && in_array($existing['stage'] ?? '', [ExportStatus::STAGE_QUEUED, ExportStatus::STAGE_RUNNING], true)) {
+            return response()->json([
+                'success'    => false,
+                'message'    => 'يوجد بناء تقرير جارٍ لهذا الشخص بالفعل.',
+                'status_key' => $statusKey,
+                'status'     => $existing['stage'],
+            ], 409);
+        }
+
+        FamilyReportExport::prune(6 * 3600);
+
+        ExportStatus::start($statusKey, [
+            'label'     => 'تقرير عائلة',
+            'message'   => 'في انتظار عامل الطابور...',
+            'total'     => 1,
+            'user_id'   => $userId,
+            'record_id' => $recordId,
+        ]);
+
+        GenerateFamilyReportPdfJob::dispatch($recordId, $params, $statusKey, $userId);
+
+        return response()->json([
+            'success'    => true,
+            'message'    => 'تم بدء بناء التقرير في الخلفية',
+            'status_key' => $statusKey,
+            'status'     => ExportStatus::STAGE_QUEUED,
+        ]);
+    }
+
+    /**
+     * حالة بناء تقرير (تستطلعها الواجهة كل ثانيتين).
+     */
+    public function familyReportExportStatus(Request $request)
+    {
+        $statusKey = (string) $request->query('key', '');
+        if (!FamilyReportExport::isValidStatusKey($statusKey)) {
+            return response()->json(['success' => false, 'message' => 'مفتاح حالة غير صالح'], 400);
+        }
+
+        $status = ExportStatus::get($statusKey);
+        if (!$status) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا يوجد بناء تقرير لهذا المفتاح',
+                'status'  => null,
+            ], 404);
+        }
+
+        return response()->json([
+            'success'       => true,
+            'status_key'    => $statusKey,
+            'status'        => $status,
+            // الرابط يُبنى من طلب الموظف الحالي لا من APP_URL المخزن، لأن بعض الموظفين
+            // يستخدمون النطاق الآخر (reem.org.ps) وجلساتهم لا تُقبل على النطاق المخزن.
+            'download_url'  => ($status['stage'] ?? '') === ExportStatus::STAGE_COMPLETED
+                ? FamilyReportExport::downloadUrl($statusKey)
+                : null,
+        ]);
+    }
+
+    /**
+     * تنزيل التقرير الجاهز — الملف ملك الموظف الذي بدأ البناء فقط.
+     */
+    public function downloadFamilyReportExport(Request $request)
+    {
+        $statusKey = (string) $request->query('key', '');
+        if (!FamilyReportExport::isValidStatusKey($statusKey)) {
+            abort(400, 'مفتاح حالة غير صالح');
+        }
+
+        $status = ExportStatus::get($statusKey);
+        if (!$status) {
+            abort(404, 'الملف غير موجود أو انتهت صلاحيته');
+        }
+
+        if (($status['stage'] ?? '') !== ExportStatus::STAGE_COMPLETED) {
+            abort(409, 'التقرير لم يكتمل بعد');
+        }
+
+        if ((int) ($status['user_id'] ?? 0) !== (int) $request->user()->id) {
+            abort(403, 'لا يمكن تنزيل تقرير بدأه موظف آخر');
+        }
+
+        $path = FamilyReportExport::pathFor($statusKey);
+        if (!is_file($path)) {
+            abort(404, 'الملف غير موجود أو انتهت صلاحيته');
+        }
+
+        $safeName = preg_replace('/[^\w.\-]/', '_', (string) ($status['download_name'] ?? basename($path)));
+
+        return response()->download($path, $safeName, ['Content-Type' => 'application/pdf'])
+            ->deleteFileAfterSend(true);
     }
 
     /**

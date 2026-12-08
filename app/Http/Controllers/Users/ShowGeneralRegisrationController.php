@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Users;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
@@ -83,10 +84,11 @@ class ShowGeneralRegisrationController extends Controller
     private function processAutoLogin($identityNumber, $fileNumber)
     {
         // البحث عن كفالة تطابق رقم الهوية ورقم الملف
-        $sponsorship = Sponsorship::with('relationData')
-            ->where('identity_number', $identityNumber)
-            ->where('internal_file_number', $fileNumber)
-            ->first();
+        $sponsorship = $this->preferUpdatableSponsorship(
+            Sponsorship::with('relationData')
+                ->where('identity_number', $identityNumber)
+                ->where('internal_file_number', $fileNumber)
+        )->first();
 
         if (!$sponsorship) {
             Log::warning('AUTO_LOGIN_FAILED', [
@@ -147,6 +149,34 @@ class ShowGeneralRegisrationController extends Controller
         }
 
         return str_repeat('*', strlen($value) - 3) . substr($value, -3);
+    }
+
+    /**
+     * الرابط المختصر يحمل (هوية + رقم ملف) فقط، وقد يطابق أكثر من كفالة عندما
+     * يُسجَّل اليتيم لدى أكثر من جمعية بنفس رقم الملف. القاعدة: المفتوحة للتحديث
+     * (حالة 1) أولاً، ثم الأحدث رقمياً؛ وإلا التقط MySQL الصف المغلق الأقدم.
+     */
+    private function preferUpdatableSponsorship(Builder $query): Builder
+    {
+        return $query
+            ->orderByRaw('CASE WHEN sponsorship_status_id = 1 THEN 0 ELSE 1 END')
+            ->orderByDesc('id');
+    }
+
+    /**
+     * سبب حجب صفحة التحديث — باسم الحالة الحقيقي بدل نسبة الإغلاق دائماً لتحديث سابق.
+     */
+    private function closedSponsorshipMessage(Sponsorship $sponsorship): string
+    {
+        if ((int) $sponsorship->sponsorship_status_id === 2) {
+            return 'تم تحديث البيانات مسبقاً وإغلاق الملف';
+        }
+
+        $statusName = trim((string) ($sponsorship->sponsorshipStatus?->description ?? ''));
+
+        return $statusName !== ''
+            ? 'الملف غير مفتوح للتحديث الآن، وحالته الحالية: '.$statusName
+            : 'الملف غير مفتوح للتحديث الآن، وحالته غير محددة';
     }
 
     /**
@@ -729,14 +759,17 @@ class ShowGeneralRegisrationController extends Controller
 
         // إذا لم نجد الكفالة من الجلسة، نبحث بالطريقة التقليدية
         if (!$sponsorship) {
-            $sponsorship = Sponsorship::where('identity_number', $userIdNumber)
-                ->orWhere('identity_number', 'LIKE', "%{$userIdNumber}%")
-                ->first();
+            $sponsorship = $this->preferUpdatableSponsorship(
+                Sponsorship::where('identity_number', $userIdNumber)
+                    ->orWhere('identity_number', 'LIKE', "%{$userIdNumber}%")
+            )->first();
         }
 
         // إذا لم نجد، نبحث برقم الملف
         if (!$sponsorship && is_numeric($userIdNumber)) {
-            $sponsorship = Sponsorship::where('internal_file_number', $userIdNumber)->first();
+            $sponsorship = $this->preferUpdatableSponsorship(
+                Sponsorship::where('internal_file_number', $userIdNumber)
+            )->first();
         }
 
         if (!$sponsorship) {
@@ -748,17 +781,19 @@ class ShowGeneralRegisrationController extends Controller
             ]);
         }
 
-        // ✅ التحقق من حالة الكفالة - لا يُسمح بالتحديث إلا إذا كانت الحالة "جارية" (1)
+        // ✅ التحقق من حالة الكفالة - لا يُسمح بالتحديث إلا إذا كانت الحالة "جديد" (1)
         if ($sponsorship->sponsorship_status_id != 1) {
+            $blockReason = $this->closedSponsorshipMessage($sponsorship);
             Log::info('SPONSORSHIP_CLOSED', [
                 'sponsorship_id' => $sponsorship->id,
                 'status_id' => $sponsorship->sponsorship_status_id,
+                'reason' => $blockReason,
                 'user_id' => $user->id
             ]);
-            session()->now('error', 'تم تحديث البيانات مسبقاً وإغلاق الملف');
+            session()->now('error', $blockReason);
             return view('user.dashboard.component.generalRegisrationIndex', [
                 'sponsorship' => null,
-                'error' => 'تم تحديث البيانات مسبقاً وإغلاق الملف'
+                'error' => $blockReason
             ]);
         }
 

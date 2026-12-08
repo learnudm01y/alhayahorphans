@@ -4,11 +4,10 @@
     $sponsors = $sponsors ?? collect();
     $additionalId = $additionalId ?? null;
 
-    $exportQuery = ['person_type' => $personType];
+    $exportParams = ['person_type' => $personType];
     if ($additionalId) {
-        $exportQuery['additional_id'] = $additionalId;
+        $exportParams['additional_id'] = $additionalId;
     }
-    $exportUrl = route('admin.records.management.export-family-report', array_merge(['id' => $recordId], $exportQuery));
 @endphp
 @if($personIdentity !== '')
 <div class="mt-3 w-100 d-flex flex-column gap-2">
@@ -34,13 +33,13 @@
                 data-person-name="{{ $personName }}">
             <i class="bi bi-eye"></i> مشاهدة المزيد
         </button>
-        <a href="{{ $exportUrl }}"
-           class="btn btn-sm btn-success export-report-btn"
-           data-export-key="{{ $personKey }}"
-           data-original-url="{{ $exportUrl }}"
-           target="_blank">
-            <i class="bi bi-file-earmark-pdf"></i> تصدير التقرير
-        </a>
+        <button type="button"
+                class="btn btn-sm btn-success export-report-btn"
+                data-record-id="{{ $recordId }}"
+                data-export-key="{{ $personKey }}"
+                data-params='@json($exportParams)'>
+            <i class="bi bi-file-earmark-pdf"></i> <span class="export-report-label">تصدير التقرير</span>
+        </button>
     </div>
 </div>
 @endif

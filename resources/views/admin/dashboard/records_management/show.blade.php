@@ -698,13 +698,15 @@
                                                 <i class="bi bi-arrow-left-right"></i> نقل إلى معيل آخر
                                             </button>
                                         @endcan
-                                        <a href="{{ route('admin.records.management.export-family-report', ['id' => $data->id, 'member_id' => $member->id]) }}"
-                                           class="btn btn-sm btn-success export-report-btn"
-                                           data-member-id="{{ $member->id }}"
-                                           data-original-url="{{ route('admin.records.management.export-family-report', ['id' => $data->id, 'member_id' => $member->id]) }}"
-                                           target="_blank">
-                                            <i class="bi bi-file-earmark-pdf"></i> تصدير التقرير
-                                        </a>
+                                        @php $memberExportParams = ['member_id' => (string) $member->id]; @endphp
+                                        <button type="button"
+                                                class="btn btn-sm btn-success export-report-btn"
+                                                data-record-id="{{ $data->id }}"
+                                                data-export-key="{{ $member->id }}"
+                                                data-member-id="{{ $member->id }}"
+                                                data-params='@json($memberExportParams)'>
+                                            <i class="bi bi-file-earmark-pdf"></i> <span class="export-report-label">تصدير التقرير</span>
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -1611,49 +1613,179 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// معالج لتحديث رابط التصدير عند اختيار جمعية
-document.addEventListener('DOMContentLoaded', function() {
-    function updateExportUrl(key) {
-        const exportBtn = document.querySelector(`.export-report-btn[data-export-key="${key}"]`)
-            || document.querySelector(`.export-report-btn[data-member-id="${key}"]`);
-        if (!exportBtn) {
-            return;
-        }
+// «تصدير التقرير»: البناء دائماً في الخلفية، والتنزيل يبدأ تلقائياً في نفس الصفحة.
+(function() {
+    const CSRF = @json(csrf_token());
+    const STATUS_URL = @json(route('admin.records.management.familyReportExportStatus'));
+    const START_URL = @json(route('admin.records.management.exportFamilyReport', ['id' => '__RECORD__']));
+    const IDLE_LABEL = 'تصدير التقرير';
+    const POLL_MS = 2000;
+    const QUEUE_HINT_AFTER_MS = 20000;
+    const GIVE_UP_AFTER_MS = 10 * 60 * 1000;
 
-        const originalUrl = new URL(exportBtn.getAttribute('data-original-url') || exportBtn.href, window.location.origin);
-        const baseUrl = originalUrl.origin + originalUrl.pathname;
+    // status_key -> { btns: Set, startedAt, timer } — بناء واحد لكل (شخص + جمعية).
+    const builds = {};
 
-        // تُحفظ كل بارامترات الرابط الأصلي: member_id للأفراد، وperson_type/additional_id لغيرهم
-        const params = new URLSearchParams(originalUrl.searchParams);
-        const sponsorSelect = document.getElementById(`sponsor_select_${key}`);
-
-        if (sponsorSelect && sponsorSelect.value) {
-            params.set('sponsor_id', sponsorSelect.value);
-        }
-
-        // Chromium هو المحرك الافتراضي دائماً
-        params.set('engine', 'chromium');
-
-        exportBtn.href = `${baseUrl}?${params.toString()}`;
+    function paint(btn, busy, text) {
+        btn.disabled = Boolean(busy);
+        btn.innerHTML = busy
+            ? '<span class="spinner-border spinner-border-sm"></span> <span class="export-report-label"></span>'
+            : '<i class="bi bi-file-earmark-pdf"></i> <span class="export-report-label"></span>';
+        btn.querySelector('.export-report-label').textContent = text;
     }
 
-    document.querySelectorAll('.export-report-btn').forEach(function(btn) {
-        const key = btn.getAttribute('data-export-key') || btn.getAttribute('data-member-id');
-        if (!key) {
+    function show(key, busy, text) {
+        const state = builds[key];
+        if (state) { state.btns.forEach(function(b) { paint(b, busy, text); }); }
+    }
+
+    function end(key, text, revertAfterMs) {
+        const state = builds[key];
+        const btns = state ? Array.from(state.btns) : [];
+        stop(key);
+        btns.forEach(function(b) { paint(b, false, text); });
+        if (revertAfterMs) {
+            setTimeout(function() {
+                btns.forEach(function(b) { if (!b.disabled) { paint(b, false, IDLE_LABEL); } });
+            }, revertAfterMs);
+        }
+    }
+
+    function paramsOf(btn) {
+        let params = {};
+        try { params = JSON.parse(btn.getAttribute('data-params') || '{}'); } catch (e) { params = {}; }
+        const personKey = btn.getAttribute('data-export-key') || btn.getAttribute('data-member-id');
+        const sponsorSelect = personKey ? document.getElementById('sponsor_select_' + personKey) : null;
+        if (sponsorSelect && sponsorSelect.value) {
+            params.sponsor_id = sponsorSelect.value;
+        }
+        return params;
+    }
+
+    async function asJson(url, options) {
+        let res;
+        try {
+            res = await fetch(url, options);
+        } catch (e) {
+            throw new Error('تعذّر التواصل مع الخادم');
+        }
+        if (res.redirected) {
+            throw new Error('انتهت الجلسة، أعد تسجيل الدخول ثم حاول مجدداً');
+        }
+        let data;
+        try {
+            data = await res.json();
+        } catch (e) {
+            throw new Error('انتهت الجلسة أو وصل رد غير متوقع من الخادم');
+        }
+        return { status: res.status, data: data || {} };
+    }
+
+    function download(url) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+
+    function stop(key) {
+        const state = builds[key];
+        if (state && state.timer) { clearInterval(state.timer); }
+        delete builds[key];
+    }
+
+    async function tick(key) {
+        const state = builds[key];
+        if (!state) { return; }
+
+        if (Date.now() - state.startedAt > GIVE_UP_AFTER_MS) {
+            end(key, 'استغرق البناء وقتاً طويلاً، حاول مجدداً', 6000);
             return;
         }
 
-        const sponsorSelect = document.getElementById(`sponsor_select_${key}`);
-
-        if (sponsorSelect) {
-            sponsorSelect.addEventListener('change', function() {
-                updateExportUrl(key);
-            });
+        let out;
+        try {
+            out = await asJson(STATUS_URL + '?key=' + encodeURIComponent(key), { headers: { 'Accept': 'application/json' } });
+        } catch (e) {
+            end(key, e.message, 6000);
+            return;
         }
 
-        updateExportUrl(key);
+        if (builds[key] !== state) { return; }
+
+        const payload = out.data.status || {};
+
+        if (payload.stage === 'completed') {
+            const url = out.data.download_url;
+            if (!url) {
+                end(key, 'الملف لم يعد متاحاً، اطلب التقرير من جديد', 6000);
+                return;
+            }
+            end(key, 'يبدأ التنزيل الآن…', 4000);
+            download(url);
+            return;
+        }
+
+        if (payload.stage === 'failed' || out.status === 404) {
+            end(key, payload.message || out.data.message || 'تعذّر بناء التقرير', 8000);
+            return;
+        }
+
+        const waitingTooLong = Date.now() - state.startedAt > QUEUE_HINT_AFTER_MS;
+        show(key, true, payload.stage === 'running' ? 'جارٍ بناء التقرير…'
+            : (waitingTooLong ? 'في انتظار عامل الطابور…' : 'تم إرسال الطلب للطابور…'));
+    }
+
+    function follow(btn, key) {
+        if (!builds[key]) {
+            builds[key] = { btns: new Set(), startedAt: Date.now(), timer: setInterval(function() { tick(key); }, POLL_MS) };
+        }
+        builds[key].btns.add(btn);
+        paint(btn, true, 'تم إرسال الطلب للطابور…');
+        tick(key);
+    }
+
+    async function start(btn) {
+        const recordId = btn.getAttribute('data-record-id');
+        if (!recordId) { return; }
+
+        const params = paramsOf(btn);
+        paint(btn, true, 'جارٍ إرسال الطلب…');
+
+        let out;
+        try {
+            out = await asJson(START_URL.replace('__RECORD__', encodeURIComponent(recordId)), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+                body: JSON.stringify(params)
+            });
+        } catch (e) {
+            paint(btn, false, e.message);
+            setTimeout(function() { if (!btn.disabled) { paint(btn, false, IDLE_LABEL); } }, 6000);
+            return;
+        }
+
+        const key = out.data.status_key;
+        if (!key) {
+            paint(btn, false, out.data.message || 'تعذّر بدء بناء التقرير');
+            setTimeout(function() { if (!btn.disabled) { paint(btn, false, IDLE_LABEL); } }, 6000);
+            return;
+        }
+
+        // 409 = بناء جارٍ لنفس الشخص، ننضم إليه بدل تكراره.
+        follow(btn, key);
+    }
+
+    document.addEventListener('click', function(ev) {
+        const btn = ev.target.closest ? ev.target.closest('button.export-report-btn') : null;
+        if (!btn) { return; }
+        ev.preventDefault();
+        if (btn.disabled) { return; }
+        start(btn);
     });
-});
+})();
 </script>
 @endpush
 @include('admin.dashboard.records_management.partials.sms-quick-send')
