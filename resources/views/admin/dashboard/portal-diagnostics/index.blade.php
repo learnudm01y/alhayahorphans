@@ -70,7 +70,7 @@
     </form>
 
     @if($report['truncated'])
-        <div class="alert alert-warning">اقتُطعت النتائج عند {{ \App\Services\PortalDiagnosticsService::ROW_LIMIT }} صفًا — ضيّق النافذة أو العائلة.</div>
+        <div class="alert alert-warning">القراءة مقتطعة: عُرضت أحدث السطور فقط. ضيّق النافذة الزمنية (من/إلى) أو اختر عائلة واحدة لرؤية الأقدم.</div>
     @endif
     @foreach($report['notices'] as $notice)
         <div class="alert alert-secondary py-2">{{ $notice['text'] }}</div>
