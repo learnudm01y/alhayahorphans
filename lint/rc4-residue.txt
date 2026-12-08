@@ -1,0 +1,4 @@
+تعذر عرض error-404.html           E-1315 [تعذر عرض <path>]
+تعذر عرض error-500.html           E-1315 [تعذر عرض <path>]
+تعذر عرض invoice-1.html           E-D769 [تعذر عرض invoice-1.html]
+تعذر عرض invoice-2.html           E-A5C7 [تعذر عرض invoice-2.html]

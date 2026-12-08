@@ -1,0 +1,29 @@
+== at rest ==
+0b4f46b07434be8f2a8f481b72beedde *app/Support/PortalDiagnostics/ErrorSignature.php
+ace64d4d7b63f34c04400a11dade722c *tests/Feature/PortalDiagnosticsTest.php
+   84 app/Support/PortalDiagnostics/ErrorSignature.php
+  537 tests/Feature/PortalDiagnosticsTest.php
+  621 total
+== git status --short ==
+ M app/Support/PortalDiagnostics/ErrorSignature.php
+ M docs/superpowers/plans/2026-12-07-portal-diagnostics.md
+?? lint/T3Rev1RevertTest.php
+?? lint/fix-ledger-deploy.php
+?? lint/fix-ledger-t4.php
+?? lint/fix-plan-gitadd-forced.php
+?? lint/fix-plan-t4-orphan-name.php
+?? lint/rc4-backup.php
+?? lint/rc4-baseline.txt
+?? lint/rc4-candidate-check.php
+?? lint/rc4-candidate-check.txt
+?? lint/rc4-candidate-run.txt
+?? lint/rc4-corpus.txt
+?? lint/rc4-fixed-19.txt
+?? lint/rc4-fixed.php
+?? lint/rc4-full-package.txt
+?? lint/rc4-isolated-20.txt
+?? lint/rc4-mut-summary.txt
+?? lint/rc4-mut/
+?? lint/rc4-mutate.php
+== git stash list ==
+0

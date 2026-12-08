@@ -1,0 +1,52 @@
+
+   PASS  Tests\Feature\PortalDiagnosticsTest
+  ✓ continuation lines join their entry                                                                          0.48s  
+  ✓ missing and undecodable files never throw                                                                    0.17s  
+  ✓ readraw keeps nginx lines that group would drop                                                              0.18s  
+  ✓ outside allowlist is denied                                                                                  0.16s  
+  ✓ gz archives are tailed not headed                                                                            0.19s  
+  ✓ an oversized message is capped                                                                               0.15s  
+  ✓ an oversized context is not decoded                                                                          0.12s  
+  ✓ tail budget never reads more than configured bytes                                                           0.17s  
+  ✓ signature code is stable across days and numbers                                                             0.16s  
+  ✓ normalization collapses ids paths ips and sql                                                                0.11s  
+  ✓ a pathological message is cut to the signature cap                                                           0.08s  
+  ✓ uuids and truncated json tails do not split a signature                                                      0.11s  
+  ✓ a short crc32 still yields four hex digits                                                                   0.08s  
+  ✓ paths and file names leave no volatile fragment                                                              0.11s  
+  ✓ dates written inside a message do not split a signature                                                      0.09s  
+  ✓ a marker with or without variation selector shares one code                                                  0.10s  
+  ✓ collapsing a token never merges two different messages                                                       0.10s  
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.10s  
+  ✓ a message that is only context leaves an empty signature                                                     0.08s  
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.08s  
+  ✓ a bare clock time in a message still collapses                                                               0.08s  
+  ✓ a json object inside a message keeps the text after it                                                       0.07s  
+  ✓ a stable file name stays while an upload name folds                                                          0.07s  
+  ✓ a class name ending in one digit is not folded into another class                                            0.10s  
+  ✓ the path rules apply before file names are weighed                                                           0.10s  
+  ✓ a url host is not folded into a path                                                                         0.08s  
+  ✓ normalization is idempotent over every measured shape                                                        0.13s  
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.10s  
+  ✓ real prod lines map to catalog with data set #0                                                              0.11s  
+  ✓ real prod lines map to catalog with data set #1                                                              0.10s  
+  ✓ real prod lines map to catalog with data set #2                                                              0.08s  
+  ✓ real prod lines map to catalog with data set #3                                                              0.10s  
+  ✓ real prod lines map to catalog with data set #4                                                              0.11s  
+  ✓ real prod lines map to catalog with data set #5                                                              0.10s  
+  ✓ real prod lines map to catalog with data set #6                                                              0.10s  
+  ✓ real prod lines map to catalog with data set #7                                                              0.10s  
+  ✓ real prod lines map to catalog with data set #8                                                              0.09s  
+  ✓ real prod lines map to catalog with data set #9                                                              0.09s  
+  ✓ real prod lines map to catalog with data set #10                                                             0.09s  
+  ✓ real prod lines map to catalog with data set #11                                                             0.09s  
+  ✓ real prod lines map to catalog with data set #12                                                             0.07s  
+  ✓ real prod lines map to catalog with data set #13                                                             0.08s  
+  ✓ real prod lines map to catalog with data set #14                                                             0.08s  
+  ✓ uncatalogued error still surfaces with own code                                                              0.11s  
+  ✓ no catalog pattern is ill formed or matches everything                                                       0.10s  
+  ✓ a raw error line is not hijacked by a level pattern                                                          0.11s  
+
+  Tests:    46 passed (256 assertions)
+  Duration: 5.72s
+

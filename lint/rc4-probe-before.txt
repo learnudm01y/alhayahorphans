@@ -1,0 +1,33 @@
+== N1 pair 1: V4 class names (pristine rule) ==
+v4-sync        E-8E8C  [تعذر تحميل <path>]
+v4-device      E-8E8C  [تعذر تحميل <path>]
+v2-don         E-8E8C  [تعذر تحميل <path>]
+v3-don         E-8E8C  [تعذر تحميل <path>]
+== N1 pair 2: display names (pristine rule) ==
+index-2        E-1315  [تعذر عرض <path>]
+index-3        E-1315  [تعذر عرض <path>]
+== control: no digits (pristine rule) ==
+donation       E-97AE  [تعذر تحميل <path>donationservice.php]
+sponsor        E-7009  [تعذر تحميل <path>sponsorservice.php]
+== uploads that MUST keep folding (pristine rule) ==
+up-prod        E-5FB4  [مرفق لم يُحفظ <path>]
+up-test-a      E-5FB4  [مرفق لم يُحفظ <path>]
+up-test-b      E-5FB4  [مرفق لم يُحفظ <path>]
+dash           E-917C  [تعذر عرض dashboard.blade.php]
+pay            E-6DD4  [تعذر عرض payment.blade.php]
+== candidate regex branch-by-branch (independent measurement, no tree change) ==
+SyncControllerV4.php                                       candidate=no  branches=[loose-any-digit]
+DeviceRegistryControllerV4.php                             candidate=no  branches=[loose-any-digit]
+AuditLoggerV4.php                                          candidate=no  branches=[loose-any-digit]
+V2DonationService.php                                      candidate=no  branches=[loose-any-digit]
+index-2.blade.php                                          candidate=no  branches=[loose-any-digit]
+index-3.blade.php                                          candidate=no  branches=[loose-any-digit]
+dashboard.blade.php                                        candidate=no  branches=[]
+payment.blade.php                                          candidate=no  branches=[]
+index101.blade.php                                         candidate=YES branches=[lookbehind2+, loose-any-digit]
+3_029240_910356556_20261205_121744_6b1400e87dda6.jpg       candidate=YES branches=[lookbehind2+, under-digit, four+, loose-any-digit]
+400792495_20261207-031001_ab12cd34.jpg                     candidate=YES branches=[lookbehind2+, under-digit, four+, loose-any-digit]
+Sync2Drive.php                                             candidate=no  branches=[loose-any-digit]
+backup_3.sql                                               candidate=YES branches=[under-digit, loose-any-digit]
+logo-42.png                                                candidate=YES branches=[lookbehind2+, loose-any-digit]
+app.2.js                                                   candidate=no  branches=[loose-any-digit]

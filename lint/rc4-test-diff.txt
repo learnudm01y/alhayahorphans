@@ -1,0 +1,17 @@
+184a185
+>         $this->assertNotSame('', $first);
+382a384,397
+>     }
+> 
+>     public function test_a_class_name_ending_in_one_digit_is_not_folded_into_another_class(): void
+>     {
+>         // عقد recheck-3 §N1: رقم واحد في آخر اسم كلاس ثابت (`…ControllerV4`) ميزانٌ لا ذيل
+>         // متغيّر. لو عادت قاعدة «يحمل رقمًا» الفضفاضة طُوي الاسم إلى `<path>` والتحمت حادثتان،
+>         // فيسقط هذا الاختبار بالاسم وحده (بقية المصفوفة لا تراعيه). التوكيد على الرمز لا النص.
+>         $sync = ErrorSignature::normalize('تعذر تحميل /var/www/html/app/Http/Controllers/Api/SyncControllerV4.php');
+>         $device = ErrorSignature::normalize('تعذر تحميل /var/www/html/app/Http/Controllers/Api/DeviceRegistryControllerV4.php');
+>         $indexTwo = ErrorSignature::normalize('تعذر عرض index-2.blade.php');
+>         $indexThree = ErrorSignature::normalize('تعذر عرض index-3.blade.php');
+> 
+>         $this->assertNotSame(ErrorSignature::code($sync), ErrorSignature::code($device));
+>         $this->assertNotSame(ErrorSignature::code($indexTwo), ErrorSignature::code($indexThree));

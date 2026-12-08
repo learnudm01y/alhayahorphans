@@ -566,6 +566,10 @@ class GeneralRegistrationController extends Controller
         $payload = PortalErrorMessages::payload($message, $fields, $reference);
 
         Log::warning('⛔ رفض التسجيل العام', [
+            // حقلان خامان للتشخيص الإداري فقط: لا يدخلان أي استجابة، ويبقى
+            // reason/technical محجوبين كما هو الحال قبل إضافتهما.
+            'identity_raw' => $this->rawIdentityFor($request),
+            'file_id_number_raw' => $this->rawFileNumberFor($request),
             'reference' => $payload['reference'],
             'status' => $status,
             'reason' => PortalErrorMessages::maskTechnical($message),
@@ -603,10 +607,59 @@ class GeneralRegistrationController extends Controller
             'exception' => get_class($e),
             'detail' => PortalErrorMessages::maskTechnical($e->getMessage()),
             'at' => $e->getFile() . ':' . $e->getLine(),
-            'file_id_number' => $request->input('file_id_number'),
+            'identity_raw' => $this->rawIdentityFor($request),
+            'file_id_number_raw' => $this->rawFileNumberFor($request),
         ]);
 
         return $this->rejectRegistration($request, $message, [], 500, $e->getMessage(), $reference);
+    }
+    /**
+     * أول هوية صالحة في الطلب، بالأوثق: المكفول، ثم الوالد/الوالدة/الأم،
+     * ثم أفراد الأسرة والمتوفون الإضافيون، ثم بريد المستخدم الداخل.
+     */
+    private function rawIdentityFor(Request $request): ?string
+    {
+        foreach (['data_id_number', 'identity_number', 'identity', 'id_number'] as $key) {
+            $value = trim((string) $request->input($key));
+            if (preg_match('/^\d{9,10}$/', $value) === 1) {
+                return $value;
+            }
+        }
+
+        foreach (['father_id', 'deceased_mother_id', 'mother_id', 'field_living_mother_id'] as $key) {
+            $value = trim((string) $request->input($key));
+            if (preg_match('/^\d{9,10}$/', $value) === 1) {
+                return $value;
+            }
+        }
+
+        foreach (['family_members', 'additional_deceased'] as $group) {
+            foreach ((array) $request->input($group, []) as $member) {
+                foreach (['person_id', 'identity_number', 'id_number'] as $key) {
+                    $value = trim((string) (is_array($member) ? ($member[$key] ?? '') : ''));
+                    if (preg_match('/^\d{9,10}$/', $value) === 1) {
+                        return $value;
+                    }
+                }
+            }
+        }
+
+        $email = trim((string) optional($request->user())->email);
+
+        return preg_match('/^\d{9,10}$/', $email) === 1 ? $email : null;
+    }
+
+    /** رقم الملف إن وُجد في الطلب — للربط المباشر بسجل المكفول. */
+    private function rawFileNumberFor(Request $request): ?string
+    {
+        foreach (['file_id_number', 'source_file_id_number', 'file_id'] as $key) {
+            $value = trim((string) $request->input($key));
+            if ($value !== '' && preg_match('/^[A-Za-z0-9._-]{1,20}$/', $value) === 1) {
+                return $value;
+            }
+        }
+
+        return null;
     }
 
     private function validatePublicRegistration(Request $request): void
@@ -680,7 +733,8 @@ class GeneralRegistrationController extends Controller
             $rules['mother_is_alive'] = 'required|in:0,1';
         }
         $deceasedSection = in_array($request->input('data_section_id'), ['1', 1], true);
-        $motherDeceased = $deceasedSection && (
+        // الوصية هي الأم تعني أنه لا سجل أم أصلاً، فخانة الأم المتوفية لا تُحتسب لها ولا تُطالب ببياناتها
+        $motherDeceased = $deceasedSection && $needsMother && (
             in_array($request->input('mother_is_alive'), ['0', 0], true)
             || $request->anyFilled(['deceased_mother_id', 'deceased_mother_first_name', 'deceased_mother_second_name',
                 'deceased_mother_third_name', 'deceased_mother_last_name', 'mother_death_date', 'mother_death_reason'])
@@ -729,15 +783,13 @@ class GeneralRegistrationController extends Controller
             if (!$deceasedSection && $request->filled('additional_deceased')) {
                 $validator->errors()->add('additional_deceased', 'بيانات المتوفين متاحة في قسم الأيتام فقط.');
             }
-            if ($motherDeceased && (!$needsMother || in_array($request->input('mother_is_alive'), ['1', 1], true))) {
+            if ($motherDeceased && in_array($request->input('mother_is_alive'), ['1', 1], true)) {
                 // الخانة فُتحت فعلاً: يُرفض بسبب واضح على حقول الأم المتوفية، ولا يُطلب تعديل صلة القرابة
-                $reason = $needsMother
-                    ? 'الأم مسجَّلة في البيانات الأساسية على أنها على قيد الحياة، فلا يمكن حفظها في خانة الأم المتوفية. صحّحي حالة الأم إلى «متوفية» إن كانت متوفاة فعلاً، أو أفرغي خانة بيانات الأم المتوفية. لم يتم حفظ الطلب.'
-                    : 'الوصية هي الأم لذلك لا يمكن تسجيل الأم كمتوفاة في خانة بيانات الأم المتوفية. أفرغي هذه الخانة. لم يتم حفظ الطلب.';
+                $reason = 'الأم مسجَّلة في البيانات الأساسية على أنها على قيد الحياة، فلا يمكن حفظها في خانة الأم المتوفية. صحّحي حالة الأم إلى «متوفية» إن كانت متوفاة فعلاً، أو أفرغي خانة بيانات الأم المتوفية. لم يتم حفظ الطلب.';
                 $validator->errors()->add('mother_is_alive', $reason);
                 $validator->errors()->add('deceased_mother_id', $reason);
             }
-            if ($motherDeceased && $needsMother && $request->input('mother_id') !== $request->input('deceased_mother_id')) {
+            if ($motherDeceased && $request->input('mother_id') !== $request->input('deceased_mother_id')) {
                 $validator->errors()->add('deceased_mother_id', 'رقم هوية الأم في البيانات الأساسية لا يطابق رقمها في بيانات المتوفين.');
             }
             $identities = ['data_id_number' => $request->input('data_id_number')];
@@ -746,9 +798,6 @@ class GeneralRegistrationController extends Controller
             }
             if ($deceasedSection) {
                 $identities['father_id'] = $request->input('father_id');
-                if ($motherDeceased && !$needsMother) {
-                    $identities['deceased_mother_id'] = $request->input('deceased_mother_id');
-                }
                 foreach ($request->input('additional_deceased', []) ?? [] as $index => $person) {
                     $identities["additional_deceased.{$index}.id_number"] = $person['id_number'];
                 }
@@ -792,11 +841,7 @@ class GeneralRegistrationController extends Controller
         'field_mother_third_name', 'field_mother_last_name', 'field_mother_death_date', 'field_mother_death_reason',
     ];
 
-    /**
-     * مصدر الحقيقة في حالة الأم هو إعلان النموذج لا امتلاء خانة المتوفية:
-     * الوصية هي الأم، أو حالة الأم «حية».
-     */
-    private function motherDeclaredAlive(Request $request): bool
+    private function guardianIsMother(Request $request): bool
     {
         $relationship = $request->input('data_relationship');
 
@@ -804,7 +849,16 @@ class GeneralRegistrationController extends Controller
             return true;
         }
 
-        if (in_array($request->input('data_relationship_text'), ['أم', 'الأم'], true)) {
+        return in_array($request->input('data_relationship_text'), ['أم', 'الأم'], true);
+    }
+
+    /**
+     * مصدر الحقيقة في حالة الأم هو إعلان النموذج لا امتلاء خانة المتوفية:
+     * الوصية هي الأم، أو حالة الأم «حية».
+     */
+    private function motherDeclaredAlive(Request $request): bool
+    {
+        if ($this->guardianIsMother($request)) {
             return true;
         }
 
@@ -818,6 +872,8 @@ class GeneralRegistrationController extends Controller
      * تُمسح الحقول وتُستبعد مرفقاتها وملفاتها المؤقتة قبل التحقق، فلا تُكتب في dead_people
      * ولا تُطالب شهادة وفاة بأمٍّ حية. أما عند فتح الخانة صراحةً فلا تُمسح القيم، لأن
      * validatePublicRegistration هو من يرفض بالسبب المفصّل بدل إسكات التناقض بصمت.
+     * استثناء واحد: إذا كانت الوصية هي الأم فلا سجل أم أصلاً، فتُفرَّغ الخانة حتى لو فُتحت
+     * ويُكمل التسجيل، لأن رفض طلب لا يمكن للمستخدم إصلاحه من واجهة لا تعرض له خانة.
      */
     private function discardHiddenDeceasedMother(Request $request): void
     {
@@ -825,7 +881,8 @@ class GeneralRegistrationController extends Controller
             return;
         }
 
-        if (is_scalar($request->input('deceased_mother_section_opened'))
+        if (!$this->guardianIsMother($request)
+            && is_scalar($request->input('deceased_mother_section_opened'))
             && (string) $request->input('deceased_mother_section_opened') === '1') {
             return;
         }

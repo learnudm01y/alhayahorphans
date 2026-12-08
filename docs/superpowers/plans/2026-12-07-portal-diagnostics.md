@@ -501,7 +501,8 @@ Expected: PASS — 8 اختبارات هذا Task
 - [ ] **Step 5: Commit (معلّقة حتى يأمر المالك)**
 
 ```bash
-git add app/Support/PortalDiagnostics/LogTailer.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Support/PortalDiagnostics/LogTailer.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "add bounded allowlisted log tailer with entry grouping"
 ```
 
@@ -527,6 +528,7 @@ git commit -m "add bounded allowlisted log tailer with entry grouping"
         $first = ErrorSignature::normalize('[2026-12-06 03:10:01] production.WARNING: ⛔ رفض التسجيل العام {"reference":"R-A61F9F","status":422}');
         $second = ErrorSignature::normalize('[2026-12-07 19:44:59] production.WARNING: ⛔ رفض التسجيل العام {"reference":"R-ZZZ999","status":500}');
 
+        $this->assertNotSame('', $first);
         $this->assertSame($first, $second);
         $this->assertStringNotContainsString('2026-12-06', $first);
         $this->assertStringNotContainsString('R-A61F9F', $first);
@@ -727,6 +729,20 @@ git commit -m "add bounded allowlisted log tailer with entry grouping"
         $this->assertSame(ErrorSignature::code($uploadOne), ErrorSignature::code($uploadTwo));
     }
 
+    public function test_a_class_name_ending_in_one_digit_is_not_folded_into_another_class(): void
+    {
+        // عقد recheck-3 §N1: رقم واحد في آخر اسم كلاس ثابت (`…ControllerV4`) ميزانٌ لا ذيل
+        // متغيّر. لو عادت قاعدة «يحمل رقمًا» الفضفاضة طُوي الاسم إلى `<path>` والتحمت حادثتان،
+        // فيسقط هذا الاختبار بالاسم وحده (بقية المصفوفة لا تراعيه). التوكيد على الرمز لا النص.
+        $sync = ErrorSignature::normalize('تعذر تحميل /var/www/html/app/Http/Controllers/Api/SyncControllerV4.php');
+        $device = ErrorSignature::normalize('تعذر تحميل /var/www/html/app/Http/Controllers/Api/DeviceRegistryControllerV4.php');
+        $indexTwo = ErrorSignature::normalize('تعذر عرض index-2.blade.php');
+        $indexThree = ErrorSignature::normalize('تعذر عرض index-3.blade.php');
+
+        $this->assertNotSame(ErrorSignature::code($sync), ErrorSignature::code($device));
+        $this->assertNotSame(ErrorSignature::code($indexTwo), ErrorSignature::code($indexThree));
+    }
+
     public function test_the_path_rules_apply_before_file_names_are_weighed(): void
     {
         // الترتيب حرج: قاعدة المسار تُطوى أولًا فيبتلع فرعُ الجذر ما بعد الاسم، ولو سبقتْه
@@ -837,12 +853,13 @@ final class ErrorSignature
         // مسارات الملفات: جذر ويندوز (لا يطابق `p://` لأن بعده شرطةً واحدة لا شرطةين)، وجذر
         // لينكس يُطوى دليلًا فقط فيبقى اسم الملف ميزانًا إن كان ثابتًا.
         $text = (string) preg_replace('#[a-z]:[\\\\/](?!\\\\/|/)[^\s"\']+|/(?:var|usr|www|home|tmp|root|proc)/[^\s"\']+/#i', '<path>', $text);
-        // أسماء الملفات: تُطوى إن كانت مسارًا أو حملت رقمًا (اسم مرفق متغيّر)، وتُترك إن كان
-        // اسمًا ثابتًا بلا رقم — فـ`dashboard.blade.php` و`payment.blade.php` علتان مختلفتان.
+        // أسماء الملفات: تُطوى إن كانت مسارًا أو حملت أرقامًا متغيّرة (اسم مرفق: شرطة سفلية
+        // سفلية يتلوها رقم، أو سلسلة رقمين فأكثر)، وتُترك إن كان اسمًا ثابتًا — فاسم كلاس ينتهي
+        // برقم واحد (`SyncControllerV4.php`) ميزانٌ كـ`dashboard.blade.php`، لا ذيلٌ متغيّر.
         $text = (string) preg_replace_callback(
             '#[^\s"\']+\.(?:'.self::FILE_EXTENSIONS.')(?![a-z0-9])#i',
             static function (array $match): string {
-                $volatile = strpbrk($match[0], '/\\') !== false || preg_match('#\d#', $match[0]) === 1;
+                $volatile = strpbrk($match[0], '/\\') !== false || preg_match('#(?<![a-z])\d{2,}|_\d|\d{4,}#i', $match[0]) === 1;
 
                 return $volatile ? '<path>' : $match[0];
             },
@@ -888,12 +905,13 @@ final class ErrorSignature
 - [ ] **Step 4: Run to verify pass**
 
 Run: `php artisan test --filter=PortalDiagnosticsTest`
-Expected: PASS — 19 اختبارًا هذا Task (الحزمة 27)
+Expected: PASS — 20 اختبارًا هذا Task (الحزمة 46 اختبارًا / 256 توكيدًا، مقيس 2026-12-08)
 
 - [ ] **Step 5: Commit (معلّقة)**
 
 ```bash
-git add app/Support/PortalDiagnostics/ErrorSignature.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Support/PortalDiagnostics/ErrorSignature.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "derive stable error codes from normalized log signatures"
 ```
 
@@ -1162,7 +1180,8 @@ Expected: PASS — 15 مجموعة مزوّد + 4 اختبارات لهذا Task
 - [ ] **Step 5: Commit (معلّقة)**
 
 ```bash
-git add app/Support/PortalDiagnostics/ErrorCatalog.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Support/PortalDiagnostics/ErrorCatalog.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "add arabic error catalog built from measured production log samples"
 ```
 
@@ -1185,7 +1204,7 @@ git commit -m "add arabic error catalog built from measured production log sampl
     {
         $this->createIdentitySchema();
         DB::table('users')->insert(['id' => 5792, 'name' => 'مستخدم البوابة', 'email' => '470545310']);
-        DB::table('sponsorships')->insert(['id' => 771, 'identity_number' => '445952609', 'sponsor_name' => 'خالد محمد']);
+        DB::table('sponsorships')->insert(['id' => 771, 'identity_number' => '445952609', 'orphan_name' => 'خالد محمد']);
         DB::table('data')->insert([
             'file_id_number' => '004048', 'data_id_number' => '445881477',
             'data_first_name' => 'سارة', 'data_father_name' => 'أحمد',
@@ -1244,7 +1263,7 @@ git commit -m "add arabic error catalog built from measured production log sampl
         Schema::create('sponsorships', function ($table) {
             $table->increments('id');
             $table->string('identity_number')->nullable();
-            $table->string('sponsor_name')->nullable();
+            $table->string('orphan_name')->nullable();
         });
         Schema::create('data', function ($table) {
             $table->increments('id');
@@ -1323,7 +1342,7 @@ final class IdentityResolver
     public function load(): void
     {
         $this->fill('users', 'users', ['id', 'name', 'email'], 'id');
-        $this->fill('sponsorships', 'sponsorships', ['id', 'identity_number', 'sponsor_name'], 'id');
+        $this->fill('sponsorships', 'sponsorships', ['id', 'identity_number', 'orphan_name'], 'id');
         $this->fill('data', 'data', [
             'id', 'file_id_number', 'data_id_number', 'data_first_name', 'data_father_name',
             'data_grand_father_name', 'data_family_name',
@@ -1379,7 +1398,7 @@ final class IdentityResolver
             $id = $context[$key] ?? null;
             if (is_numeric($id) && isset($this->indexes['sponsorships'][(int) $id])) {
                 $sponsorship = $this->indexes['sponsorships'][(int) $id];
-                $row['name'] = $row['name'] ?: ($sponsorship['sponsor_name'] ?: null);
+                $row['name'] = $row['name'] ?: ($sponsorship['orphan_name'] ?: null);
                 if ($row['identity'] === null) {
                     $identity = $this->identity($sponsorship['identity_number']);
                     if ($identity !== null) {
@@ -1497,7 +1516,8 @@ Expected: PASS — 3 اختبارات هذا Task
 - [ ] **Step 5: Commit (معلّقة)**
 
 ```bash
-git add app/Support/PortalDiagnostics/IdentityResolver.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Support/PortalDiagnostics/IdentityResolver.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "resolve person identity for log errors from context then batched db lookups"
 ```
 
@@ -1652,7 +1672,8 @@ Expected: `OK (176 tests, …)` أو أكثر — الرقم السابق 165 + 
 - [ ] **Step 6: Commit (معلّقة)**
 
 ```bash
-git add app/Http/Controllers/Users/GeneralRegistrationController.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Http/Controllers/Users/GeneralRegistrationController.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "log raw identity fields on registration refusal lines for admin diagnostics"
 ```
 
@@ -2480,7 +2501,8 @@ Expected: PASS — كل حالات عائلات الخدمة خضراء
 - [ ] **Step 5: Commit (معلّقة)**
 
 ```bash
-git add app/Services/PortalDiagnosticsService.php tests/Feature/PortalDiagnosticsTest.php
+git add app/Services/PortalDiagnosticsService.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "aggregate portal browser worker and server errors from live logs"
 ```
 
@@ -2827,7 +2849,8 @@ Expected: PASS — كل اختبارات الملف (مجمّع Tasks 1–7)
 - [ ] **Step 8: Commit (معلّقة)**
 
 ```bash
-git add routes/admin.php database/seeders/PermissionTableSeeder.php resources/views/admin/dashboard/layout/sidebar.blade.php app/Http/Controllers/Admin/PortalDiagnosticsController.php resources/views/admin/dashboard/portal-diagnostics/index.blade.php tests/Feature/PortalDiagnosticsTest.php
+git add routes/admin.php database/seeders/PermissionTableSeeder.php resources/views/admin/dashboard/layout/sidebar.blade.php app/Http/Controllers/Admin/PortalDiagnosticsController.php resources/views/admin/dashboard/portal-diagnostics/index.blade.php &&
+git add -f tests/Feature/PortalDiagnosticsTest.php
 git commit -m "add admin portal diagnostics page with named permission gate"
 ```
 

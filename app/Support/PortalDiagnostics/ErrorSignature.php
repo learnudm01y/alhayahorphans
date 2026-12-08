@@ -35,12 +35,13 @@ final class ErrorSignature
         // مسارات الملفات: جذر ويندوز (لا يطابق `p://` لأن بعده شرطةً واحدة لا شرطةين)، وجذر
         // لينكس يُطوى دليلًا فقط فيبقى اسم الملف ميزانًا إن كان ثابتًا.
         $text = (string) preg_replace('#[a-z]:[\\\\/](?!\\\\/|/)[^\s"\']+|/(?:var|usr|www|home|tmp|root|proc)/[^\s"\']+/#i', '<path>', $text);
-        // أسماء الملفات: تُطوى إن كانت مسارًا أو حملت رقمًا (اسم مرفق متغيّر)، وتُترك إن كان
-        // اسمًا ثابتًا بلا رقم — فـ`dashboard.blade.php` و`payment.blade.php` علتان مختلفتان.
+        // أسماء الملفات: تُطوى إن كانت مسارًا أو حملت أرقامًا متغيّرة (اسم مرفق: شرطة سفلية
+        // سفلية يتلوها رقم، أو سلسلة رقمين فأكثر)، وتُترك إن كان اسمًا ثابتًا — فاسم كلاس ينتهي
+        // برقم واحد (`SyncControllerV4.php`) ميزانٌ كـ`dashboard.blade.php`، لا ذيلٌ متغيّر.
         $text = (string) preg_replace_callback(
             '#[^\s"\']+\.(?:'.self::FILE_EXTENSIONS.')(?![a-z0-9])#i',
             static function (array $match): string {
-                $volatile = strpbrk($match[0], '/\\') !== false || preg_match('#\d#', $match[0]) === 1;
+                $volatile = strpbrk($match[0], '/\\') !== false || preg_match('#(?<![a-z])\d{2,}|_\d|\d{4,}#i', $match[0]) === 1;
 
                 return $volatile ? '<path>' : $match[0];
             },

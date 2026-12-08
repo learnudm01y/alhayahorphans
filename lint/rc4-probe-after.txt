@@ -1,0 +1,26 @@
+== N1 pair 1: V4 class names (candidate rule) ==
+v4-sync        E-394E  [تعذر تحميل <path>synccontrollerv4.php] idem=yes
+v4-device      E-4F17  [تعذر تحميل <path>deviceregistrycontrollerv4.php] idem=yes
+v2-don         E-7F0B  [تعذر تحميل <path>donationservicev2.php] idem=yes
+v3-don         E-56BB  [تعذر تحميل <path>donationservicev3.php] idem=yes
+== N1 pair 2: display names (candidate rule) ==
+index-2        E-9433  [تعذر عرض index-2.blade.php] idem=yes
+index-3        E-4BF3  [تعذر عرض index-3.blade.php] idem=yes
+index101       E-1315  [تعذر عرض <path>] idem=yes
+index102       E-1315  [تعذر عرض <path>] idem=yes
+== uploads must still fold (candidate rule) ==
+up-prod        E-5FB4  [مرفق لم يُحفظ <path>] idem=yes
+up-test-a      E-5FB4  [مرفق لم يُحفظ <path>] idem=yes
+up-test-b      E-5FB4  [مرفق لم يُحفظ <path>] idem=yes
+us-digit       E-5FB4  [مرفق لم يُحفظ <path>] idem=yes
+== stable names untouched (candidate rule) ==
+dash           E-917C  [تعذر عرض dashboard.blade.php] idem=yes
+pay            E-6DD4  [تعذر عرض payment.blade.php] idem=yes
+== N4 re-measurement: linux line-number residue (candidate rule) ==
+x.php:12       E-6888  [عطل في <path>x.php:12 عند التحميل] idem=yes
+x.php:9        E-93C4  [عطل في <path>x.php:9 عند التحميل] idem=yes
+x.php:120      E-72E8  [عطل في <path>x.php:<n> عند التحميل] idem=yes
+x.php:135      E-72E8  [عطل في <path>x.php:<n> عند التحميل] idem=yes
+win-same       E-8B90  [عطل في <path> عند التحميل] idem=yes
+== N5: seventh token from exception-tail rule (candidate rule) ==
+conn-tail      E-AC50  [خطأ …] idem=yes

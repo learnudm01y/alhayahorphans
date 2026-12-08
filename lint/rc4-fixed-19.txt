@@ -1,0 +1,25 @@
+
+   PASS  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             1.38s  
+  ✓ normalization collapses ids paths ips and sql                                                                0.82s  
+  ✓ a pathological message is cut to the signature cap                                                           1.12s  
+  ✓ uuids and truncated json tails do not split a signature                                                      0.21s  
+  ✓ a short crc32 still yields four hex digits                                                                   0.38s  
+  ✓ paths and file names leave no volatile fragment                                                              0.22s  
+  ✓ dates written inside a message do not split a signature                                                      0.29s  
+  ✓ a marker with or without variation selector shares one code                                                  1.08s  
+  ✓ collapsing a token never merges two different messages                                                       0.59s  
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.35s  
+  ✓ a message that is only context leaves an empty signature                                                     0.66s  
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.41s  
+  ✓ a bare clock time in a message still collapses                                                               0.27s  
+  ✓ a json object inside a message keeps the text after it                                                       0.12s  
+  ✓ a stable file name stays while an upload name folds                                                          0.37s  
+  ✓ the path rules apply before file names are weighed                                                           0.94s  
+  ✓ a url host is not folded into a path                                                                         0.39s  
+  ✓ normalization is idempotent over every measured shape                                                        0.28s  
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.56s  
+
+  Tests:    19 passed (86 assertions)
+  Duration: 12.80s
+

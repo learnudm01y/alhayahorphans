@@ -1,0 +1,31 @@
+== digit-bearing file names under app/** ==
+app/Console/Commands/BackfillClientUuidV4.php
+app/Helpers/global_helper.php.bak_fix1
+app/Http/Controllers/Api/V4/AdminCrudControllerV4.php
+app/Http/Controllers/Api/V4/AdminOfflineExportControllerV4.php
+app/Http/Controllers/Api/V4/ConfigFlagsControllerV4.php
+app/Http/Controllers/Api/V4/DeviceRegistryControllerV4.php
+app/Http/Controllers/Api/V4/ReconciliationControllerV4.php
+app/Http/Controllers/Api/V4/SyncControllerV4.php
+app/Services/V4/AuditLoggerV4.php
+app/Services/V4/ConflictDetectionServiceV4.php
+app/Services/V4/DeviceHandshakeServiceV4.php
+app/Services/V4/IdempotentUpsertServiceV4.php
+12
+== digit-bearing display/view names (resources/**) ==
+resources/views/admin/dashboard/authorization/index101.blade.php
+resources/views/admin/dashboard/authorization/index102.blade.php
+resources/views/admin/demo1/dist/apps/invoices/view/invoice-1.html
+resources/views/admin/demo1/dist/apps/invoices/view/invoice-2.html
+resources/views/admin/demo1/dist/apps/invoices/view/invoice-3.html
+resources/views/admin/demo1/dist/asides/aside-1.html
+resources/views/admin/demo1/dist/asides/aside-2.html
+resources/views/admin/demo1/dist/asides/aside-3.html
+resources/views/admin/demo1/dist/asides/aside-4.html
+resources/views/admin/demo1/dist/asides/aside-5.html
+resources/views/admin/demo1/dist/authentication/email/promo-1.html
+resources/views/admin/demo1/dist/authentication/email/promo-2.html
+resources/views/admin/demo1/dist/authentication/email/promo-3.html
+resources/views/admin/demo1/dist/authentication/general/error-404.html
+resources/views/admin/demo1/dist/authentication/general/error-500.html
+15

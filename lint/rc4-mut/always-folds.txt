@@ -1,0 +1,59 @@
+
+   FAIL  Tests\Feature\PortalDiagnosticsTest
+  ✓ signature code is stable across days and numbers                                                             0.39s
+  ✓ normalization collapses ids paths ips and sql                                                                0.08s
+  ✓ a pathological message is cut to the signature cap                                                           0.12s
+  ✓ uuids and truncated json tails do not split a signature                                                      0.07s
+  ✓ a short crc32 still yields four hex digits                                                                   0.09s
+  ✓ paths and file names leave no volatile fragment                                                              0.07s
+  ✓ dates written inside a message do not split a signature                                                      0.09s
+  ✓ a marker with or without variation selector shares one code                                                  0.19s
+  ✓ collapsing a token never merges two different messages                                                       0.09s
+  ✓ unquoted placeholders survive and keep two reasons apart                                                     0.07s
+  ✓ a message that is only context leaves an empty signature                                                     0.07s
+  ✓ iso 8601 timestamps inside a message collapse                                                                0.09s
+  ✓ a bare clock time in a message still collapses                                                               0.19s
+  ✓ a json object inside a message keeps the text after it                                                       0.08s
+  ⨯ a stable file name stays while an upload name folds                                                          0.20s
+  ⨯ a class name ending in one digit is not folded into another class                                            0.09s
+  ✓ the path rules apply before file names are weighed                                                           0.27s
+  ✓ a url host is not folded into a path                                                                         0.05s
+  ✓ normalization is idempotent over every measured shape                                                        0.05s
+  ✓ collapsing leaves no adjacent placeholders or double spaces                                                  0.06s
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a stable file name stays while an upload name folds
+  Failed asserting that 'تعذر عرض <path>' [UTF-8](length: 22) contains "dashboard.blade.php" [ASCII](length: 19).
+
+  at tests\Feature\PortalDiagnosticsTest.php:379
+    375▕         $payment = ErrorSignature::normalize('تعذر عرض payment.blade.php');
+    376▕         $uploadOne = ErrorSignature::normalize('مرفق لم يُحفظ 400792495_20261207-031001_ab12cd34.jpg');
+    377▕         $uploadTwo = ErrorSignature::normalize('مرفق لم يُحفظ 511122334_20261208-191500_9f8e7d6c.jpg');
+    378▕
+  ➜ 379▕         $this->assertStringContainsString('dashboard.blade.php', $dashboard);
+    380▕         $this->assertNotSame(ErrorSignature::code($dashboard), ErrorSignature::code($payment));
+    381▕         $this->assertStringContainsString('<path>', $uploadOne);
+    382▕         $this->assertStringNotContainsString('400792495', $uploadOne);
+    383▕         $this->assertSame(ErrorSignature::code($uploadOne), ErrorSignature::code($uploadTwo));
+
+  1   tests\Feature\PortalDiagnosticsTest.php:379
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   FAILED  Tests\Feature\PortalDiagnosticsTest > a class name ending in one digit is not folded into another class
+  Failed asserting that two strings are not identical.
+
+  at tests\Feature\PortalDiagnosticsTest.php:396
+    392▕         $device = ErrorSignature::normalize('تعذر تحميل /var/www/html/app/Http/Controllers/Api/DeviceRegistryControllerV4.php');
+    393▕         $indexTwo = ErrorSignature::normalize('تعذر عرض index-2.blade.php');
+    394▕         $indexThree = ErrorSignature::normalize('تعذر عرض index-3.blade.php');
+    395▕
+  ➜ 396▕         $this->assertNotSame(ErrorSignature::code($sync), ErrorSignature::code($device));
+    397▕         $this->assertNotSame(ErrorSignature::code($indexTwo), ErrorSignature::code($indexThree));
+    398▕     }
+    399▕
+    400▕     public function test_the_path_rules_apply_before_file_names_are_weighed(): void
+
+  1   tests\Feature\PortalDiagnosticsTest.php:396
+
+
+  Tests:    2 failed, 18 passed (84 assertions)
+  Duration: 2.85s

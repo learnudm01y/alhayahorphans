@@ -72,7 +72,7 @@ $realTests = rtrim(implode("\n", array_slice($testsFile, $s, $last - $s + 1)));
 // Two verdicts: verbatim containment (append/trim safe) and strict equality (at-rest only).
 $src = (string) file_get_contents('app/Support/PortalDiagnostics/ErrorSignature.php');
 $hay = implode("\n", $testsFile);
-$AT_REST_ES = '2a7ad48caa6166d14ebaa79eb06ad608';
+$AT_REST_ES = '0b4f46b07434be8f2a8f481b72beedde';
 $md5 = md5($src);
 echo 'ErrorSignature md5: '.$md5.($md5 === $AT_REST_ES ? ' (at rest)' : " (MUTATION IN FLIGHT — reviewer is editing this file)\n");
 echo 'class verbatim-in-plan: '.(strpos($src, $planClass) !== false ? 'YES' : 'NO')."\n";

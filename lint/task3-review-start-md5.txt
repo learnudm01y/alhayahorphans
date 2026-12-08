@@ -1,0 +1,2 @@
+dc1e74f24c240da4af9ba945c3a8579a *app/Support/PortalDiagnostics/ErrorCatalog.php
+ace64d4d7b63f34c04400a11dade722c *tests/Feature/PortalDiagnosticsTest.php

@@ -775,6 +775,7 @@
                     deceased: namedValue('data_section_id') === '1',
                     guardianIsMother,
                     motherAlive,
+                    motherShown,
                     motherPopulated,
                     // حالة الأم هي الحكم: الحية أو الوصية لا خانة متوفاة لها، فلا تُطلب حقولها ولا تُتحقق مرفقاتها
                     motherActive: !guardianIsMother && motherAlive !== '1'
@@ -889,14 +890,9 @@
                         .forEach(([name, label]) => requireNamed(name, label));
                     checkId(field('father_id'), 'رقم هوية الأب المتوفى');
                     checkDate(field('father_death_date'), 'تاريخ وفاة الأب');
-                    if (state.motherPopulated && (state.motherAlive === '1' || state.guardianIsMother)
-                        || state.guardianIsMother && state.motherAlive === '0') {
+                    if (state.motherShown && !state.guardianIsMother && state.motherPopulated && state.motherAlive === '1') {
                         // الاعتراض على الخانة نفسها لا على صلة القرابة، مطابقاً لرسالة الخادم
-                        if (state.motherAlive === '1') {
-                            add(field('deceased_mother_id'), 'لا تُقبل خانة بيانات الأم المتوفاة لأن الأم قيد الحياة في البيانات الأساسية. صحّحي حالة الأم أو أفرغي الخانة.');
-                        } else {
-                            add(field('deceased_mother_id'), 'لا تُقبل خانة بيانات الأم المتوفاة لأن الوصية هي الأم. أفرغي هذه الخانة.');
-                        }
+                        add(field('deceased_mother_id'), 'لا تُقبل خانة بيانات الأم المتوفاة لأن الأم قيد الحياة في البيانات الأساسية. صحّحي حالة الأم أو أفرغي الخانة.');
                     }
                     if (state.motherActive) {
                         Object.entries({ deceased_mother_id: 'رقم هوية الأم المتوفاة', deceased_mother_first_name: 'الاسم الأول للأم المتوفاة',
@@ -1192,12 +1188,41 @@
                 });
             };
 
+            // تنبيهات لا تمنع الحفظ: الخادم يفرّغ خانة الأم المتوفاة ويكمل التسجيل
+            window.collectRegistrationNotices = function() {
+                const state = context();
+                const notices = [];
+                if (!state.deceased || !state.motherPopulated) return notices;
+                if (state.guardianIsMother) {
+                    notices.push('المعيل هو الأم نفسها: سيتم تجاهل بيانات خانة الأم المتوفاة ومرفقاتها.');
+                } else if (state.motherAlive === '1' && !state.motherShown) {
+                    notices.push('خانة بيانات الأم المتوفاة مخفية: سيتم تجاهل بياناتها ومرفقاتها.');
+                }
+                return notices;
+            };
+            let lastNoticeShownAt = 0;
+            window.showRegistrationNotices = function(notices) {
+                if (!Array.isArray(notices) || !notices.length || Date.now() - lastNoticeShownAt < 1500) return;
+                lastNoticeShownAt = Date.now();
+                const list = document.createElement('ul');
+                list.dir = 'rtl';
+                list.style.textAlign = 'right';
+                notices.forEach(text => {
+                    const item = document.createElement('li');
+                    item.textContent = text;
+                    list.appendChild(item);
+                });
+                Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'تنبيه قبل الحفظ', html: list,
+                    showConfirmButton: false, timer: 7000, timerProgressBar: true });
+            };
+
             window.validateRegistrationBeforeSubmit = function() {
                 markedFields.forEach(el => el.classList.remove('is-invalid'));
                 markedFields.clear();
                 const errors = window.collectRegistrationErrors();
                 const pendingUploads = Array.isArray(errors.pendingUploads) ? errors.pendingUploads : [];
                 if (!errors.length) {
+                    window.showRegistrationNotices(window.collectRegistrationNotices());
                     if (pendingUploads.length && typeof window.runPendingAttachmentsUploadFlow === 'function') {
                         window.runPendingAttachmentsUploadFlow(pendingUploads);
                         return false;

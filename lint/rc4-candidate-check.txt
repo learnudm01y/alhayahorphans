@@ -1,0 +1,7 @@
+php -l: No syntax errors detected in E:/laragon/www/alhayahorphans55/app/Support/PortalDiagnostics/ErrorSignature.php (exit 0)
+| Tests: | 19 passed (86 assertions)
+V4      A=E-394E[تعذر تحميل <path>synccontrollerv4.php] B=E-4F17[تعذر تحميل <path>deviceregistrycontrollerv4.php] merged=no
+blade   A=E-9433[تعذر عرض index-2.blade.php] B=E-4BF3[تعذر عرض index-3.blade.php] merged=no
+upload  A=E-5FB4[مرفق لم يُحفظ <path>] B=E-5FB4[مرفق لم يُحفظ <path>] merged=YES
+stable  A=E-917C[تعذر عرض dashboard.blade.php] B=E-6DD4[تعذر عرض payment.blade.php] merged=no
+restored: IDENTICAL
