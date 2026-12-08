@@ -180,6 +180,48 @@ class ShowGeneralRegisrationController extends Controller
     }
 
     /**
+     * الجلسات القديمة (ما قبل تفضيل الكفالة المفتوحة) تبقى مثبّتة على الصف المغلق
+     * لأن index() يثق بـ active_sponsorship_id أولاً. إن وُجد صفّ مفتوح لنفس
+     * (الهوية + رقم الملف) نعيد تثبيت الجلسة عليه؛ وإلا نتركها محجوبة.
+     */
+    private function repinStaleSessionSponsorship(?Sponsorship $sponsorship): ?Sponsorship
+    {
+        if (!$sponsorship || (int) $sponsorship->sponsorship_status_id === 1) {
+            return $sponsorship;
+        }
+
+        $identity = trim((string) $sponsorship->identity_number);
+        $fileNumber = trim((string) $sponsorship->internal_file_number);
+
+        if ($identity === '' || $fileNumber === '') {
+            return $sponsorship;
+        }
+
+        $openSibling = $this->preferUpdatableSponsorship(
+            Sponsorship::where('identity_number', $identity)
+                ->where('internal_file_number', $fileNumber)
+                ->where('sponsorship_status_id', 1)
+                ->where('id', '!=', $sponsorship->id)
+        )->first();
+
+        if (!$openSibling) {
+            return $sponsorship;
+        }
+
+        Log::warning('SPONSORSHIP_REPIN', [
+            'from_sponsorship_id' => $sponsorship->id,
+            'from_status_id' => $sponsorship->sponsorship_status_id,
+            'to_sponsorship_id' => $openSibling->id,
+            'sponsor_id' => $openSibling->sponsor_id,
+        ]);
+
+        session()->put('active_sponsorship_id', $openSibling->id);
+        session()->put('active_internal_file_number', $openSibling->internal_file_number);
+
+        return $openSibling;
+    }
+
+    /**
      * هل يملك المستخدم الحالي صلاحية قراءة هذا المرفق؟
      *
      * القاعدة: المرفق يخص الملف النشط في الجلسة (المكفول، المعيل، الأم،
@@ -772,6 +814,9 @@ class ShowGeneralRegisrationController extends Controller
             )->first();
         }
 
+        // جلسة قديمة مثبّتة على صفّ مغلق بينما الصفّ المفتوح لنفس الملف موجود
+        $sponsorship = $this->repinStaleSessionSponsorship($sponsorship);
+
         if (!$sponsorship) {
             Log::error('SPONSORSHIP NOT FOUND', ['identity' => $userIdNumber]);
             session()->now('error', 'لم يتم العثور على بيانات الكفالة');
@@ -784,7 +829,7 @@ class ShowGeneralRegisrationController extends Controller
         // ✅ التحقق من حالة الكفالة - لا يُسمح بالتحديث إلا إذا كانت الحالة "جديد" (1)
         if ($sponsorship->sponsorship_status_id != 1) {
             $blockReason = $this->closedSponsorshipMessage($sponsorship);
-            Log::info('SPONSORSHIP_CLOSED', [
+            Log::warning('SPONSORSHIP_CLOSED', [
                 'sponsorship_id' => $sponsorship->id,
                 'status_id' => $sponsorship->sponsorship_status_id,
                 'reason' => $blockReason,
