@@ -35,7 +35,7 @@ class AuthenticatedSessionController extends Controller
         // إضافة logging للمساعدة في debugging
         Log::info('User login attempt', [
             'user_id' => $user->id ?? 'unknown',
-            'email' => $user->email ?? 'unknown',
+            'email' => $this->maskEmail($user->email ?? null),
             'role' => $user->role ?? 'null',
             'ip' => $request->ip()
         ]);
@@ -59,8 +59,27 @@ class AuthenticatedSessionController extends Controller
             'action' => 'forced_logout'
         ]);
 
-        Auth::logout();
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
         return redirect()->route('login')->withErrors(['email' => 'حدث خطأ في بيانات المستخدم. يرجى المحاولة مرة أخرى.']);
+    }
+
+    /**
+     * بريد حسابات البوابة هو رقم الهوية نفسه، فلا يُكتب كاملاً في السجل.
+     */
+    private function maskEmail(?string $email): string
+    {
+        $email = trim((string) $email);
+
+        if ($email === '') {
+            return '[MASKED]';
+        }
+
+        return strlen($email) <= 3
+            ? str_repeat('*', strlen($email))
+            : str_repeat('*', strlen($email) - 3) . substr($email, -3);
     }
 
     /**

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use App\Support\PortalErrorMessages;
 use App\Models\Data;
 use App\Models\Sponsorship;
 use App\Models\RePeople;
@@ -111,13 +112,19 @@ class OrphanReportPdfController extends Controller
             ]);
 
         } catch (\Exception $e) {
-            Log::error('PDF Generation Error', [
-                'message' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+            $reference = PortalErrorMessages::reference();
+
+            Log::error('PDF_GENERATION_ERROR', [
+                'reference' => $reference,
+                'detail' => PortalErrorMessages::maskTechnical($e->getMessage()),
+                'at' => $e->getFile() . ':' . $e->getLine(),
+                'sponsorship_id' => $sponsorship->id ?? null,
+                'relation_id_number' => $relationIdNumber ?? null,
             ]);
 
             return response()->json([
-                'error' => 'حدث خطأ أثناء إنشاء التقرير: ' . $e->getMessage()
+                'error' => 'تعذّر إنشاء التقرير الآن. حاول مرة أخرى، وإن تكرر الأمر أرسل رمز المتابعة للإدارة.',
+                'error_reference' => $reference,
             ], 500);
         }
     }

@@ -7,10 +7,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: api_backend
-      reason: Mobile Web App's Capacitor JavaScriptBridgeV4 calls the Laravel REST API routes served by api_backend for admin screens and sync health data.
-similar_to:
-    - path: android_clients
-      reason: Both android_clients and mobile_web_app are parallel Capacitor-wrapped shells targeting the same Laravel API.
+      reason: mobile-app-v4 config sets API_URL='https://alhayahorphans.org/api'; admin screens + sync-client-v4.js consume the same Laravel JSON API as native shells.
 kk_module_id: 83f6ea31-7923-4cbc-8199-520ca1c8c118
 kk_ordinal: 3
 kk_cards:

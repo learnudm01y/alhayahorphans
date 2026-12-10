@@ -5,11 +5,7 @@ scope:
     - DesktopApp/src/Alhayah.Contracts/
 source_files: []
 depends_on: []
-related_to:
-    - path: desktop_app/sync_service
-      reason: sync_service publishes JSON-serialized domain/IPC contracts consumed by desktop client over named pipes.
-    - path: desktop_app/desktop_client
-      reason: Desktop App Contracts define the domain records and IPC request/response contracts consumed by desktop_client and published to sync_service.
+related_to: []
 kk_module_id: 3d2bb2a3-48f4-429e-b8b6-22f8118a2c49
 kk_cards:
     architecture_design:

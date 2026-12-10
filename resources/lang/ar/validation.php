@@ -230,5 +230,15 @@ return [
         're_phone_number' => 'هاتف صاحب الحساب',
         're_id_number' => 'رقم هوية صاحب الحساب',
         'check_account' => 'الحساب الأساسي',
+
+        // حقول صفحة تحديث البيانات: بلا هذه الأسماء يرجع Label إلى «أحد حقول النموذج»
+        // فتعود الرسالة عامةً لا تُسمّي الحقل المكسور.
+        'attachment_uploads' => 'الملفات المرفوعة',
+        'doc_type_id' => 'نوع الوثيقة',
+        'person_key' => 'صاحب الوثيقة',
+        'field_grade' => 'الصف الدراسي',
+        'fields.field_grade' => 'الصف الدراسي',
+        'person_academic_degree' => 'المؤهل العلمي للفرد',
+        'sponsored_person_academic_degree' => 'المؤهل العلمي للمكفول',
     ],
 ];

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Users\GeneralRegistrationController;
+use App\Support\PortalUploadMessages;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -2376,10 +2377,13 @@ class PublicRegistrationValidationTest extends TestCase
 
         $this->assertSame(500, $response->getStatusCode(), $response->getContent());
         $this->assertSame(
-            'تعذر تجهيز مجلد الرفع',
+            PortalUploadMessages::TEMP_DIR_FAILED,
             $response->getData(true)['error'],
             'mkdir() يجب أن تبقى داخل تعبير is_dir الآمن لا أن ترفع استثناءً'
         );
+        // الرسالة مفهومة لغير المبرمج وتحمل ما يفعله الآن.
+        $this->assertMatchesRegularExpression('/[\x{0600}-\x{06FF}]/u', $response->getData(true)['error']);
+        $this->assertStringNotContainsString('mkdir', $response->getData(true)['error']);
     }
 
     public function test_chunk_upload_still_writes_the_assembled_file_after_the_mkdir_guard(): void
@@ -2687,5 +2691,25 @@ class PublicRegistrationValidationTest extends TestCase
         // الخانة المخفية وحالة الوصية-الأم لا تُرفض في الواجهة: الخادم يفرغها ويكمل
         $this->assertStringNotContainsString('لا تُقبل خانة بيانات الأم المتوفاة لأن الوصية هي الأم', $manage);
         $this->assertStringContainsString('collectRegistrationNotices', $manage);
+    }
+
+    /**
+     * الخادم يرسل error_fields و error_reference، ولا فائدة منهما إن تجاهلتهما الواجهة.
+     * هذا الحارس يمنع الرجوع إلى نافذة تختفي وتترك المستخدم بلا حقل ولا رمز.
+     */
+    public function test_ajax_rejection_is_rendered_in_the_page_not_only_in_a_popup(): void
+    {
+        $manage = file_get_contents(base_path('resources/views/user/generalRegistration/javascript/manageForm.blade.php'));
+
+        $this->assertStringContainsString('error_fields', $manage, 'قائمة الحقول لم تُقرأ من ردّ 422');
+        $this->assertStringContainsString('error_reference', $manage, 'رمز المتابعة لم يظهر في أي مسار AJAX');
+        $this->assertStringContainsString('window.portalRejectionShow(', $manage, 'ردّ AJAX لم يُمرَّر إلى قائمة الأسباب في الصفحة');
+        $this->assertStringNotContainsString("title: 'خطأ في السيرفر'", $manage, 'عنوان تقني ما زال يُعرض للمستخدم');
+
+        $notice = file_get_contents(base_path('resources/views/user/generalRegistration/component/rejectionNotice.blade.php'));
+        $this->assertStringContainsString('window.portalRejectionShow = function', $notice);
+        // نص الخادم يمر عبر textContent فقط: لا حقن من ردّ HTTP.
+        $this->assertStringNotContainsString('innerHTML', $notice, 'قائمة الأسباب تُبنى بنص خام قابل للحقن');
+        $this->assertStringContainsString('noscript', $notice, 'بلا جافاسكربت لا يبقى أي سبب للمستخدم');
     }
 }

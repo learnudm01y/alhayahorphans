@@ -230,6 +230,12 @@
                 <small>المسودة خاصة بهذا المتصفح. فتح الصفحة من جديد يحتاج اتصالاً. لا تمسح بيانات المتصفح قبل الحفظ النهائي.</small></div>
             <button type="button" class="btn btn-sm btn-outline-danger" id="update-draft-clear">حذف المسودة من الجهاز</button>
         </div>
+        {{-- رفض الحفظ القادم من الخادم: أسباب تسمّي الحقول ورمز متابعة، بدل نافذة تختفي. --}}
+        @include('user.generalRegistration.component.rejectionNotice', [
+            'sessionKey' => 'update_error',
+            'formSelector' => '#sponsorshipForm',
+            'noticeTitle' => 'لم يتم حفظ التعديلات',
+        ])
         <form method="POST" action="{{ route('user.update-sponsorship-data') }}" id="sponsorshipForm" enctype="multipart/form-data" novalidate>
             @csrf
             <input type="hidden" name="sponsorship_id" value="{{ $sponsorship->id }}">
@@ -3290,8 +3296,8 @@
                 }
                 Swal.fire({
                     icon: 'error',
-                    title: 'فشل رفع مرفق',
-                    text: error.message || 'تعذر رفع الملف. حاول مرة أخرى.',
+                    title: 'لم يكتمل رفع المرفق',
+                    text: window.portalSafeMessage(error, 'تعذر رفع الملف. حاول مرة أخرى، وإن تكرر الأمر تواصل مع الإدارة.'),
                     confirmButtonText: 'حسناً'
                 });
             }
@@ -4023,6 +4029,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 
+@include('user.generalRegistration.javascript.safeMessage')
 @include('user.generalRegistration.javascript.cropper')
 
 <script src="{{ asset('js/portal-update-draft.js') }}"></script>

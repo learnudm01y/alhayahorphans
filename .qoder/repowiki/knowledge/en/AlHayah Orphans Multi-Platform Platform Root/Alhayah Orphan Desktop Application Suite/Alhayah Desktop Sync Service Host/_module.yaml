@@ -6,8 +6,10 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: desktop_app/local_data
-      reason: Local Data store mirrors the Sync Service's outbox/conflict metadata tables; sync_service consumes the encrypted SQLite database under device-local storage.
+    - path: desktop_app/desktop_client
+      reason: WPF client communicates with the Windows Sync Service through named-pipe IPC contracts defined in desktop_app/contracts.
+    - path: desktop_app/local_server
+      reason: Sync Service defaults LocalServer endpoint 'https://localhost:8443' whose Kestrel maps '/local/hubs/sync' SignalR hub used by LocalSyncHubClient.
 kk_module_id: 56f731be-0d7b-4609-87b7-e7cf9048ad8f
 kk_ordinal: 4
 kk_cards:

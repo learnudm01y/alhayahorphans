@@ -99,6 +99,7 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/ExcelGatewayImportTest.php
 !/tests/Feature/PublicRegistrationValidationTest.php
 !/tests/Feature/SponsorshipUpdateLinkSelectionTest.php
+!/tests/Feature/PortalDiagnosticsTest.php
 !/tests/Unit/
 /tests/Unit/*
 !/tests/Unit/ExcelValidationServiceTest.php

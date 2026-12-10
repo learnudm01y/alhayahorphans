@@ -277,8 +277,8 @@ class FieldMergeService
 
             if ($localChanged && $remoteChanged && !$equivalent) {
                 $class = $criticality === 'Mergeable' ? 'ConcurrentField' : 'CriticalField';
-                $hasCriticalConflict ||= $class === 'CriticalField';
-                $hasConcurrentConflict ||= $class === 'ConcurrentField';
+                $hasCriticalConflict = $hasCriticalConflict || $class === 'CriticalField';
+                $hasConcurrentConflict = $hasConcurrentConflict || $class === 'ConcurrentField';
             } elseif ($localChanged && !$remoteChanged) {
                 $class = 'LocalOnly';
                 $mergedValues[$field] = $local;
@@ -288,7 +288,7 @@ class FieldMergeService
                 $class = 'RemoteOnly';
             }
 
-            $hasRemoteChange ||= $remoteChanged;
+            $hasRemoteChange = $hasRemoteChange || $remoteChanged;
             $baseValues[$field] = $base;
             $remoteValues[$field] = $remote;
             if ($localChanged) {

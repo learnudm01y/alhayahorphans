@@ -36,6 +36,7 @@ use App\Services\GuardianFileService;
 use App\Support\AttachmentIngest;
 use App\Support\PortalCache;
 use App\Support\PortalErrorMessages;
+use App\Support\PortalUploadMessages;
 
 class GeneralRegistrationController extends Controller
 {
@@ -2593,44 +2594,44 @@ class GeneralRegistrationController extends Controller
             $totalChunks = $request->input('total_chunks');
 
             if (!$chunk || $fileName === '' || $fileId === '') {
-                return response()->json(['success' => false, 'error' => 'بيانات مفقودة للرفع المجزأ'], 400);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::MISSING_CHUNK_DATA], 400);
             }
 
             // رقم الملف: 6 أرقام (أو الصيغة الاحتياطية TEMP التي تولّدها الواجهة)
             if (!preg_match('/^(?:\d{6}|TEMP-[A-Z0-9]{6})$/', $fileId)) {
-                return response()->json(['success' => false, 'error' => 'رقم الملف غير صالح للرفع'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_FILE_NUMBER], 422);
             }
 
             // الصور فقط (تُحوَّل إلى JPG عند الحفظ) — لا PDF ولا فيديو ولا مستندات
             $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
             if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'tif', 'tiff', 'ico', 'heic', 'heif', 'jfif'], true)) {
-                return response()->json(['success' => false, 'error' => 'نوع الملف غير مسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::FILES_ONLY_IMAGES], 422);
             }
 
             if (!is_numeric($chunkIndex) || !is_numeric($totalChunks)) {
-                return response()->json(['success' => false, 'error' => 'بيانات الأجزاء غير صالحة'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_CHUNK_PLAN], 422);
             }
 
             $chunkIndex = (int) $chunkIndex;
             $totalChunks = (int) $totalChunks;
 
             if ($totalChunks < 1 || $totalChunks > 200) {
-                return response()->json(['success' => false, 'error' => 'عدد الأجزاء غير مسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_CHUNK_PLAN], 422);
             }
 
             if ($chunkIndex < 0 || $chunkIndex >= $totalChunks) {
-                return response()->json(['success' => false, 'error' => 'فهرس الجزء غير صالح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_CHUNK_PLAN], 422);
             }
 
             // حجم الجزء 1MB في الواجهة، ونسمح بهامش حتى 2MB
             if ($chunk->getSize() > 2 * 1024 * 1024) {
-                return response()->json(['success' => false, 'error' => 'حجم الجزء أكبر من المسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::CHUNK_TOO_LARGE], 422);
             }
 
             // تنظيف اسم الملف لتجنب أي مشاكل أمنية
             $safeFileName = preg_replace('/[^a-zA-Z0-9_.-]/', '_', $fileName);
             if ($safeFileName === '' || $safeFileName === '.' || $safeFileName === '..') {
-                return response()->json(['success' => false, 'error' => 'اسم الملف غير صالح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_FILE_NAME], 422);
             }
 
             // معرّف الرفعة يجعل الاسم المؤقت فريداً لكل عنصر، لأن الواجهة تُطلق
@@ -2641,7 +2642,7 @@ class GeneralRegistrationController extends Controller
             // الأجزاء تُرفع بالتوازي: جزءان قد يمرّان من is_dir() معاً قبل اكتمال mkdir().
             // بلا كبت للتحذير يحوّله معالج Laravel إلى ErrorException فيسقط الطلب 500.
             if (!is_dir($tempDir) && !@mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
-                return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::TEMP_DIR_FAILED], 500);
             }
 
             $finalPath = $tempDir . '/' . $safeFileName;
@@ -2668,7 +2669,7 @@ class GeneralRegistrationController extends Controller
             $chunkContents = file_get_contents($chunk->getRealPath());
             if ($chunkContents === false || file_put_contents($partPath, $chunkContents) === false) {
                 @unlink($partPath);
-                return response()->json(['success' => false, 'error' => 'تعذر كتابة الجزء'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::WRITE_PART_FAILED], 500);
             }
 
             // إذا لم يكن هذا الجزء الأخير
@@ -2681,21 +2682,21 @@ class GeneralRegistrationController extends Controller
             for ($i = 0; $i < $totalChunks; $i++) {
                 $candidate = $finalPath . '.part' . $i;
                 if (!is_file($candidate)) {
-                    return response()->json(['success' => false, 'error' => 'أجزاء ناقصة، أعد المحاولة'], 409);
+                    return response()->json(['success' => false, 'error' => PortalUploadMessages::MISSING_PARTS], 409);
                 }
                 $parts[] = $candidate;
             }
 
             $out = fopen($finalPath, 'wb');
             if ($out === false) {
-                return response()->json(['success' => false, 'error' => 'تعذر تجميع الملف'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::ASSEMBLE_FAILED], 500);
             }
 
             try {
                 foreach ($parts as $part) {
                     $in = fopen($part, 'rb');
                     if ($in === false) {
-                        throw new \RuntimeException('تعذر قراءة جزء من الأجزاء');
+                        throw new \RuntimeException(PortalUploadMessages::READ_PART_FAILED);
                     }
                     stream_copy_to_stream($in, $out);
                     fclose($in);
@@ -2715,7 +2716,7 @@ class GeneralRegistrationController extends Controller
             ]);
         } catch (\Exception $e) {
             Log::error('خطأ في الرفع المجزأ: ' . $e->getMessage());
-            return response()->json(['success' => false, 'error' => 'تعذر إكمال الرفع المجزأ'], 500);
+            return response()->json(['success' => false, 'error' => PortalUploadMessages::REG_FINAL_FAILED], 500);
         }
     }
 

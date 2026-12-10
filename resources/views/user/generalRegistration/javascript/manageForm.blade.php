@@ -1453,6 +1453,9 @@
                                     <p style="margin-bottom: 10px; font-weight: bold;">${escapeResponseText(data.message || 'يجب رفع ملف واحد على الأقل لكل نوع وثيقة:')}</p>
                                     <ul style="list-style: none; padding: 0; margin: 0;">${docsList}</ul>
                                 </div>`,
+                                footer: data.error_reference
+                                    ? `<small>رمز المتابعة: <b>${escapeResponseText(data.error_reference)}</b> — اذكره للإدارة عند التواصل.</small>`
+                                    : '',
                                 confirmButtonText: 'حسناً',
                                 customClass: {
                                     htmlContainer: 'text-start'
@@ -1465,6 +1468,22 @@
 
                         // معالجة أخطاء الـ validation (422)
                         if (status === 422) {
+                            const structured = (typeof data === 'object' && data) ? data : {};
+                            const fieldReasons = Array.isArray(structured.error_fields) ? structured.error_fields : [];
+
+                            // الأسباب توضع في صفحة النموذج (مع زر «اذهب إلى الحقل» ورمز المتابعة)
+                            // بدل نافذة تُغلق فينسى المستخدم أي حقل يقصد.
+                            if (fieldReasons.length > 0 && typeof window.portalRejectionShow === 'function') {
+                                window.portalRejectionShow({
+                                    message: structured.message || '',
+                                    fields: fieldReasons,
+                                    reference: structured.error_reference || ''
+                                });
+
+                                releaseSubmitLock();
+                                return;
+                            }
+
                             let errorMessage = 'يوجد أخطاء في البيانات المدخلة:';
                             let errorDetails = '';
 
@@ -1488,8 +1507,11 @@
 
                             Swal.fire({
                                 icon: 'error',
-                                title: 'خطأ في البيانات',
+                                title: 'لم يتم حفظ الطلب',
                                 html: errorMessage + errorDetails,
+                                footer: structured.error_reference
+                                    ? `<small>رمز المتابعة: <b>${escapeResponseText(structured.error_reference)}</b> — اذكره للإدارة عند التواصل.</small>`
+                                    : '',
                                 confirmButtonText: 'حسناً',
                                 customClass: {
                                     htmlContainer: 'text-start'
@@ -1503,17 +1525,27 @@
 
                         // معالجة أخطاء السيرفر (500)
                         if (status === 500) {
-                            let errorMsg = 'حدث خطأ في السيرفر';
+                            let errorMsg = 'حدث خطأ أثناء الحفظ';
                             if (typeof data === 'object' && data.error) {
                                 errorMsg = data.error;
                             } else if (typeof data === 'object' && data.message) {
                                 errorMsg = data.message;
                             }
 
+                            const safeMsg = window.portalSafeMessage(errorMsg, 'تعذر حفظ الطلب الآن. يرجى إعادة المحاولة لاحقاً.');
+                            const reference = (typeof data === 'object' && data.error_reference) ? data.error_reference : '';
+
+                            if (typeof window.portalRejectionShow === 'function') {
+                                window.portalRejectionShow({ message: safeMsg, fields: [], reference: reference });
+                            }
+
                             Swal.fire({
                                 icon: 'error',
-                                title: 'خطأ في السيرفر',
-                                text: window.portalSafeMessage(errorMsg, 'تعذر حفظ الطلب الآن. يرجى إعادة المحاولة لاحقاً.'),
+                                title: 'لم يتم حفظ الطلب',
+                                text: safeMsg,
+                                footer: reference
+                                    ? `<small>رمز المتابعة: <b>${escapeResponseText(reference)}</b> — اذكره للإدارة عند التواصل.</small>`
+                                    : '',
                                 confirmButtonText: 'حسناً'
                             });
 
@@ -1552,10 +1584,21 @@
                         // إذا كانت هناك أخطاء أخرى
                         else if (!ok) {
                             console.error('استجابة غير ناجحة من السيرفر:', { status, data });
+                            const otherRef = (typeof data === 'object' && data && data.error_reference) ? data.error_reference : '';
+                            const otherMsg = window.portalSafeMessage(data?.error || data?.message, 'لم يحفظ الموقع طلبك. بياناتك باقية في الصفحة، أعد المحاولة.');
+
+                            if (typeof window.portalRejectionShow === 'function') {
+                                window.portalRejectionShow({ message: otherMsg, fields: [], reference: otherRef });
+                            }
+
                             Swal.fire({
                                 icon: 'error',
-                                title: 'خطأ',
-                                text: window.portalSafeMessage(data?.error || data?.message, 'تعذر حفظ الطلب. يرجى إعادة المحاولة.')
+                                title: 'لم يتم حفظ الطلب',
+                                text: otherMsg,
+                                footer: otherRef
+                                    ? `<small>رمز المتابعة: <b>${escapeResponseText(otherRef)}</b> — اذكره للإدارة عند التواصل.</small>`
+                                    : '',
+                                confirmButtonText: 'حسناً'
                             });
 
                             // إعادة تعيين isSubmitting للسماح بإعادة المحاولة
@@ -1565,8 +1608,9 @@
                             console.error('استجابة غير متوقعة من السيرفر:', data);
                             Swal.fire({
                                 icon: 'error',
-                                title: 'خطأ',
-                                text: window.portalSafeMessage(data?.error, 'تعذر التأكد من حفظ الطلب. بياناتك باقية؛ يرجى إعادة المحاولة.')
+                                title: 'لم يتأكد الموقع من الحفظ',
+                                text: 'لم يستطع الموقع تأكيد حفظ الطلب. انتظر لحظة ثم أعد المحاولة؛ إن ظهر رقم ملف فطلبك محفوظ ولا تحتاج لإعادة إرساله.',
+                                confirmButtonText: 'تحققت، سأعيد المحاولة'
                             });
 
                             // إعادة تعيين isSubmitting للسماح بإعادة المحاولة
@@ -1576,10 +1620,17 @@
                     .catch(err => {
                         console.error('خطأ أثناء الاتصال أو المعالجة:', err);
                         Swal.close();
+
+                        const netMsg = 'تعذّر الاتصال بالموقع، فلم يُحفظ طلبك. تحقّق من الإنترنت ثم أعد المحاولة.';
+                        if (typeof window.portalRejectionShow === 'function') {
+                            window.portalRejectionShow({ message: netMsg, fields: [], reference: '' });
+                        }
+
                         Swal.fire({
                             icon: 'error',
-                            title: 'خطأ في الاتصال',
-                            text: 'حدث خطأ أثناء الحفظ. يرجى المحاولة مرة أخرى.'
+                            title: 'تعذّر الاتصال بالموقع',
+                            text: netMsg,
+                            confirmButtonText: 'حسناً'
                         });
 
                         // إعادة تعيين isSubmitting للسماح بإعادة المحاولة

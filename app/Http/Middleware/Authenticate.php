@@ -16,10 +16,9 @@ class Authenticate extends Middleware
             return null;
         }
 
-        // Portal-specific login page for the general registration user flow.
-        // This ensures session expiry / unauthenticated access to that page
-        // never redirects to the default /login.
-        if ($request->is('user/general-registration') || $request->is('user/general-registration/*')) {
+        // حساب البوابة بريده رقم هوية لا يمرّ من قاعدة 'email' في نموذج الموظفين،
+        // وكلمة مروره عشوائية: إرساله إلى /login يعني طريقاً مسدوداً عند انتهاء جلسته.
+        if ($request->is('user', 'user/*', 'profile', 'profile/*')) {
             return route('user.login.page.index');
         }
 

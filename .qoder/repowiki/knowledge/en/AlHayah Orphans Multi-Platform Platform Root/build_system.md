@@ -8,13 +8,13 @@ The AlHayah Orphans platform compiles into several independent artifacts through
 ## Key files and packages
 
 - Root PHP/Frontend
-  - `composer.json` — PHP dependency graph & Composer scripts.
+  - `composer.json` — PHP dependency graph & Composer scripts (`post-autoload-dump`, `post-update-cmd`, `post-root-package-install`, `post-create-project-cmd`).
   - `composer.lock` — deterministic PHP lockfile committed.
-  - `package.json` — node tooling & Capacitor JS client deps.
+  - `package.json` — node tooling & Capacitor JS client deps; `type: module`.
   - `package-lock.json` — deterministic npm lockfile committed.
-  - `vite.config.js` — Vite entry points (`resources/css/app.css`, `resources/js/app.js`).
+  - `vite.config.js` — Vite entry points (`resources/css/app.css`, `resources/js/app.js`) via `laravel-vite-plugin`.
   - `capacitor.config.json` — Capacitor app id `com.aso.app`, web dir `mobile-app/dist`, plugin defaults.
-  - `phpunit.xml` — PHPUnit config for `tests/Unit` and `tests/Feature`, bootstrapped on `vendor/autoload.php`, forces test DB `oso_testing` and array backends.
+  - `phpunit.xml` — PHPUnit config for `tests/Unit` and `tests/Feature`, bootstrapped on `vendor/autoload.php`, forces test DB `aso_testing` and array backends.
 
 - Android builds (identical shape across `android`, `android-v2`, `android-v3`, `android-v4`)
   - `settings.gradle`, `gradle.properties` — Gradle daemon JVM args (`org.gradle.jvmargs=-Xmx4096m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512m`), parallel/caching enabled, Java 21 home at `C:\Program Files\Java\\jdk-21.0.10`.
@@ -25,7 +25,7 @@ The AlHayah Orphans platform compiles into several independent artifacts through
 
 ## Architecture and conventions
 
-- **Per-variant Android trees.** Each `android*` directory is an independently buildable Gradle project with its own `versionCode`/`versionName`, `local.properties` (only v4 has one visible), and `capacitor.config.json`. There is no top-level aggregator; you build each version separately.
+- **Per-variant Android trees.** Each `android*` directory is an independently buildable Gradle project with its own `versionCode`/`versionName`, and `capacitor.config.json`. There is no top-level aggregator; you build each version separately.
 - **Versioning is manual per-APK.** `app/build.gradle` hard-codes `versionCode` and `versionName`; there is no manifest or `variables.gradle` field driving it. The `.env.example` copy happens during `composer create-project` (`post-root-package-install`), not from a build artifact.
 - **Deterministic dep graphs.** Both `composer.lock` and `package-lock.json` are committed, pinning transitive versions for PHP and Node respectively. Composer opts for `preferred-install: dist` and sorts packages.
 - **No monolithic orchestrator.** There is no top-level `Makefile`, no `build.sh`, no Dockerfile, and no `.github/workflows` CI. The closest thing to orchestration is per-project bash helpers like `android*/build-oom-fix.sh` and Windows batch launchers (`run_worker.bat`, `start-ws.bat`, `start-soketi.bat`, `android/INSTALL.bat`).

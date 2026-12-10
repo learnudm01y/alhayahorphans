@@ -238,6 +238,8 @@ class PortalDiagnosticsService
             'severity' => (string) $described['severity'],
             'title' => (string) $described['title'],
             'detail' => $this->detail($entry),
+            'who' => (string) $described['who'],
+            'now' => (string) $described['now'],
             'cause' => (string) $described['cause'],
             'action' => (string) $described['action'],
             'when' => (string) $entry['at'],
@@ -319,7 +321,9 @@ class PortalDiagnosticsService
     {
         return [
             'code' => $code, 'incident' => '', 'family' => $family, 'severity' => 'تنبيه أعمال',
-            'title' => '', 'detail' => '', 'cause' => '', 'action' => 'اقرأ سطر اللوغ الخام في التفصيل.',
+            'title' => '', 'detail' => '', 'who' => 'المبرمج',
+            'now' => 'افتح «التفصيل» وانسخ رمز الحادثة للمبرمج.',
+            'cause' => '', 'action' => 'اقرأ سطر اللوغ الخام في التفصيل.',
             'when' => date('Y-m-d H:i:s', $at), 'when_ts' => $at, 'count' => 1,
             'name' => '', 'identity' => '', 'file_no' => '', 'data_id' => null, 'identity_source' => 'unknown',
             'status' => null, 'host' => '', 'ip' => '', 'page' => '', 'file_name' => '', 'chunk' => null,
@@ -398,6 +402,10 @@ class PortalDiagnosticsService
         $row['cause'] = $status >= 500
             ? 'PHP-FPM كسر الردّ؛ المستخدم يرى صفحة بيضاء أو 500.'
             : 'البوابة ردّت '.$status.'؛ غالبًا انتهاء جلسة أو صلاحية أو رفض رفع.';
+        $row['who'] = $status >= 500 ? 'المبرمج' : 'موظف الجمعية';
+        $row['now'] = $status >= 500
+            ? 'المستخدم يرى صفحة خطأ الآن. إن تكرر لعدة مستخدمين أرسل رمز الحادثة للمبرمج فورًا.'
+            : 'غالبًا انتهاء جلسة أو ملف مرفوض: اطلب من المكفول إعادة تحميل الصفحة والمحاولة.';
         $row['status'] = $status;
         $row['ip'] = $m[1];
         $row['page'] = $path;
@@ -408,18 +416,18 @@ class PortalDiagnosticsService
     private function accessTitle(int $status): string
     {
         return [
-            400 => 'طلب مرفوض من البوابة (400)',
-            401 => 'انتهت جلسة المستخدم أو تُرفض هويته (401)',
-            403 => 'ممنوع (403)',
-            404 => 'مسار غير موجود (404)',
-            408 => 'انقطع من العميل قبل الاكتمال (408)',
-            413 => 'الرفع أكبر من حد nginx (413)',
-            499 => 'انقطع من العميل قبل الاكتمال (499)',
-            500 => 'خطأ داخلي 500 على مسار المستخدم',
-            502 => 'PHP-FPM مغلق أو انهار (502)',
-            503 => 'التطبيق في وضع صيانة أو مرفوض (503)',
-            504 => 'timeout من nginx إلى FPM (504)',
-        ][$status] ?? 'رمز HTTP '.$status.' على مسار المستخدم';
+            400 => 'طلب من صفحة المستخدم مرفوض (400)',
+            401 => 'انتهت جلسة المستخدم فلم يُسمح له بالمتابعة (401)',
+            403 => 'الموقع منع هذا الطلب (403)',
+            404 => 'الصفحة أو الملف المطلوب غير موجود (404)',
+            408 => 'انقطع الاتصال قبل اكتمال الطلب (408)',
+            413 => 'الملف المرفوع أكبر من الحد المسموح (413)',
+            499 => 'أغلق المستخدم الصفحة قبل اكتمال الطلب (499)',
+            500 => 'خطأ في الموقع أثناء تنفيذ الطلب (500)',
+            502 => 'خادم الموقع متوقف لحظة (502)',
+            503 => 'الموقع في وضع صيانة أو مشغول (503)',
+            504 => 'انتهت مهلة انتظار خادم الموقع (504)',
+        ][$status] ?? 'استجابة رقم ' . $status . ' على مسار المستخدم';
     }
 
     private function isPortalPath(string $path): bool
@@ -459,12 +467,16 @@ class PortalDiagnosticsService
         $body = (string) preg_replace('#^\S+ \S+ \[\w+\] \S+: (?:\*\d+ )?#', '', $line);
         $row = $this->blankRow(ErrorSignature::code(ErrorSignature::normalize($body)), 'server', $at);
         $row['severity'] = stripos($body, 'upstream') !== false ? 'حرج' : 'تنبيه أعمال';
-        $row['title'] = 'nginx: '.$this->nginxErrorTitle($body);
+        $row['title'] = $this->nginxErrorTitle($body);
         $row['detail'] = mb_substr(trim($body), 0, 180);
         $row['raw'] = mb_substr($line, 0, 400);
         $row['cause'] = $row['severity'] === 'حرج'
             ? 'PHP-FPM لم يرد في الوقت؛ المستخدم يرى 502/504.'
             : 'ملف أو صلاحية على القرص؛ غالبًا مجلد الرفع أو storage:link.';
+        $row['who'] = $row['severity'] === 'حرج' ? 'المبرمج' : 'لا يحتاج إجراء';
+        $row['now'] = $row['severity'] === 'حرج'
+            ? 'إن تكرر في نفس الوقت لعدة مستخدمين أرسل رمز الحادثة للمبرمج فورًا.'
+            : 'لا يوقف عمل المستخدمين؛ أرسل الرمز للمبرمج إن لاحظت مرفقات لا تُرفع.';
         $row['ip'] = preg_match('#client: ([0-9.]+)#', $line, $c) === 1 ? $c[1] : '';
 
         return $row;
@@ -473,12 +485,12 @@ class PortalDiagnosticsService
     private function nginxErrorTitle(string $body): string
     {
         foreach ([
-            'upstream timed out' => 'FPM لم يرد في الوقت',
-            'connect() failed' => 'تعذّر الاتصال بـPHP-FPM',
-            'primary script unknown' => 'SCRIPT_FILENAME غير معروف',
-            'No such file or directory' => 'ملف غير موجود',
-            'Permission denied' => 'صلاحية مرفوضة على القرص',
-            'open()' => 'فشل فتح ملف',
+            'upstream timed out' => 'خادم الموقع تأخر في الردّ',
+            'connect() failed' => 'خادم الموقع غير متصل',
+            'primary script unknown' => 'ملف التنفيذ غير موجود على الخادم',
+            'No such file or directory' => 'ملف غير موجود على القرص',
+            'Permission denied' => 'الموقع لا يملك صلاحية فتح الملف',
+            'open()' => 'تعذّر فتح ملف',
         ] as $needle => $title) {
             if (stripos($body, $needle) !== false) {
                 return $title;
@@ -525,6 +537,8 @@ class PortalDiagnosticsService
             $row['title'] = 'مهمة فاشلة'.(empty($job->queue) ? '' : ' في طابور '.$job->queue);
             $row['detail'] = mb_substr($first, 0, 180);
             $row['cause'] = $described['cause'];
+            $row['who'] = $described['who'];
+            $row['now'] = 'لا تُعِد تشغيل المهمة من اللوحة قبل معرفة السبب: أرسل رمز الحادثة مع رقم الملف للمبرمج.';
             $row['action'] = 'أصلح السبب ثم أعد المحاولة من سطر failed_jobs (زر إعادة في صفحة الطوابير أو `php artisan queue:retry <id>`).';
             $row['raw'] = mb_substr($exception, 0, 500);
             $row['extra'] = mb_substr($exception, 500, 1500);
@@ -560,6 +574,9 @@ class PortalDiagnosticsService
             if ($q !== '') {
                 $haystack = mb_strtolower(implode(' ', [
                     $row['code'], $row['incident'], $row['identity'], $row['file_no'], $row['name'], $row['title'],
+                    // العنوان المبسّط لم يعد يحمل نص اللوغ، فالبحث عن كلمة خام
+                    // «يقتل» النتائج لولا هذان الحقلان.
+                    $row['detail'], $row['who'],
                 ]), 'UTF-8');
                 if (strpos($haystack, mb_strtolower($q, 'UTF-8')) === false) {
                     return false;

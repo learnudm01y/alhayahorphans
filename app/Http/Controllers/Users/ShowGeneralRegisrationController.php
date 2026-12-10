@@ -31,7 +31,9 @@ use Illuminate\Support\Str;
 use App\Support\AttachmentIngest;
 use App\Support\DriveAttachmentName;
 use App\Support\DriveOrphanName;
+use App\Support\PortalErrorMessages;
 use App\Support\PortalSaveProgress;
+use App\Support\PortalUploadMessages;
 
 
 class ShowGeneralRegisrationController extends Controller
@@ -2055,14 +2057,14 @@ $groupedFields = $sorted;
                 ?: $sponsorship->identity_number
                 ?: '');
             if (!preg_match('/^\d{1,32}$/', $fileIdNumber)) {
-                return response()->json(['success' => false, 'error' => 'رقم الملف غير صالح للرفع'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_FILE_NUMBER], 422);
             }
 
             if (!$chunk || $fileName === '' || !is_numeric($chunkIndex) || !is_numeric($totalChunks)) {
-                return response()->json(['success' => false, 'error' => 'بيانات مفقودة للرفع المجزأ'], 400);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::MISSING_CHUNK_DATA], 400);
             }
             if ($declaredSize < 1 || $declaredSize > 50 * 1024 * 1024) {
-                return response()->json(['success' => false, 'error' => 'حجم الملف يجب ألا يتجاوز 50MB'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::FILE_TOO_LARGE], 422);
             }
 
             $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
@@ -2071,24 +2073,24 @@ $groupedFields = $sorted;
                 'pdf', 'mp4', 'avi', 'mov', 'wmv', 'webm',
             ];
             if (!in_array($extension, $allowedExtensions, true)) {
-                return response()->json(['success' => false, 'error' => 'يُسمح بالصور وPDF والفيديو فقط'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::TYPE_NOT_ALLOWED], 422);
             }
 
             $chunkIndex = (int) $chunkIndex;
             $totalChunks = (int) $totalChunks;
             // نفس سقف بوابة التسجيل (200 جزء × 2MB): حجم الملف نفسه يبقى محدوداً بـ 50MB أعلاه.
             if ($totalChunks < 1 || $totalChunks > 200 || $chunkIndex < 0 || $chunkIndex >= $totalChunks) {
-                return response()->json(['success' => false, 'error' => 'بيانات أجزاء الملف غير صالحة'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_CHUNK_PLAN], 422);
             }
             if ($chunk->getSize() > 2 * 1024 * 1024) {
-                return response()->json(['success' => false, 'error' => 'حجم جزء الملف أكبر من المسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::CHUNK_TOO_LARGE], 422);
             }
 
             // قاعدة الأسماء في Trait مشترك مع بوابة التسجيل: الاشتراط القديم كان
             // يبدأ بحرف لاتيني، فرفض كل ملف مرفوع باسم عربي.
             $safeFileName = $this->sanitizeChunkFileName($fileName);
             if (!$this->isSafeChunkFileName($safeFileName)) {
-                return response()->json(['success' => false, 'error' => 'اسم الملف غير صالح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::BAD_FILE_NAME], 422);
             }
 
             // اسم مؤقت فريد لكل عنصر: بلا معرّف الرفعة يتطابق عنصران بنفس الاسم
@@ -2099,7 +2101,7 @@ $groupedFields = $sorted;
             // نفس سباق الرفع المتوازي في بوابة التسجيل: mkdir() يطلق تحذيراً إذا سبقه
             // جزء آخر، ومعالج Laravel يحوّل التحذير إلى استثناء فيصبح الرد 500.
             if (!is_dir($tempDir) && !@mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
-                return response()->json(['success' => false, 'error' => 'تعذر تجهيز مجلد الرفع'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::TEMP_DIR_FAILED], 500);
             }
 
             $finalPath = $tempDir . '/' . $safeFileName;
@@ -2122,7 +2124,7 @@ $groupedFields = $sorted;
             $contents = file_get_contents($chunk->getRealPath());
             if ($contents === false || file_put_contents($partPath, $contents) === false) {
                 @unlink($partPath);
-                return response()->json(['success' => false, 'error' => 'تعذر كتابة جزء الملف'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::WRITE_PART_FAILED], 500);
             }
 
             if ($chunkIndex !== $totalChunks - 1) {
@@ -2133,21 +2135,21 @@ $groupedFields = $sorted;
             for ($index = 0; $index < $totalChunks; $index++) {
                 $candidate = $finalPath . '.part' . $index;
                 if (!is_file($candidate)) {
-                    return response()->json(['success' => false, 'error' => 'أجزاء ناقصة، أعد المحاولة'], 409);
+                    return response()->json(['success' => false, 'error' => PortalUploadMessages::MISSING_PARTS], 409);
                 }
                 $parts[] = $candidate;
             }
 
             $output = fopen($finalPath, 'wb');
             if ($output === false) {
-                return response()->json(['success' => false, 'error' => 'تعذر تجميع الملف'], 500);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::ASSEMBLE_FAILED], 500);
             }
 
             try {
                 foreach ($parts as $part) {
                     $input = fopen($part, 'rb');
                     if ($input === false) {
-                        throw new \RuntimeException('تعذر قراءة جزء من الملف');
+                        throw new \RuntimeException(PortalUploadMessages::READ_PART_FAILED);
                     }
                     stream_copy_to_stream($input, $output);
                     fclose($input);
@@ -2163,17 +2165,17 @@ $groupedFields = $sorted;
             $actualSize = (int) filesize($finalPath);
             if ($actualSize < 1 || $actualSize > 50 * 1024 * 1024) {
                 @unlink($finalPath);
-                return response()->json(['success' => false, 'error' => 'حجم الملف المستلم غير مسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::MISSING_CHUNK_DATA], 422);
             }
             // ملف ناقص يبقى رأس PDF صالحاً، فلا يكشفه فحص المحتوى: الحجم المعلن من
             // نفس كائن File الذي تُقطع منه الأجزاء، لذا فارقُه يعني رفعة مبتورة.
             if ($declaredSize > 0 && $actualSize !== $declaredSize) {
                 @unlink($finalPath);
-                return response()->json(['success' => false, 'error' => 'حجم الملف المستلم لا يطابق حجمه الأصلي، أعد رفع الملف.'], 409);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::SIZE_MISMATCH], 409);
             }
             if (!$this->detectAttachmentExtension($finalPath, self::UPDATE_ATTACHMENT_EXTRA_MIMES)) {
                 @unlink($finalPath);
-                return response()->json(['success' => false, 'error' => 'نوع محتوى الملف أو حجمه غير مسموح'], 422);
+                return response()->json(['success' => false, 'error' => PortalUploadMessages::CONTENT_REJECTED], 422);
             }
 
             return response()->json([
@@ -2192,7 +2194,7 @@ $groupedFields = $sorted;
                 'error' => $e->getMessage(),
             ]);
 
-            return response()->json(['success' => false, 'error' => 'تعذر إكمال رفع الملف'], 500);
+            return response()->json(['success' => false, 'error' => PortalUploadMessages::UPDATE_FINAL_FAILED], 500);
         }
     }
 
@@ -2314,7 +2316,7 @@ $groupedFields = $sorted;
                     ]);
 
                     // نوقف العملية برسالة واضحة بدل المتابعة والنجاح الصامت دون حفظ أي بيانات
-                    throw new \Exception('لم يتم استقبال أي حقول بيانات من النموذج (fields[])، لذا لم يتم الحفظ. يرجى إعادة تحميل الصفحة وحاول مرة أخرى.');
+                    throw new \Exception('لم تصل أي بيانات من النموذج، فلم يُحفظ شيء. أعد تحميل الصفحة ثم اضغط حفظ من جديد.');
                 }
 
                 Log::warning('UPDATE_SPONSORSHIP_NO_FIELDS_RECEIVED_SPONSOR_HAS_NONE', [
@@ -2327,7 +2329,7 @@ $groupedFields = $sorted;
 
             // إذا تم اختيار ملفات ولكن لم يصل أي ملف صالح، نوقف العملية برسالة واضحة
             if ($attachmentsTotal > 0 && $attachmentsValidTotal === 0) {
-                throw new \Exception('تم اختيار ملفات ولكن لم تصل للسيرفر كملفات صالحة (قد تكون أكبر من upload_max_filesize/post_max_size أو حدث خطأ أثناء الرفع).');
+                throw new \Exception('الملفات التي اخترتها لم تصل إلى الموقع، وغالبًا لأن حجمها كبير. أعد تحميل الصفحة ثم ارفع ملفًا أصغر.');
             }
 
             // التحقق من البيانات
@@ -2356,22 +2358,18 @@ $groupedFields = $sorted;
             // 🆕 كل بطاقة مرفقات ظاهرة تتطلب ملفاً جديداً في هذا الإرسال
             $missingRequiredDocs = $this->validateRequiredAttachments($sponsorship, $validAttachments, $request);
             if (!empty($missingRequiredDocs)) {
-                $missingDocsMessage = 'يجب رفع ملف جديد لكل نوع وثيقة ظاهر في الصفحة. الوثائق الناقصة: ' . implode('، ', $missingRequiredDocs);
+                $missingDocsMessage = 'لم يُحفظ الطلب: يجب رفع ملف جديد لكل وثيقة ظاهرة في الصفحة. الوثائق الناقصة: ' . implode('، ', $missingRequiredDocs);
 
                 // 🆕 البند 10: النموذج يُرسل كصفحة عادية (form.submit) وليس كطلب JSON،
                 // لذا نعيد التوجيه برسالة عربية مع الحفاظ على المدخلات بدل عرض JSON خام
-                if ($request->expectsJson()) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => $missingDocsMessage,
-                        'missing_documents' => $missingRequiredDocs,
-                    ], 422);
-                }
-
-                return redirect()
-                    ->back()
-                    ->withInput()
-                    ->with('error', $missingDocsMessage);
+                return $this->rejectUpdate(
+                    $request,
+                    $missingDocsMessage,
+                    [PortalErrorMessages::field('attachments', 'ارفع ملفًا جديدًا لكل وثيقة من هذه الوثائق: ' . implode('، ', $missingRequiredDocs) . '.')],
+                    422,
+                    null,
+                    ['missing_documents' => $missingRequiredDocs]
+                );
             }
 
             $skippedUpdateAttachments = [];
@@ -4500,38 +4498,31 @@ $groupedFields = $sorted;
                 throw $e;
             }
 
+            $reference = PortalErrorMessages::reference();
+            $errorFields = $e instanceof \Illuminate\Validation\ValidationException
+                ? PortalErrorMessages::fieldsFromErrors($e->errors())
+                : [];
+
             Log::error('UPDATE_SPONSORSHIP_ERROR', [
-                'error' => $e->getMessage(),
+                'reference' => $reference,
+                'error' => PortalErrorMessages::maskTechnical($e->getMessage()),
                 'exception' => get_class($e),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
+                'field_keys' => array_column($errorFields, 'field'),
                 'user_id' => Auth::id(),
                 'sponsorship_id' => $request->input('sponsorship_id')
             ]);
 
-            // 🆕 البنود 11 و20: رسالة عربية واضحة بدون SQL أو stack trace
-            if ($e instanceof \Illuminate\Validation\ValidationException) {
-                $friendlyMessage = 'تعذر حفظ البيانات: ' . implode(
-                    '، ',
-                    collect($e->errors())->flatten()->unique()->values()->all()
-                );
-            } else {
-                $friendlyMessage = $this->friendlyErrorMessage($e);
-            }
+            // دمج رسائل المتحقق في جملة واحدة كان يخفي مكان الخطأ؛ الآن الجملة
+            // تصف المشكلة عامةً والقائمة تحتها تسمّي كل حقل باسمه العربي.
+            $friendlyMessage = $errorFields !== []
+                ? 'لم يتم حفظ التعديلات: هناك بيانات غير صحيحة في حقول محددة.'
+                : $this->friendlyErrorMessage($e);
 
             $progress->fail($friendlyMessage);
 
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => $friendlyMessage,
-                ], 422);
-            }
-
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', $friendlyMessage);
+            return $this->rejectUpdate($request, $friendlyMessage, $errorFields, 422, $reference);
         }
     }
 
@@ -5088,6 +5079,33 @@ $groupedFields = $sorted;
             app(\App\Services\DocumentEnhancementService::class)->enqueue($storedAttachmentIds, $driveUploads);
             $this->sweepEmptyTempUploadDirs();
         }
+    }
+
+    /**
+     * بوابة رفض صفحة تحديث البيانات: نفس هيكل رسالة التسجيل العام (سبب لكل حقل
+     * باسمه وموضعه + رمز متابعة) حتى يرى المكفول الحقل المطلوب بدل جملة عامة
+     * في نافذة تختفي بمجرد إغلاقها.
+     */
+    private function rejectUpdate(Request $request, string $message, array $fields = [], int $status = 422, ?string $reference = null, array $extra = [])
+    {
+        $payload = PortalErrorMessages::payload($message, $fields, $reference ?? PortalErrorMessages::reference());
+
+        if ($request->expectsJson()) {
+            $errors = [];
+            foreach ($payload['fields'] as $field) {
+                $errors[$field['field']][] = $field['message'];
+            }
+
+            return response()->json(array_merge([
+                'success' => false,
+                'message' => $payload['message'],
+                'errors' => $errors,
+                'error_reference' => $payload['reference'],
+                'error_fields' => $payload['fields'],
+            ], $extra), $status);
+        }
+
+        return redirect()->back()->withInput()->with('update_error', $payload);
     }
 
     /**

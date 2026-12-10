@@ -4,20 +4,10 @@
         window.documentTypes = window.documentTypes || @json($documentTypes ?? []);
     </script>
     {{-- ما يراه المستخدم عند أي خلل: رسالة عربية فقط، والنص التقني يُستبدل برسالة عامة --}}
+    @include('user.generalRegistration.javascript.safeMessage')
+
     <script>
         window.PORTAL_DEBUG = @json(app()->environment('local'));
-
-        window.portalSafeMessage = function(error, fallback) {
-            const raw = error && error.message !== undefined ? error.message : error;
-            const text = String(raw === undefined || raw === null ? '' : raw).trim();
-            const technical = /SQLSTATE|Stack trace|Exception|Undefined|https?:\/\/|\.php|\.js|[#{}<>]|\bat\s+\w/i;
-
-            if (text !== '' && /[\u0600-\u06FF]/.test(text) && !technical.test(text)) {
-                return text;
-            }
-
-            return fallback || 'حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.';
-        };
     </script>
     {{-- تتبع الأخطاء على مستوى النظام --}}
     <script>

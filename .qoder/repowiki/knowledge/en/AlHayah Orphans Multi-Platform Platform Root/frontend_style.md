@@ -2,10 +2,10 @@
 
 The AlHayah Orphans platform combines a minimal **Tailwind CSS v3** utility layer with a large amount of **hand-written vanilla CSS**. The two pipelines are intentionally separate:
 
-- **Build-time Tailwind pipeline:** `tailwindcss@^3.1.0` (plus `@tailwindcss/forms ^0.5.2`) runs through **Vite v5** (`laravel-vite-plugin`). Only three directives live in `resources/css/app.css`: `@tailwind base; @tailwind components; @tailwind utilities;`. There is no project-owned `tailwind.config.js`; all design tokens (colors, spacing scale, breakpoints, font family) therefore come from Tailwind's defaults shipped inside the installed `vendor/laravel/breeze/stubs/default/tailwind.config.js`, which was committed as part of Breeze during `composer install`. PostCSS and Autoprefixer are configured (`postcss@^8`, `autoprefixer@^10`).
-- **Runtime CSS pipeline:** Plain `*.css` files under `public/css/` (~16 files) plus `mobile-app-v4/src/css/admin.css` are served directly — they are never processed by Tailwind or PostCSS. This is where the visual identity, component layouts, and responsive logic actually live.
+- **Build-time Tailwind pipeline:** `tailwindcss@^3.1.0` (plus `@tailwindcss/forms ^0.5.2`) runs through **Vite v5** (`laravel-vite-plugin`). Only three directives live in `resources/css/app.css`: `@tailwind base; @tailwind components; @tailwind utilities;`. There is no project-owned `tailwind.config.js`; all design tokens (colors, spacing scale, breakpoints, font family) therefore come from Tailwind's defaults shipped inside the installed `vendor/laravel/breeze/stubs/default/tailwind.config.js`, which was committed as part of Breeze during `composer install`. PostCSS and Autoprefixer are configured (`postcss@^8.4.31`, `autoprefixer@^10.4.2`).
+- **Runtime CSS pipeline:** Plain `*.css` files under `public/css/` (16 files including nested `css/css/*.css` duplicates such as `custom-select.css` and `sync-monitor.css`) plus `mobile-app-v4/src/css/admin.css` are served directly — they are never processed by Tailwind or PostCSS. This is where the visual identity, component layouts, and responsive logic actually live.
 - **AlpineJS v3** (`alpinejs@^3.4.2`) provides lightweight reactivity inside Blade views but contributes no styling framework.
-- No SCSS/Sass, no CSS-in-JS, no CSS Modules, and no component library (Chakra/MUI/Tailwind UI) are present. Iconography ships as Google Material Icons (`material-icons.css`) plus an `icons-fallback.css`. Arabic typography uses Tajawal via `tajawal-fonts.css`.
+- No SCSS/Sass, no CSS-in-JS, no CSS Modules, and no component library (Chakra/MUI/Tailwind UI) are present. Iconography ships as Google Material Icons (`material-icons.css`) plus an `icons-fallback.css` for missing glyphs. Arabic typography uses Tajawal via `tajawal-fonts.css`. A vendored `cropper.min.css` sits alongside application styles.
 
 ## Key files and packages
 
@@ -20,7 +20,8 @@ The AlHayah Orphans platform combines a minimal **Tailwind CSS v3** utility laye
 | `public/css/material-icons.css` | Material Icons icon sheet |
 | `public/css/icons-fallback.css` | Fallback glyphs for missing Material icons |
 | `public/css/tajawal-fonts.css` | Loads Tajawal Arabic font family |
-| `public/css/person-search.css` / `report.css` / `duplicate-files-enhanced.css` / `folder-management-enhanced.css` / `profile-search-suggestions.css` / `scout-search.css` / `scout-search-isolated.css` / `pagination.css` / `custom-select.css` | Feature-scoped sheets linked per page HTML |
+| `public/css/person-search.css` / `report.css` / `duplicate-files-enhanced.css` / `folder-management-enhanced.css` / `profile-search-suggestions.css` / `scout-search.css` / `scout-search-isolated.css` / `pagination.css` / `custom-select.css` / `sync-monitor.css` | Feature-scoped sheets linked per page HTML |
+| `public/css/css/style.css` / `public/css/css/custom-select.css` / `public/css/css/sync-monitor.css` | Nested duplicate copies of runtime sheets under `public/css/css/` |
 | `mobile-app-v4/src/css/admin.css` | Separate admin panel theme (teal brand palette, ~340 lines) |
 
 ## Architecture and conventions
@@ -61,7 +62,7 @@ The AlHayah Orphans platform combines a minimal **Tailwind CSS v3** utility laye
    Vendored minified CSS such as `cropper.min.css` sits alongside application styles. Iconography uses `material-icons.css` with `icons-fallback.css` for missing glyphs; Arabic fonts load Tajawal through `tajawal-fonts.css`.
 
 7. **Admin vs. public separation.**
-   General public pages consume `public/css/style.css` plus the feature sheets. The admin portal bundle (`mobile-app-v4/src/`) uses its own `admin.css` with a distinct teal brand palette (`--brand`, `--brand-600`, `--brand-700`, `--brand-050`, `--brand-100`, `--ok`, `--warn`, `--err`, `--info`, `--violet`, `--ink`, …) to keep admin visuals distinct from field-facing screens.
+   General public pages consume `public/css/style.css` plus the feature sheets. The admin portal bundle (`mobile-app-v4/src/`) uses its own `admin.css` with a distinct teal brand palette (`--brand`, `--brand-600`, `--brand-700`, `--brand-050`, `--brand-100`, `--ok`, `--warn`, `--err`, `--info`, `--violet`, `--ink`, …) to keep admin visuals distinct from field-facing screens. Admin uses Tajawal first (`'Tajawal', 'Segoe UI', Tahoma, sans-serif`).
 
 ## Conventions and constraints
 
@@ -71,4 +72,4 @@ The AlHayah Orphans platform combines a minimal **Tailwind CSS v3** utility laye
 - **RTL direction is declared once** via `direction: rtl` on `body` in `style.css`, matching the app's primary Arabic audience (`lang="ar"` in layouts).
 - **Font families**: body text uses `'Segoe UI', Tahoma, Geneva, Verdana, sans-serif`; headings can use the Tailwind/Breeze default `Figtree` (from the style block in `welcome.blade.php`) or the Tajawal family for Arabic text.
 - **No enforced lint rules for CSS** were found in this repository — consistency is maintained informally via the repeated reset-header-comment pattern and the centralized `:root` variable blocks.
-- **Build artifacts**: Tailwind outputs go through Vite into `public/build/`; hand-written CSS is copied untouched under `public/css/`. Both sets ship together at runtime.
+- **Build artifacts**: Tailwind outputs go through Vite into `public/build/`; hand-written CSS is copied untouched under `public/css/`. Both sets ship together at runtime. Note that some runtime sheets have duplicate copies under `public/css/css/` alongside their canonical location under `public/css/`.

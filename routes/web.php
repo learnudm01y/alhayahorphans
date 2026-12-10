@@ -159,10 +159,8 @@ Route::get('/users/generalRegistration/save-progress/{token}', [ShowGeneralRegis
     ])
     ->name('user.generalRegistration.saveProgress');
 
-// مسار صفحة تسجيل الدخول
-Route::get('/login', function () {
-    return view('auth/login');
-})->name('login.page');
+// صفحة تسجيل دخول الموظفين معرّفة في routes/auth.php داخل مجموعة guest،
+// ولا يُعاد تعريفها هنا: نسخة مكررة من GET /login تتجاوز guest وتُظهر النموذج للمسجّلين.
 
 // Route for testing the advanced file manager (إداري فقط — كان متاحاً للعامة)
 Route::get('/file-manager', function () {

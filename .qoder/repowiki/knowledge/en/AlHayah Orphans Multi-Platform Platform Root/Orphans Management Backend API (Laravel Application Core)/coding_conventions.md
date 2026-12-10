@@ -4,3 +4,4 @@
 - Business logic outside controllers lives in single-responsibility classes under `App\Services\*`, often grouped into feature-specific sub-namespace directories such as `DesktopSync/` or `V4/`.
 - Security/access checks on routes go through named middleware aliases (`rolebreeze`, `api.admin`, `large.upload`, `search.rate.limit`) declared in `app/Http/Kernel.php`.
 - Background work uses Laravel Jobs under `App\Jobs\*` dispatched to the configured queue driver instead of synchronous execution.
+- Long-running file generation exposes a POST start + GET status polling + GET download trio, guarding ownership with 403 and concurrency with 409 via an `ExportStatus` key shared between the controller methods.

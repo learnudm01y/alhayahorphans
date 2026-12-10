@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: en
-commit: 89d17c882b36b22da6bca85664afc3ce4934144f
+commit: bd9a4b0ed79041a75d3aeb9bb57ce5a9571b9996
 branch: adndoid-v2-edited
-exported_at: "2026-12-08T09:43:25Z"
+exported_at: "2026-12-10T07:30:52Z"
 modules:
     android_clients:
         dir_name: Al-Hayah Orphans Android Native Clients (v1–v4)
@@ -30,10 +30,8 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: desktop_app/local_server
-              reason: Local Server's HTTPS endpoints mirror the Laravel API entity models; sync connectors in sync_service reach api_backend over HTTPS.
             - path: android_clients
-              reason: Android native shells (v1–v4) wrap the web front-end and call the same Laravel JSON/v4/mobile/desktop APIs exposed by api_backend.
+              reason: Laravel /api/sync/* and /api/mobile/sync/* routes (SponsorshipSyncController, ActionSyncController) serve data sync called by Android v1–v4 workers.
     desktop_app:
         dir_name: Alhayah Orphan Desktop Application Suite
         title: Alhayah Orphan Desktop Application Suite
@@ -56,11 +54,7 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: desktop_app/sync_service
-              reason: sync_service publishes JSON-serialized domain/IPC contracts consumed by desktop client over named pipes.
-            - path: desktop_app/desktop_client
-              reason: Desktop App Contracts define the domain records and IPC request/response contracts consumed by desktop_client and published to sync_service.
+        related_to: []
     desktop_app/desktop_client:
         dir_name: Alhayah WPF Desktop Client
         title: Alhayah WPF Desktop Client
@@ -101,8 +95,10 @@ modules:
             - desktop_app/sync_service/sync_conflicts_merge
         depends_on: []
         related_to:
-            - path: desktop_app/local_data
-              reason: Local Data store mirrors the Sync Service's outbox/conflict metadata tables; sync_service consumes the encrypted SQLite database under device-local storage.
+            - path: desktop_app/desktop_client
+              reason: WPF client communicates with the Windows Sync Service through named-pipe IPC contracts defined in desktop_app/contracts.
+            - path: desktop_app/local_server
+              reason: Sync Service defaults LocalServer endpoint 'https://localhost:8443' whose Kestrel maps '/local/hubs/sync' SignalR hub used by LocalSyncHubClient.
     desktop_app/sync_service/connectors:
         dir_name: Sync Channel Connectors & Transport Services
         title: Sync Channel Connectors & Transport Services
@@ -112,7 +108,11 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: api_backend
+              reason: LocalServerSyncConnector resolves a ServerSyncChannel targeting the Laravel backend via api_v4.php sync actions and sponsorships/sync-updates.
+            - path: desktop_app/local_server
+              reason: sync-service Program.cs wires LocalServerSyncConnector which calls change feed at https://localhost:8443 served by local_server.
     desktop_app/sync_service/ipc_realtime:
         dir_name: IPC Host & Local Realtime Coordination
         title: IPC Host & Local Realtime Coordination
@@ -147,7 +147,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: desktop_app/sync_service/security_storage_outbox
+              reason: Merge subsystem queues holds into outbox-backed persistent store; conflicts persist cursor/changelog rows owned by Security/Storage.
     docs_project:
         dir_name: Project Documentation & Design Artifacts
         title: Project Documentation & Design Artifacts
@@ -176,10 +178,7 @@ modules:
         depends_on: []
         related_to:
             - path: api_backend
-              reason: Mobile Web App's Capacitor JavaScriptBridgeV4 calls the Laravel REST API routes served by api_backend for admin screens and sync health data.
-        similar_to:
-            - path: android_clients
-              reason: Both android_clients and mobile_web_app are parallel Capacitor-wrapped shells targeting the same Laravel API.
+              reason: mobile-app-v4 config sets API_URL='https://alhayahorphans.org/api'; admin screens + sync-client-v4.js consume the same Laravel JSON API as native shells.
     public_assets:
         dir_name: Public Front-End Assets & Blade Views
         title: Public Front-End Assets & Blade Views
@@ -189,7 +188,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: api_backend
+              reason: public/js/data-sync-manager.js posts to '/api/mobile/sync/upload' and '/api/mobile/sync/photos/metadata' exposed by SponsorshipSyncController.
     root:
         dir_name: AlHayah Orphans Multi-Platform Platform Root
         title: AlHayah Orphans Multi-Platform Platform Root
@@ -235,10 +236,8 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: api_backend
-              reason: Python CLI utilities run document enhancement against the api_backend's document/image pipeline (OpenCV-based import/export) exercised by the tests suite.
             - path: tests
-              reason: Python-backed tests invoke the same document enhancement pipeline scripts (OpenCV/ONNX) that produce outputs consumed by api_backend.
+              reason: tests exercise document enhancement pipeline backed by scripts/ face-detect/embedding utilities plus the Blade views under public/resources.
     tests:
         dir_name: Document Enhancement & Excel Import Test Suite
         title: Document Enhancement & Excel Import Test Suite

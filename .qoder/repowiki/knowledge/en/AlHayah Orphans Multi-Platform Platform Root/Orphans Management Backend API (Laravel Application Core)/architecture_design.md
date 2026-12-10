@@ -8,3 +8,9 @@ Monolithic Laravel application organized under `app/` using the conventional lay
 - Middleware in `app/Http/Middleware/*` provides auth/session guards (`rolebreeze`, `EnsureApiAdmin`, `DatabasePermissionCheck`, `LargeFileUploadMiddleware`, `SearchRateLimiter`).
 - Observers, Traits, Providers, Support utilities and View Components round out the app bootstrap (`bootstrap/app.php`, `config/app.php`).
 Dependency direction: routes → controllers → services → models/DAOs → DB; helpers are single-file global functions in `app/Helpers/`. No cross-layer cycles observed beyond the standard MVC flow.
+
+Asynchronous family-PDF generation (`RecordsManagementEditController`):
+- `POST /records-management/{id}/export-family-report` → `startFamilyReportExport`: validates record existence, computes a per-record/per-parameter key via `FamilyReportExport::statusKey`, aborts 409 if a build is already running/queued for the same user+record, prunes stale entries older than 6 hours, writes status via `ExportStatus::start`, then dispatches `GenerateFamilyReportPdfJob`.
+- `GET /records-management/export-family-report-status?key=…` → `familyReportExportStatus`: validates the key, returns status from `ExportStatus`; builds `download_url` only when `stage == ExportStatus::STAGE_COMPLETED`, deriving the link from the current request host instead of `APP_URL` so different admin tenants share sessions across domains.
+- `GET /records-management/export-family-report-download?key=…` → `downloadFamilyReportExport`: aborts 400 on bad keys, 404 when status is missing or expired, 409 when stage is not completed, and 403 when `user_id` on the status row does not match `$request->user()->id`; finally streams the PDF and deletes it after sending.
+Per-user 409/403 guards ensure one concurrent build per user and ownership-only download access. The former synchronous GET `export-family-report/{id}` has been converted to the POST-based asynchronous workflow above.

@@ -36,9 +36,11 @@ class PortalDiagnosticsController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('أخطاء البوابة');
 
-        $headers = ['الوقت', 'رمز الحادثة', 'رمز الخطأ', 'العائلة', 'الخطورة', 'الخطأ', 'الاسم', 'رقم الهوية', 'رقم الملف', 'كيف عُرفت', 'HTTP', 'المضيف', 'التفصيل'];
+        // الأعمدة المبسّطة أولًا: الملف يُفتح غالبًا من غير مبرمج، والتقسيم بالعمود
+        // لا يحتاج شرحًا. الأعمدة التقنية تأتي بعده لمن يفتحه debugging.
+        $headers = ['الوقت', 'رمز الحادثة', 'ماذا حدث', 'مَن يتصرّف', 'ما الخطوة الآن؟', 'الاسم', 'رقم الهوية', 'رقم الملف', 'درجة الخطورة', 'العائلة', 'رمز الخطأ', 'كيف عُرفت', 'HTTP', 'المضيف', 'التفصيل', 'السبب التقني', 'إجراء المبرمج'];
         $sheet->fromArray($headers, null, 'A1');
-        $sheet->getStyle('A1:M1')->applyFromArray([
+        $sheet->getStyle('A1:Q1')->applyFromArray([
             'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '009EF7']],
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
@@ -47,12 +49,13 @@ class PortalDiagnosticsController extends Controller
         $line = 2;
         foreach ($rows as $row) {
             $sheet->fromArray([
-                $row['when'], $row['incident'], $row['code'], $row['family'], $row['severity'],
-                $row['title'], $row['name'], $row['identity'], $row['file_no'], $row['identity_source'],
-                $row['status'], $row['host'], $row['detail'],
+                $row['when'], $row['incident'], $row['title'], $row['who'], $row['now'],
+                $row['name'], $row['identity'], $row['file_no'], $row['severity'], $row['family'],
+                $row['code'], $row['identity_source'], $row['status'], $row['host'], $row['detail'],
+                $row['cause'], $row['action'],
             ], null, 'A'.$line);
             // الهوية تُحفظ نصًا: التنسيق الرقمي يُسقط الأصفار السابقة
-            $sheet->getStyle('H'.$line)->getNumberFormat()->setFormatCode('@');
+            $sheet->getStyle('G'.$line)->getNumberFormat()->setFormatCode('@');
             $line++;
         }
 
