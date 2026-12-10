@@ -7,7 +7,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: tests
-      reason: tests exercise document enhancement pipeline backed by scripts/ face-detect/embedding utilities plus the Blade views under public/resources.
+      reason: Test suite exercises document enhancement pipeline whose face detection/embedding is implemented by the Node.js/Python CLI tools under scripts/.
 kk_module_id: 8155ab32-7755-4ed1-be13-ea1f7cb20ad5
 kk_ordinal: 5
 kk_cards:

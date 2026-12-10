@@ -3,3 +3,4 @@
 - KeenTheme plugin assets are kept under `public/admin/assets/plugins/{custom,global}` and paired into `.bundle.css/.bundle.js` (and `.rtl.css`) files per plugin for consistent RTL loading.
 - Standalone utilities and debug pages are placed directly under `public/` as self-contained HTML files (with matching PHP helpers under `resources/views/file/` and `resources/views/*` test views) instead of going through full route+layout wiring.
 - Blade views are organised hierarchically by feature area under `resources/views/<area>/` with nested `partials/`, `component/`, `javascript/`, and `layout/` sub-folders keeping markup, styles, and inline scripts together.
+- Login/register anchor targets use the `{{ url('/') }}` helper (instead of hard-coded `/users/generalRegistration`) so the registered-link on `resources/views/user/generalRegistration/login.blade.php` redirects to the site root.

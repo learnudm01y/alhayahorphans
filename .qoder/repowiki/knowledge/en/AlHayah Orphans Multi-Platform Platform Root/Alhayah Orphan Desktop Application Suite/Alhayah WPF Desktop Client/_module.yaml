@@ -5,7 +5,9 @@ scope:
     - DesktopApp/src/Alhayah.Desktop/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: desktop_app/local_server
+      reason: WPF client drives offline operations through the Kestrel Local Server's device-authenticated HTTPS REST endpoints backed by its own SQLite store.
 kk_module_id: 6b45b0cd-5ca4-42d8-ae89-64328339dce7
 kk_ordinal: 1
 kk_cards:

@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use Exception;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 
@@ -163,21 +165,125 @@ class RcloneGoogleDriveService
      */
     public function createFolderStructure(string $organizationName, string $personName): bool
     {
+        return $this->ensureFolderStructure($organizationName, $personName);
+    }
+
+    /**
+     * مفتاح قفل مجلد الأسرة. عام لأنه عقد الاختبار: من يرفع ملفين لنفس الأسرة
+     * يجب أن يتنافس على قفل واحد، ومن يرفع لأسرتين لا ينتظر بعضه.
+     */
+    public function folderLockKey(string $organizationName, string $personName): string
+    {
+        return 'drive-folder:' . sha1($this->buildRemotePath($organizationName, $personName));
+    }
+
+    /**
+     * المجلد موجود؟ اخلقه إن غاب — ولا تخلق أبداً ثانياً بالاسم نفسه.
+     *
+     * الحفظة من صفحة التحديث توزّع مهمة لكل مرفق، والعاملان على الطابور الافتراضي
+     * يعملان معاً، فكل «rclone copy» على مسار جديد كان يخلقه بنفسه: نتج مجلدان
+     * بحرفية الاسم (٢٣٦ ميلي ثانية بينهما في الإنتاج)، وبعدها يفشل حل المسار
+     * بالاسم فتضيع الملفات بينهما. القفل + الفحص يسدّان النافذة.
+     */
+    public function ensureFolderStructure(string $organizationName, string $personName): bool
+    {
         $remotePath = $this->buildRemotePath($organizationName, $personName);
 
-        // Rclone ينشئ المجلدات تلقائياً عند الرفع
-        // لكن يمكننا إنشاؤها مسبقاً باستخدام mkdir
+        try {
+            return (bool) Cache::lock(
+                $this->folderLockKey($organizationName, $personName),
+                (int) config('services.rclone.folder_lock_seconds', 120)
+            )->block(
+                (int) config('services.rclone.folder_lock_wait_seconds', 30),
+                fn (): bool => $this->createFolderWhenMissing($remotePath)
+            );
+        } catch (LockTimeoutException $exception) {
+            // الانتظار لمحاولة لاحقة في الطابور أأمن من مجلد مكرر لا يُحل بالاسم.
+            Log::warning('RCLONE_FOLDER_LOCK_TIMEOUT: ' . $remotePath);
+
+            return false;
+        }
+    }
+
+    /**
+     * @return bool المجلد صالح للاستخدام (موجود أو خُلق الآن)
+     */
+    private function createFolderWhenMissing(string $remotePath): bool
+    {
+        $existing = $this->personFolderCount($remotePath);
+
+        if ($existing > 1) {
+            // تكرار قائم: لا نضيف ثالثاً، ونصرخ في اللوج لأن الاسم وحده لم يعد
+            // يحل المجلد، فكل رفع لاحق سيظن أنه غائب.
+            Log::warning('DRIVE_FOLDER_DUPLICATE', ['path' => $remotePath, 'count' => $existing]);
+
+            return true;
+        }
+
+        if ($existing === 1) {
+            return true;
+        }
+
+        // فهرس Drive ليس لحظياً: مجلد خلقه عامل آخر قبل لحظة قد لا يظهر في
+        // الجرد بعد، فنعيد الجرد بعد تهدئة قبل أن نقرر الخلق.
+        $settleMs = (int) config('services.rclone.folder_settle_ms', 1500);
+
+        if ($settleMs > 0) {
+            usleep($settleMs * 1000);
+
+            if ($this->personFolderCount($remotePath) > 0) {
+                return true;
+            }
+        }
+
         $result = $this->executeRclone(['mkdir', $remotePath]);
 
         if ($result['success']) {
             Log::info('RCLONE_FOLDER_CREATED', [
-                'organization' => $organizationName,
-                'person' => $personName,
-                'path' => $remotePath
+                'path' => $remotePath,
+            ]);
+        } else {
+            Log::error('RCLONE_FOLDER_CREATE_FAILED', [
+                'path' => $remotePath,
+                'error' => mb_substr((string) $result['output'], 0, 500),
             ]);
         }
 
-        return $result['success'];
+        return (bool) $result['success'];
+    }
+
+    /**
+     * كم مجلداً بهذا الاسم داخل أبيه؟ الجرد من الأب لا من المسار كاملًا لأن
+     * المسار المكرر نفسه لا يُحل («directory not found»).
+     *
+     * @return int ٠ = غائب أو تعذّر الجرد (نحاول الخلق كما كان)، ٢+ = تكرار قائم
+     */
+    private function personFolderCount(string $remotePath): int
+    {
+        $parentPath = dirname($remotePath);
+        $folderName = basename($remotePath);
+
+        if ($parentPath === '' || $parentPath === '.' || $folderName === '') {
+            return 0;
+        }
+
+        $listing = $this->executeRclone(['lsf', '--dirs-only', $parentPath], 120, false);
+
+        if (!$listing['success']) {
+            return 0;
+        }
+
+        $matches = 0;
+
+        // explode لا preg_split('/\R/'): في PCRE2 يطابق \R البايت 0x85 (NEL)،
+        // و0x85 يتكرر داخل ترميز العربية (م = D9 85)، فتتقطع الأسماء عند كل «م».
+        foreach (explode("\n", str_replace(["\r\n", "\r"], "\n", (string) $listing['output'])) as $line) {
+            if (rtrim(trim($line), '/') === $folderName) {
+                $matches++;
+            }
+        }
+
+        return $matches;
     }
 
     /**
@@ -205,6 +311,16 @@ class RcloneGoogleDriveService
                 'success' => false,
                 'remote_path' => null,
                 'message' => 'الملف المحلي غير موجود: ' . $localFilePath
+            ];
+        }
+
+        // المجلد يُضمن قبل النسخة: لو تُركت «rclone copy» تخلقه، تسبقت نسختان
+        // متزامنتان فصار للأسرة مجلدان بالاسم نفسه.
+        if (!$this->ensureFolderStructure($organizationName, $personName)) {
+            return [
+                'success' => false,
+                'remote_path' => null,
+                'message' => 'لم يُجهَّز مجلد المكفول على Google Drive (قفل متنافس أو فشل إنشاء)'
             ];
         }
 

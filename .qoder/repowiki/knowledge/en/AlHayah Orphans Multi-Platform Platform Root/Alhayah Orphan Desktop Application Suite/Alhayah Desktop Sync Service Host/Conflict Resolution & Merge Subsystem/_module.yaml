@@ -9,9 +9,7 @@ scope:
     - DesktopApp/src/Alhayah.SyncService/Synchronization/
 source_files: []
 depends_on: []
-related_to:
-    - path: desktop_app/sync_service/security_storage_outbox
-      reason: Merge subsystem queues holds into outbox-backed persistent store; conflicts persist cursor/changelog rows owned by Security/Storage.
+related_to: []
 kk_module_id: 25795850-0af3-414f-aff7-5f7764df565e
 kk_ordinal: 2
 kk_cards:

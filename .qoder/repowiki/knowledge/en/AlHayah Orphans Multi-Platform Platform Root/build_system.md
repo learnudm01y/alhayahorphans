@@ -1,8 +1,8 @@
 ## Build overview
 The AlHayah Orphans platform compiles into several independent artifacts through three parallel build subsystems that are manually orchestrated rather than wired by a single entrypoint:
 
-- **PHP / Laravel backend** — `composer.json` declares PHP ^8.1 plus Laravel 10 (+ Sanctum, Scout, Breeze, DataTables, mpdf, Intervention Image, etc.). Production installs via `composer install`, which runs Laravel's `post-autoload-dump` → `artisan package:discover` and `post-update-cmd` → `vendor:publish --tag=laravel-assets`. Autoloading registers `App\` (PSR-4), plus two global helper files under `app/Helpers/`.
-- **Frontend asset compilation** — `package.json` (private ESM module) exposes only `dev` (`vite`) and `build` (`vite build`). Input entries are defined in `vite.config.js` as `resources/css/app.css` and `resources/js/app.js`, served to Capacitor from `webDir: mobile-app/dist` (`capacitor.config.json`). Runtime deps include `@capacitor/*` 8.x, `@tensorflow/tfjs`, `onnxruntime-node`, `puppeteer`, `sharp`, `ws`, `xlsx`, `alpinejs`, `tailwindcss`, and `laravel-vite-plugin`.
+- **PHP / Laravel backend** — `composer.json` declares PHP ^8.1 plus Laravel 10 (+ Sanctum, Scout, Breeze, DataTables, mpdf, Intervention Image, etc.). Production installs via `composer install`, which runs Laravel's `post-autoload-dump` → `artisan package:discover` and `post-update-cmd` → `vendor:publish --tag=laravel-assets`. Autoloading registers `App\` (PSR-4) plus two global helper files under `app/Helpers/` (`global_helper.php`, `SearchHelper.php`).
+- **Frontend asset compilation** — `package.json` (private ESM module) exposes only `dev` (`vite`) and `build` (`vite build`). Input entries are defined in `vite.config.js` as `resources/css/app.css` and `resources/js/app.js`, served to Capacitor from `webDir: mobile-app/dist` (`capacitor.config.json`). Runtime deps include `@capacitor/*` 8.x, `@tensorflow/tfjs`, `onnxruntime-node`, `puppeteer`, `sharp`, `ws`, `xlsx`, `alpinejs`, `tailwindcss`, and `laravel-vite-plugin`; dev deps include vite ^5, tailwindcss ^3, postcss/autoprefixer, @tailwindcss/forms.
 - **Android native clients** — Four sibling directories (`android`, `android-v2`, `android-v3`, `android-v4`) each contain a full Gradle-based Android shell. Version numbers live inside each module (`app/build.gradle`: v1/v2 use `versionCode 109` / `versionName "3.1"`; v3 uses `versionCode 110` / `versionName "3.2"`; v4 uses `versionCode 200` / `versionName "4.0"`) and compile/target SDKs come from `variables.gradle` (minSdk 24, compile/target 36). All targets Java 21 (`sourceCompatibility = JavaVersion.VERSION_21`).
 
 ## Key files and packages
@@ -13,7 +13,7 @@ The AlHayah Orphans platform compiles into several independent artifacts through
   - `package.json` — node tooling & Capacitor JS client deps; `type: module`.
   - `package-lock.json` — deterministic npm lockfile committed.
   - `vite.config.js` — Vite entry points (`resources/css/app.css`, `resources/js/app.js`) via `laravel-vite-plugin`.
-  - `capacitor.config.json` — Capacitor app id `com.aso.app`, web dir `mobile-app/dist`, plugin defaults.
+  - `capacitor.config.json` — Capacitor app id `com.aso.app`, web dir `mobile-app/dist`, plugin defaults (SplashScreen, Camera, Filesystem, LocalNotifications, BackgroundTask), clearText server mode.
   - `phpunit.xml` — PHPUnit config for `tests/Unit` and `tests/Feature`, bootstrapped on `vendor/autoload.php`, forces test DB `aso_testing` and array backends.
 
 - Android builds (identical shape across `android`, `android-v2`, `android-v3`, `android-v4`)

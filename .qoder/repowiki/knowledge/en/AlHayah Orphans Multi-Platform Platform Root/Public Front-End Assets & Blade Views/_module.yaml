@@ -6,9 +6,7 @@ scope:
     - resources/
 source_files: []
 depends_on: []
-related_to:
-    - path: api_backend
-      reason: public/js/data-sync-manager.js posts to '/api/mobile/sync/upload' and '/api/mobile/sync/photos/metadata' exposed by SponsorshipSyncController.
+related_to: []
 kk_module_id: 5c44dc24-ac6e-4a78-be42-b5b4142c5a23
 kk_ordinal: 4
 kk_cards:

@@ -29,12 +29,12 @@ The file defines several channels grouped by purpose:
 All channels that write to files set `replace_placeholders => true`, so Laravel's `\Illuminate\\Support\\Facades::Log::info("... {name} ...", ['name' => 'x'])` style placeholders are resolved at write time.
 
 ### Where logs are emitted
-Across `app/`, logging is invoked mainly through the `Log` facade (1826 occurrences across ~135 files, including controllers, services, jobs, commands, helpers, observers, middleware, and exports). There is no single central logger wrapper — usage is spread throughout the application code.
+Across `app/`, logging is invoked mainly through the `Log` facade (~1826 occurrences across ~135 files, including controllers, services, jobs, commands, helpers, observers, middleware, and exports). There is no single central logger wrapper — usage is spread throughout the application code.
 
-Notable areas using logging heavily: controller actions (upload, registration, search, duplicate management), streaming export classes, backup/restore commands, WhatsApp integration services, face scanning/verification/embedding services, DesktopSync credentials/confllict services, and background jobs (Google Drive upload, bulk export, portrait PDF generation).
+Notable areas using logging heavily: controller actions (upload, registration, search, duplicate management), streaming export classes, backup/restore commands, WhatsApp integration services, face scanning/verification/embedding services, DesktopSync credentials/conflict services, and background jobs (Google Drive upload, bulk export, portrait PDF generation).
 
 ### Specialized diagnostic logger
-There is an explicit service class `app/Services/V4/AuditLoggerV4.php` suggesting a v4-oriented audit-specific logging helper exists alongside the facade-based calls.
+There is an explicit service class `app/Services/V4/AuditLoggerV4.php` which performs sensitive-field-aware create/update/blocked_sensitive operations and a history query for `ConflictDetectionServiceV4`, writing into the `record_audit_log_v4` table (created by migration `database/migrations/2026_09_23_000003_create_record_audit_log_v4_table.php`).
 
 ### Environments covered in config
 Beyond the local `storage/logs/` file sinks, the config anticipates remote/syslog destinations via `slack`, `papertrail`, `stderr`, `syslog`, and `errorlog` channels — each controlled purely through env variables.
@@ -71,5 +71,6 @@ Key observation: there is no `StartLogging*` file present in the repository tree
 - `android/LOGGING_README.md` — adb logcat capture guide and source filter contract for Android clients.
 - `android/LOGS.bat`, `android/START_LOGGING.bat`, `android/START_LOGGING.txt` — companion batch/manual entries for Android log collection (also mirrored in `android-v2`, `android-v3`, `android-v4`).
 - `app/Services/V4/AuditLoggerV4.php` — v4-oriented audit logging helper writing to `record_audit_log_v4` (sensitive-field-aware create/update/`blocked_sensitive` operations, history query for `ConflictDetectionServiceV4`).
+- `database/migrations/2026_09_23_000003_create_record_audit_log_v4_table.php` — schema backing the v4 audit log entries written by `AuditLoggerV4`.
 - `app/Console/Kernel.php` — console entry point where scheduled jobs may emit logs.
 - `public/php-diagnostic.php` — diagnostic page surface associated with frontend log collection.

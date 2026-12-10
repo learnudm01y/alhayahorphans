@@ -7,7 +7,7 @@ This repository is a polyglot platform that uses **four independent dependency m
 | PHP / Laravel backend | Composer (`composer.json`) | `composer.json` + `composer.lock` | Version pinned in lockfile only; some packages use bare `*` versioning which defers to Packagist resolution at install time |
 | Node.js frontend & scripts (Vite/Alpine/Capacitor/TensorFace) | npm / `package.json` | `package.json` + `package-lock.json` v3 | Uses `^` caret ranges for all packages |
 | Python face/document enhancement scripts | pip | `scripts/requirements-documents.txt` | Uses `>=X,<Y` upper-bounded pinning on NumPy, OpenCV-Python-headless, Pillow |
-| Android native clients (4 parallel variants: `android`, `android-v2`, `android-v3`, `android-v4`) | Gradle | `android/app/build.gradle` + `android/variables.gradle` | Version strings live in the shared `ext { }` block of `variables.gradle` and are referenced as `${...Version}` placeholders; no Gradle version catalog or `libs.versions.toml` is used |
+| Android native clients (4 parallel variants: `android`, `android-v2`, `android-v3`, `android-v4`) | Gradle | `android*/build.gradle` + `android*/variables.gradle` | Version strings live in the shared `ext { }` block of `variables.gradle` and are referenced as `${...Version}` placeholders; no Gradle version catalog or `libs.versions.toml` is used |
 | WPF Desktop App | MSBuild / NuGet | `DesktopApp/DesktopApp.sln` + per-project `.csproj` files | Not inspected here but follows standard Visual Studio conventions |
 
 A small one-off Node helper lives under `temp_idb/package.json` with its own `package-lock.json`; this is a development/debug utility using `fake-indexeddb ^6.2.5`, not part of the main app pipeline.

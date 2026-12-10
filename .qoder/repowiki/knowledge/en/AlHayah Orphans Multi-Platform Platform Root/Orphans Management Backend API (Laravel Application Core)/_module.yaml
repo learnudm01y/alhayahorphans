@@ -11,7 +11,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: android_clients
-      reason: Laravel /api/sync/* and /api/mobile/sync/* routes (SponsorshipSyncController, ActionSyncController) serve data sync called by Android v1–v4 workers.
+      reason: Android native clients consume Laravel backend APIs including POST /api/v4/sync/registration, /sync/actions, GET /sync/pull served by SyncControllerV4.
 kk_module_id: 9b46ba2b-281f-46bc-8571-7b281bca56ae
 kk_cards:
     architecture_design:

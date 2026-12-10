@@ -1,1 +1,1 @@
-Holds all client-facing assets — compiled JS/CSS, admin theme files, standalone HTML tools, and the Laravel Blade view templates that compose the web and admin portals.
+Holds all client-facing assets — compiled JS/CSS, KeenThemes admin theme files, standalone HTML tools, and the Laravel Blade view templates composing the web and admin portals.

@@ -6,7 +6,9 @@ scope:
     - DesktopApp/src/Alhayah.SyncService/Realtime/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: desktop_app/local_server
+      reason: IPC host bridges sync service named-pipe events into Local Server SignalR change hints so polling-based sync can react to local changes.
 kk_module_id: 6c37a7a3-ff06-43d3-9c8a-14457af15eb8
 kk_ordinal: 1
 kk_cards:

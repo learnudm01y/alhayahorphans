@@ -8,7 +8,9 @@ scope:
     - DesktopApp/src/Alhayah.SyncService/Configuration/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: api_backend
+      reason: The sync security/outbox subsystem persists Laravel user credentials and staged attachments before delivery to backend routes such as /api/v4/sync/upload.
 kk_module_id: 98e23f06-3347-4cdb-a81d-9836bb7c9713
 kk_ordinal: 3
 kk_cards:

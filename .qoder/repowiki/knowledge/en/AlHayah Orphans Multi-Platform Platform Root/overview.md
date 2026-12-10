@@ -1,1 +1,1 @@
-Orchestrates the Laravel backend, Blade/Tailwind public frontend, four Capacitor Android shells, an offline WPF desktop client, and shared face/document processing scripts into one deployable platform.
+Multi-client orchestration hub whose top-level config and scripts wire the Laravel backend, Blade front-end, Capacitor Android shells, WPF desktop client, and shared face/document processing tools into one deployable platform.

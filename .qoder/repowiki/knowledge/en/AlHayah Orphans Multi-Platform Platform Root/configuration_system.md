@@ -31,7 +31,7 @@ Every config array entry reads its setting through `env()`, so defaults live dir
 - `config/services.php` is the de-facto location for third-party credentials, including a special `sync_v4.legacy_sync_enabled` flag for staged cut-over.
 
 ### Feature flags
-Feature toggles are plain env booleans wired into `config/*.php` arrays and consumed through `Config::get()` / `config()`. Examples: `backups.backup.enabled`, `services.sync_v4.legacy_sync_enabled`, `services.rclone.enabled`, `config/code_generation.fill_gaps`, `config/large-file-config` entries. There is no structured feature-flag service — each toggle is an explicit `env('FLAG', default)` call.
+Feature toggles are plain env booleans wired into `config/*.php` arrays and consumed through `Config::get()` / `config()`. Examples: `backups.backup.enabled`, `services.sync_v4.legacy_sync_enabled`, `services.rclone.enabled`, `config/code_generation.fill_gaps`, `config/large-file-config` entries. There is no structured feature-flag service — each toggle is an explicit `env('FLAG', default)` call. The `backup` config additionally derives its enabled state from whether `BACKUP_ONEDRIVE_PATH` is non-empty, turning off media archive targets gracefully when no destination is configured.
 
 ### Database configuration detail
 `config/database.php` defines multiple named connections — `sqlite`, `mysql`, `pgsql`, `sqlsrv` (default `mysql`) plus a custom `civilregistry` MySQL connection with extra PDO options (`EMULATE_PREPARES = false`, `STRINGIFY_FETCHES = false`, `BUFFERED_QUERY = true`). The two databases correspond to the `DB_*` and `CIVIL_DB_*` environment variable groups.

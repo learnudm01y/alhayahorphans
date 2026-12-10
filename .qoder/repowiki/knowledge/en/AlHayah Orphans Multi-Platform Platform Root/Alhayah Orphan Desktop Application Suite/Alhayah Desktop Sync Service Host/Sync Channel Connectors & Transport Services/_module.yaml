@@ -8,9 +8,10 @@ source_files: []
 depends_on: []
 related_to:
     - path: api_backend
-      reason: LocalServerSyncConnector resolves a ServerSyncChannel targeting the Laravel backend via api_v4.php sync actions and sponsorships/sync-updates.
-    - path: desktop_app/local_server
-      reason: sync-service Program.cs wires LocalServerSyncConnector which calls change feed at https://localhost:8443 served by local_server.
+      reason: Sync channel connector calls Laravel routes under /api/v4/sync/* (initial/full/sponsorships/upload/photo metadata/stats) via HTTP.
+similar_to:
+    - path: docs_project
+      reason: Docs describe the sync contract implemented here; both document the same Laravel↔device channel design in text vs code form.
 kk_module_id: 42146ca1-d6e9-4a56-ba6c-33d0cabda81c
 kk_cards:
     architecture_design:

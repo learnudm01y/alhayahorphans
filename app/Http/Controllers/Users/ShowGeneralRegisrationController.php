@@ -5002,6 +5002,31 @@ $groupedFields = $sorted;
         $storedAttachmentIds = [];
         $driveUploads = [];
 
+        // المجلد يُخلق مرة واحدة هنا، قبل توزيع المهام: وإلا دخلت كل مهمة على
+        // مسار غير موجود فتخلقه «rclone copy» بنفسها وتتصارع المهمات عليه.
+        // لا نخلق شيئاً إن لم يكن في الحفظة مرفق مؤهّل لدرايڤ واحد على الأقل.
+        $hasDriveEligibleFile = false;
+
+        foreach ($operations as $eligibilityCheck) {
+            if (!empty($eligibilityCheck['person']['drive_eligible'])) {
+                $hasDriveEligibleFile = true;
+                break;
+            }
+        }
+
+        if ($driveEnabled && $hasDriveEligibleFile) {
+            try {
+                (new RcloneGoogleDriveService())->ensureFolderStructure($organizationName, $orphanFolder);
+            } catch (\Throwable $exception) {
+                // نسخة الموقع محفوظة، والمهمة تعبر بنفس البوابة المقفلة لاحقاً:
+                // فشل تجهيز المجلد ليس سبباً لإسقاط الحفظ.
+                Log::warning('UPDATE_DRIVE_FOLDER_PRECREATE_FAILED: ' . $exception->getMessage(), [
+                    'sponsorship_id' => $sponsorship->id,
+                    'identity' => $sponsorship->identity_number,
+                ]);
+            }
+        }
+
         foreach ($operations as $operation) {
             $destinationPath = $disk->path($operation['final_path']);
             $this->deleteTempUploadIfEmpty($operation['temp_path']);
