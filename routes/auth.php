@@ -4,9 +4,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\ConfirmablePasswordController;
 use App\Http\Controllers\Auth\EmailVerificationNotificationController;
 use App\Http\Controllers\Auth\EmailVerificationPromptController;
-use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordController;
-use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\VerifyEmailController;
 use Illuminate\Support\Facades\Route;
 
@@ -19,18 +17,21 @@ Route::middleware('guest')->group(function () {
     Route::post('login', [AuthenticatedSessionController::class, 'store'])
                 ->middleware('throttle:10,1');
 
-    Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
-                ->name('password.request');
+    // استعادة كلمة المرور معطّلة مؤقتًا: الإنتاج ما زال على MAIL_HOST=mailpit، فإرسال الرابط
+    // يفجّر TransportException وصفحة 500. إعادة التعيين تتم من لوحة الإدارة
+    // (الصلاحيات → تعديل المستخدم → كلمة المرور). تُرجَع المسارات الأربعة باسميها
+    // password.request / password.email / password.reset / password.store بعد ضبط MAIL_*.
+    Route::match(['get', 'post'], 'forgot-password', function () {
+        return redirect()->route('login')->withErrors([
+            'email' => 'استعادة كلمة المرور معطّلة مؤقتًا. تواصل مع الإدارة لإعادة تعيين كلمة المرور.',
+        ]);
+    })->middleware('throttle:10,1');
 
-    Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
-                ->middleware('throttle:6,1')
-                ->name('password.email');
-
-    Route::get('reset-password/{token}', [NewPasswordController::class, 'create'])
-                ->name('password.reset');
-
-    Route::post('reset-password', [NewPasswordController::class, 'store'])
-                ->name('password.store');
+    Route::match(['get', 'post'], 'reset-password/{token?}', function () {
+        return redirect()->route('login')->withErrors([
+            'email' => 'رابط إعادة التعيين لم يعد صالحًا. تواصل مع الإدارة.',
+        ]);
+    });
 });
 
 Route::middleware('auth')->group(function () {

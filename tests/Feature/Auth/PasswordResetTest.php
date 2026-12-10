@@ -2,72 +2,50 @@
 
 namespace Tests\Feature\Auth;
 
-use App\Models\User;
-use Illuminate\Auth\Notifications\ResetPassword;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class PasswordResetTest extends TestCase
 {
-    use RefreshDatabase;
-
-    public function test_reset_password_link_screen_can_be_rendered(): void
+    /**
+     * استعادة كلمة المرور معطّلة مؤقتًا: الإنتاج على MAIL_HOST=mailpit فكان الإرسال
+     * يفجّر TransportException وصفحة 500، وإعادة التعيين تتم من لوحة الإدارة.
+     * عند ضبط MAIL_* تُرجَع مسارات routes/auth.php وتُستعاد نسخة Breeze الأصلية من هذا الملف.
+     */
+    public function test_forgot_password_screen_redirects_back_to_login(): void
     {
-        $response = $this->get('/forgot-password');
+        $this->assertFalse(Route::has('password.request'));
 
-        $response->assertStatus(200);
+        $this->get('/forgot-password')
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('email');
     }
 
-    public function test_reset_password_link_can_be_requested(): void
+    public function test_no_reset_notification_is_ever_sent(): void
     {
         Notification::fake();
 
-        $user = User::factory()->create();
+        $this->post('/forgot-password', ['email' => 'someone@example.com'])
+            ->assertRedirect(route('login'));
 
-        $this->post('/forgot-password', ['email' => $user->email]);
-
-        Notification::assertSentTo($user, ResetPassword::class);
+        Notification::assertNothingSent();
     }
 
-    public function test_reset_password_screen_can_be_rendered(): void
+    public function test_reset_password_screen_redirects_back_to_login(): void
     {
-        Notification::fake();
+        $this->get('/reset-password/some-token')
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('email');
 
-        $user = User::factory()->create();
-
-        $this->post('/forgot-password', ['email' => $user->email]);
-
-        Notification::assertSentTo($user, ResetPassword::class, function ($notification) {
-            $response = $this->get('/reset-password/'.$notification->token);
-
-            $response->assertStatus(200);
-
-            return true;
-        });
+        $this->post('/reset-password', ['token' => 'some-token'])
+            ->assertRedirect(route('login'));
     }
 
-    public function test_password_can_be_reset_with_valid_token(): void
+    public function test_login_page_no_longer_offers_password_recovery(): void
     {
-        Notification::fake();
-
-        $user = User::factory()->create();
-
-        $this->post('/forgot-password', ['email' => $user->email]);
-
-        Notification::assertSentTo($user, ResetPassword::class, function ($notification) use ($user) {
-            $response = $this->post('/reset-password', [
-                'token' => $notification->token,
-                'email' => $user->email,
-                'password' => 'password',
-                'password_confirmation' => 'password',
-            ]);
-
-            $response
-                ->assertSessionHasNoErrors()
-                ->assertRedirect(route('login'));
-
-            return true;
-        });
+        $this->get('/login')
+            ->assertOk()
+            ->assertDontSee('نسيت كلمة المرور', false);
     }
 }

@@ -242,7 +242,7 @@
             </div>
             <button type="submit" class="btn btn-login w-100">دخول</button>
         </form>
-        <a href="/users/generalRegistration" class="register-link">ليس لديك حساب؟ سجل الآن</a>
+        <a href="{{ url('/') }}" class="register-link">ليس لديك حساب؟ سجل الآن</a>
         <div class="login-footer text-center">
             <svg width="22" height="22" fill="#1976d2" style="vertical-align:middle; margin-left:4px;" viewBox="0 0 16 16"><path d="M8 1a4 4 0 0 1 4 4v2.09c.58.206 1 .762 1 1.41v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4c0-.648.42-1.204 1-1.41V5a4 4 0 0 1 4-4zm0 1a3 3 0 0 0-3 3v2h6V5a3 3 0 0 0-3-3zm-4 7v4a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1z"/></svg>
             جميع المعلومات ستُعامل بسرية تامة
