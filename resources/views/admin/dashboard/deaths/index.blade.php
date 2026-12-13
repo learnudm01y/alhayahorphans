@@ -26,16 +26,45 @@
                             </a>
                             <form method="POST" action="{{ route('civil-registry.deaths.merge') }}" id="deathsMergeForm">
                                 @csrf
-                                <button type="submit" class="btn btn-warning btn-sm d-flex align-items-center">
-                                    <i class="bi bi-arrow-repeat me-1"></i> إعادة الدمج مع السجل المدني
-                                </button>
+                                @if($mergeGate['blocked'])
+                                    <input type="hidden" name="confirmed" value="1">
+                                    <button type="submit" class="btn btn-danger btn-sm d-flex align-items-center">
+                                        <i class="bi bi-exclamation-triangle me-1"></i>
+                                        تأكيد الدمج ({{ $mergeGate['pending'] }} سجل)
+                                    </button>
+                                @else
+                                    <button type="submit" class="btn btn-warning btn-sm d-flex align-items-center">
+                                        <i class="bi bi-arrow-repeat me-1"></i> إعادة الدمج مع السجل المدني
+                                    </button>
+                                @endif
                             </form>
                         </div>
 
                         <div class="mt-3">
-                            <span class="badge bg-light text-dark me-1">الإجمالي: {{ $total }}</span>
-                            <span class="badge bg-success me-1">مدموج: {{ $matched }}</span>
-                            <span class="badge bg-secondary">غير مدموج: {{ $unmatched }}</span>
+                            @php
+                                $chips = [
+                                    'all'     => ['الكل', 'bg-light text-dark'],
+                                    'dead'    => ['متوفى', 'bg-danger text-white'],
+                                    'alive'   => ['حي', 'bg-success text-white'],
+                                    'unknown' => ['غير محدد', 'bg-warning text-dark'],
+                                ];
+                            @endphp
+                            @foreach($chips as $key => [$label, $class])
+                                <a href="{{ route('civil-registry.deaths.index', $key === 'all' ? [] : ['status' => $key]) }}"
+                                   class="badge {{ $class }} text-decoration-none me-1 {{ $statusKey === $key ? 'border border-dark shadow-sm' : 'opacity-75' }}">
+                                    {{ $label }}: {{ $counts[$key] }}
+                                </a>
+                            @endforeach
+
+                            <span class="badge bg-primary me-1">في هذا العرض: {{ $total }}</span>
+                            <span class="badge bg-success me-1">متوفى مدموج: {{ $matched }}</span>
+                            <span class="badge bg-secondary me-1">متوفى بانتظار الدمج: {{ $unmatched }}</span>
+
+                            @if($mergeGate['blocked'])
+                                <span class="badge bg-dark">
+                                    الدمج التلقائي متوقّف: {{ $mergeGate['pending'] }} &gt; الحد الآمن {{ $mergeGate['limit'] }}
+                                </span>
+                            @endif
                         </div>
                     </div>
 
@@ -73,7 +102,8 @@
                             <ol class="mb-0 mt-2">
                                 <li>حمّل <a href="{{ route('civil-registry.deaths.template') }}" target="_blank" class="alert-link">قالب قائمة الوفيات</a> واملأه (رقم الهوية، الاسم، الحالة).</li>
                                 <li>اختر ملفاً واحداً أو أكثر ثم اضغط "رفع".</li>
-                                <li>تُدمج أرقام الهوية تلقائياً مع السجل المدني (تُعلَّم كمتوفى).</li>
+                                <li>تُدمج مع السجل المدني صفّات «متوفى» فقط، وبحدّ آمن — الدفعة الكبيرة تحتاج تأكيداً.</li>
+                                <li>الحالة الفارغة أو غير المفهومة تُسجَّل «غير محدد» وتبقى ظاهرة في القائمة، ولا تُعلَّم كوفاة.</li>
                             </ol>
                         </div>
 
@@ -86,7 +116,7 @@
 
                         <div class="alert alert-light border">
                             <strong>الأعمدة المتوقعة:</strong>
-                            <span class="text-muted">رقم الهوية (مطلوب)، الاسم، الحالة — يدعم الرؤوس العربية أو الإنجليزية</span>
+                            <span class="text-muted">رقم الهوية (مطلوب)، الاسم، الحالة — يقبل أيضاً أعمدة السجل المدني: الحالة الحيوية / حالة الوفاة / CI_DEAD_DT (0 = حي، أي قيمة أخرى = متوفى)</span>
                         </div>
 
                         <div id="deathsImportProgress" class="d-none">
@@ -185,7 +215,8 @@
                 if (!files.length) return;
 
                 var total = files.length;
-                var summary = { imported: 0, merged: 0, not_found: 0, duplicates: 0, errors: 0 };
+                var summary = { imported: 0, updated: 0, conflicts: 0, merged: 0, not_found: 0, duplicates: 0, errors: 0 };
+                var mergeSkipped = '';
                 var allErrors = [];
                 var token = $('meta[name="csrf-token"]').attr('content');
                 var url = @json(route('civil-registry.deaths.import'));
@@ -237,13 +268,16 @@
                         try { resp = JSON.parse(xhr.responseText); } catch (err) {}
                         if (xhr.status >= 200 && xhr.status < 300 && resp && (resp.success || resp.imported > 0 || resp.merged > 0)) {
                             $bar.css('width', '100%').removeClass('bg-danger').addClass('bg-success');
-                            $status.text('تم: رفع ' + resp.imported + '، دمج ' + (resp.merged || 0) + '، مكرر ' + (resp.duplicates || 0))
+                            $status.text('تم: رفع ' + resp.imported + '، تحديث ' + (resp.updated || 0) + '، دمج ' + (resp.merged || 0) + '، مكرر ' + (resp.duplicates || 0))
                                    .removeClass('text-muted text-primary text-danger').addClass('text-success');
                             summary.imported += resp.imported || 0;
+                            summary.updated += resp.updated || 0;
+                            summary.conflicts += resp.conflicts || 0;
                             summary.merged += resp.merged || 0;
                             summary.not_found += resp.not_found || 0;
                             summary.duplicates += resp.duplicates || 0;
                             summary.errors += resp.errors_count || 0;
+                            if (resp.merge_skipped) mergeSkipped = resp.merge_skipped;
                             if (resp.errors && resp.errors.length) allErrors = allErrors.concat(resp.errors);
                         } else {
                             $bar.css('width', '100%').removeClass('bg-success').addClass('bg-danger');
@@ -271,12 +305,18 @@
                     if (allErrors.length) showErrorsReport(allErrors);
 
                     var warnClass = summary.errors && !summary.imported ? 'alert-danger' : 'alert-success';
-                    var $sum = $('#deathsImportSummary').removeClass('alert-danger alert-success').addClass(warnClass);
+                    var $sum = $('#deathsImportSummary').removeClass('alert-danger alert-success alert-warning').addClass(warnClass);
                     var html = '<strong>اكتمل الرفع:</strong> إجمالي مستورد ' + summary.imported +
+                        '، مُحدَّث الحالة ' + summary.updated +
                         '، دمج مع السجل المدني ' + summary.merged +
                         '، غير موجود ' + summary.not_found +
+                        '، تعارض حالة ' + summary.conflicts +
                         '، مكرر ' + summary.duplicates +
                         '، أخطاء ' + summary.errors + ' — من أصل ' + total + ' ملف.';
+                    if (mergeSkipped) {
+                        $sum.removeClass('alert-success').addClass('alert-warning');
+                        html += '<hr class="my-2"><div class="small mb-0">' + $('<div>').text(mergeSkipped).html() + '</div>';
+                    }
                     $sum.html(html);
 
                     // تحديث الجدول بعد الرفع

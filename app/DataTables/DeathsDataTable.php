@@ -17,6 +17,16 @@ class DeathsDataTable extends DataTable
                     ? '<span class="badge bg-success">مدموج</span>'
                     : '<span class="badge bg-secondary">غير مدموج</span>'
             )
+            ->editColumn('status', function ($row) {
+                $badge = match ((string) $row->status) {
+                    DeathRecord::STATUS_DEAD  => 'bg-danger',
+                    DeathRecord::STATUS_ALIVE => 'bg-success',
+                    default                   => 'bg-warning text-dark',
+                };
+                $label = ($row->status === null || trim((string) $row->status) === '') ? '—' : $row->status;
+
+                return '<span class="badge ' . $badge . '">' . e($label) . '</span>';
+            })
             ->addColumn('full_name', fn ($row) => $row->name ?: '—')
             ->addColumn('action', function ($row) {
                 $deleteUrl = route('civil-registry.deaths.destroy', $row->id);
@@ -28,18 +38,18 @@ class DeathsDataTable extends DataTable
                     </form>
                 ';
             })
-            ->rawColumns(['civil_matched', 'action'])
+            ->rawColumns(['civil_matched', 'status', 'action'])
             ->setRowId('id');
     }
 
     /**
-     * يعرض المتوفين فقط — السجلات ذات الحالة "متوفى".
-     * (السجلات ذات الحالة "حي" إن وُجدت لا تظهر في هذه الشاشة)
+     * يعرض كل سجلات deaths_list حسب الفلتر المطلوب من شريط الحالات في الشاشة.
+     * 'all' (الافتراضي) يعرض المتوفين والاحياء والحالات غير المفهومة معاً.
      */
     public function query(): QueryBuilder
     {
         return DeathRecord::query()
-            ->where('status', 'متوفى')
+            ->statusKey(DeathRecord::statusKey(request()->input('status')))
             ->select([
                 'deaths_list.id',
                 'deaths_list.identity_number',

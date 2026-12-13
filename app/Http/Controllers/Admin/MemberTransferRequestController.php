@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Data;
 use App\Models\MemberTransferRequest;
-use App\Models\RePeople;
 use App\Services\FamilyMemberTransferService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -27,13 +26,16 @@ class MemberTransferRequestController extends Controller
 
         $requests = null;
         $guardians = collect();
-        $liveMembers = collect();
+
+        // طلب الفرد فيه لم يعد في ملف المصدر لا يمكن اعتماده: يُغلق قبل العرض
+        // حتى لا يبقى حاجزاً لـ«مقبول» عن ملف الأسرة وهو لا يظهر للأدمن.
+        $transferService->closeOrphanedPendingRequests(auth()->id());
 
         // الجدول غير مثبَّت بعد على هذه الاستضافة: شاشة فارغة بتوضيح بدل خطأ 500
         if (!MemberTransferRequest::tableExists()) {
             $requests = new \Illuminate\Pagination\LengthAwarePaginator([], 0, 25);
 
-            return view('admin.dashboard.civil_registry.member_transfer_requests', compact('requests', 'guardians', 'liveMembers', 'status', 'search') + ['tableMissing' => true]);
+            return view('admin.dashboard.civil_registry.member_transfer_requests', compact('requests', 'guardians', 'status', 'search') + ['tableMissing' => true]);
         }
 
         $query = MemberTransferRequest::with('data');
@@ -73,12 +75,7 @@ class MemberTransferRequestController extends Controller
             })
             ->keyBy('file_id_number');
 
-        // هل الفرد ما زال في ملف المصدر؟ يتغير الجواب إذا حُذف أو نُقل يدوياً
-        $liveMembers = RePeople::whereIn('person_id', $requests->pluck('identity_number'))
-            ->get(['id', 'person_id', 'registration_id'])
-            ->groupBy(fn ($member) => ltrim(trim((string) $member->registration_id), '0') . '|' . ltrim(trim((string) $member->person_id), '0'));
-
-        return view('admin.dashboard.civil_registry.member_transfer_requests', compact('requests', 'guardians', 'liveMembers', 'status', 'search'));
+        return view('admin.dashboard.civil_registry.member_transfer_requests', compact('requests', 'guardians', 'status', 'search'));
     }
 
     public function approve(Request $request, MemberTransferRequest $transfer, FamilyMemberTransferService $transferService): JsonResponse

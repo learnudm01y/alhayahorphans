@@ -12,15 +12,27 @@ use Illuminate\Support\Facades\Validator;
 class DeathsController extends Controller
 {
     /** شاشة قائمة الوفيات */
-    public function index(DeathsDataTable $dataTable)
+    public function index(DeathsDataTable $dataTable, Request $request)
     {
-        // تُعرض المتوفين فقط — بنفس فلتر الجدول
-        $deceased = DeathRecord::query()->where('status', 'متوفى');
+        $statusKey = DeathRecord::statusKey($request->input('status'));
+
+        $counts = [
+            'all'   => DeathRecord::query()->count(),
+            'dead'  => DeathRecord::query()->statusKey('dead')->count(),
+            'alive' => DeathRecord::query()->statusKey('alive')->count(),
+        ];
+        $counts['unknown'] = $counts['all'] - $counts['dead'] - $counts['alive'];
+
+        $scoped = (string) $statusKey;
 
         return $dataTable->render('admin.dashboard.deaths.index', [
-            'total'     => (clone $deceased)->count(),
-            'matched'   => (clone $deceased)->where('civil_matched', true)->count(),
-            'unmatched' => (clone $deceased)->where('civil_matched', false)->count(),
+            'statusKey'  => $scoped,
+            'counts'     => $counts,
+            'total'      => DeathRecord::query()->statusKey($scoped)->count(),
+            // عدّادات الدمج تخص المتوفين فقط — لأن الدمج لا يمسّ الأحياء ولا غير المحددين
+            'matched'    => DeathRecord::query()->statusKey('dead')->where('civil_matched', true)->count(),
+            'unmatched'  => DeathRecord::query()->statusKey('dead')->where('civil_matched', false)->count(),
+            'mergeGate'  => $this->mergeGate(),
         ]);
     }
 
@@ -94,18 +106,17 @@ class DeathsController extends Controller
 
         // مؤشرات إجمالية
         $imported = 0;
+        $updated = 0;
+        $conflicts = 0;
         $duplicates = 0;
         $merged = 0;
         $notFound = 0;
         $errors = [];
+        $unknownStatusValues = []; // قيم الحالة غير المفهومة (قيمة => عدد) ليقراها المشرف
         $processedFileStats = [];
 
-        // كل أرقام الهويات الموجودة مسبقاً في deaths_list مرة واحدة
-        $existingIds = DeathRecord::query()
-            ->pluck('identity_number')
-            ->map(fn ($v) => trim((string) $v))
-            ->flip()
-            ->all();
+        // كل أرقام الهويات الموجودة مسبقاً في deaths_list مرة واحدة، مع حالتها
+        $existing = $this->existingRecordsIndex();
 
         try {
             foreach ($files as $file) {
@@ -114,7 +125,7 @@ class DeathsController extends Controller
                     $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getPathname());
                 } catch (\Throwable $loadErr) {
                     $errors[] = "الملف لا يمكن فتحه ({$fileName}): " . $loadErr->getMessage();
-                    $processedFileStats[] = ['file' => $fileName, 'imported' => 0, 'duplicates' => 0, 'errors' => 1];
+                    $processedFileStats[] = ['file' => $fileName, 'imported' => 0, 'updated' => 0, 'conflicts' => 0, 'duplicates' => 0, 'errors' => 1];
                     continue;
                 }
 
@@ -124,9 +135,12 @@ class DeathsController extends Controller
                 $headerMap = $this->buildHeaderMap(is_array($headers) ? $headers : []);
 
                 $fileImported = 0;
+                $fileUpdated = 0;
+                $fileConflicts = 0;
                 $fileDuplicates = 0;
                 $fileErrors = 0;
                 $batch = [];
+                $statusUpgrades = []; // هوية => بيانات التحديث بعد تصعيد الحالة
                 $seenInFile = []; // منع تكرار الهوية داخل الملف
 
                 foreach ($rows as $index => $row) {
@@ -151,16 +165,53 @@ class DeathsController extends Controller
                         $fileErrors++;
                         continue;
                     }
-                    if (isset($existingIds[$identity]) || isset($seenInFile[$identity])) {
+
+                    $name = trim((string) ($get(['الاسم', 'الاسم الكامل', 'name']) ?? ''));
+                    $rawStatus = (string) ($get(DeathRecord::STATUS_HEADERS) ?? '');
+                    $status = DeathRecord::normalizeStatus($rawStatus);
+
+                    if ($status === DeathRecord::STATUS_UNKNOWN && trim($rawStatus) !== '') {
+                        $sample = mb_substr(trim($rawStatus), 0, 30);
+                        $unknownStatusValues[$sample] = ($unknownStatusValues[$sample] ?? 0) + 1;
+                    }
+
+                    if (isset($seenInFile[$identity])) {
                         $duplicates++;
                         $fileDuplicates++;
                         continue;
                     }
                     $seenInFile[$identity] = true;
-                    $existingIds[$identity] = true;
 
-                    $name = trim((string) ($get(['الاسم', 'الاسم الكامل', 'name']) ?? ''));
-                    $status = $this->parseStatus($get(['الحالة', 'status']));
+                    // الهوية مسجّلة سابقاً: صعود الحالة يحدّث الصف، والنزول يُبلَّغ ولا يُنفَّذ
+                    if (isset($existing[$identity])) {
+                        $oldStatus = (string) $existing[$identity]['status'];
+                        $comparison = DeathRecord::rank($status) <=> DeathRecord::rank($oldStatus);
+
+                        if ($comparison > 0 && $existing[$identity]['id'] !== null) {
+                            $statusUpgrades[] = [
+                                'id'          => $existing[$identity]['id'],
+                                'status'      => $status,
+                                'source_file' => $fileName,
+                            ];
+                            $existing[$identity]['status'] = $status;
+                            $updated++;
+                            $fileUpdated++;
+                        } elseif ($comparison > 0) {
+                            $errors[] = "الملف ({$fileName}) السطر {$rowNumber}: الهوية {$identity} أُضيفت في هذا الرفع بـ«{$oldStatus}» ثم تكرّرت بـ«{$status}» — تُحدَّث في الرفع التالي";
+                            $fileErrors++;
+                        } elseif ($comparison < 0) {
+                            $conflicts++;
+                            $fileConflicts++;
+                            $errors[] = "الملف ({$fileName}) السطر {$rowNumber}: الهوية {$identity} مسجّلة «{$oldStatus}» وتكرّرت «{$status}» — أُبقيت الحالة الأرفع";
+                            $fileErrors++;
+                        } else {
+                            $duplicates++;
+                            $fileDuplicates++;
+                        }
+                        continue;
+                    }
+
+                    $existing[$identity] = ['id' => null, 'status' => $status];
 
                     $batch[] = [
                         'identity_number' => $identity,
@@ -187,14 +238,18 @@ class DeathsController extends Controller
                     $fileImported += $insertedNow;
                 }
 
+                $this->applyStatusUpgrades($statusUpgrades, $errors, $fileName);
+
                 $processedFileStats[] = [
                     'file' => $fileName,
                     'imported' => $fileImported,
+                    'updated' => $fileUpdated,
+                    'conflicts' => $fileConflicts,
                     'duplicates' => $fileDuplicates,
                     'errors' => $fileErrors,
                 ];
 
-                unset($spreadsheet, $worksheet, $rows, $headers, $headerMap, $batch, $seenInFile);
+                unset($spreadsheet, $worksheet, $rows, $headers, $headerMap, $batch, $seenInFile, $statusUpgrades);
             }
         } catch (\Throwable $e) {
             if ($request->expectsJson()) {
@@ -203,36 +258,75 @@ class DeathsController extends Controller
             return back()->with('error', 'خطأ في معالجة الملفات: ' . $e->getMessage());
         }
 
-        // ===== الدمج التلقائي مع السجل المدني بعد الاستيراد =====
-        [$merged, $notFound] = $this->mergeWithCivilRegistry();
+        // ===== الدمج التلقائي مع السجل المدني — يخضع لحدّ السلامة =====
+        $gate = $this->mergeGate();
+        $mergeSkipped = null;
+
+        if ($gate['blocked']) {
+            $mergeSkipped = "الدمج التلقائي متوقّف: {$gate['pending']} من سجلات الوفيات بانتظار الدمج، وهو أكثر من الحد الآمن ({$gate['limit']}). راجع الحالات في القائمة، ثم أكّد الدمج يدوياً إذا كانت صحيحة.";
+        } else {
+            [$merged, $notFound] = $this->mergeWithCivilRegistry();
+        }
 
         // بناء رسالة التقرير النهائي
-        $message = "تم رفع {$imported} سجل وفاة";
+        $parts = [];
+        if ($imported > 0) {
+            $parts[] = "تم رفع {$imported} سجل";
+        }
+        if ($updated > 0) {
+            $parts[] = "تحديث حالة {$updated} سجل";
+        }
         if ($merged > 0) {
-            $message .= "، ودمج {$merged} مع السجل المدني";
+            $parts[] = "دمج {$merged} مع السجل المدني";
         }
         if ($notFound > 0) {
-            $message .= "، و{$notFound} غير موجود في السجل المدني";
+            $parts[] = "{$notFound} غير موجود في السجل المدني";
+        }
+        if ($conflicts > 0) {
+            $parts[] = "{$conflicts} تعارض حالة أُبقيت فيه الحالة الأرفع";
         }
         if ($duplicates > 0) {
-            $message .= "، وتخطي {$duplicates} مكرر";
+            $parts[] = "تخطي {$duplicates} مكرر";
+        }
+        if (!empty($unknownStatusValues)) {
+            $unknownTotal = array_sum($unknownStatusValues);
+            arsort($unknownStatusValues);
+            $samples = [];
+            foreach (array_slice($unknownStatusValues, 0, 5, true) as $value => $times) {
+                $samples[] = "«{$value}»×{$times}";
+            }
+            $parts[] = "{$unknownTotal} حالة غير مفهومة سُجّلت «غير محدد» (" . implode('، ', $samples) . ')';
         }
         if (!empty($errors)) {
-            $message .= '، وتخطي ' . count($errors) . ' صف بسبب أخطاء';
+            $parts[] = 'تخطي ' . count($errors) . ' صف بسبب أخطاء';
             \Illuminate\Support\Facades\Log::warning('أخطاء رفع قائمة الوفيات', $errors);
         }
+        if ($imported === 0 && $updated === 0 && $merged === 0 && empty($errors)) {
+            $parts[] = 'لم يتم العثور على بيانات صالحة في الملفات';
+        }
+        if ($mergeSkipped !== null) {
+            $parts[] = $mergeSkipped;
+        }
+        $message = implode('، ', $parts);
 
         $report = '';
         foreach ($processedFileStats as $stat) {
-            $report .= "\n• " . $stat['file'] . ': رفع ' . $stat['imported'] . '، مكرر ' . $stat['duplicates'] . '، أخطاء ' . $stat['errors'];
+            $report .= "\n• " . $stat['file'] . ': رفع ' . $stat['imported']
+                . '، تحديث ' . ($stat['updated'] ?? 0)
+                . '، تعارض ' . ($stat['conflicts'] ?? 0)
+                . '، مكرر ' . $stat['duplicates'] . '، أخطاء ' . $stat['errors'];
         }
 
         $result = [
-            'success' => $imported > 0 || $merged > 0,
+            'success' => $imported > 0 || $updated > 0 || $merged > 0,
             'imported' => $imported,
+            'updated' => $updated,
+            'conflicts' => $conflicts,
             'merged' => $merged,
+            'merge_skipped' => $mergeSkipped,
             'not_found' => $notFound,
             'duplicates' => $duplicates,
+            'unknown_status' => array_sum($unknownStatusValues),
             'message' => $message,
             'report' => nl2br(trim($report)),
             'errors_count' => count($errors),
@@ -243,7 +337,7 @@ class DeathsController extends Controller
             return response()->json($result);
         }
 
-        if ($imported === 0 && $merged === 0 && empty($errors)) {
+        if ($imported === 0 && $updated === 0 && $merged === 0 && empty($errors)) {
             return back()->with('error', 'لم يتم العثور على بيانات في الملفات. تأكد من تطابق صف الرؤوس مع القالب.');
         }
 
@@ -252,9 +346,17 @@ class DeathsController extends Controller
 
     /**
      * إعادة الدمج: تطبيق الوفيات على أي سجلات أُضيفت لاحقاً في persons
+     * الدفعة الكبيرة تتطلب تأكيداً صريحاً، فلا تكفي ضغطة زر واحدة لوسم السجل المدني كاملاً.
      */
-    public function merge()
+    public function merge(Request $request)
     {
+        $gate = $this->mergeGate();
+
+        if ($gate['blocked'] && !$request->boolean('confirmed')) {
+            return redirect()->route('civil-registry.deaths.index')
+                ->with('error', "الدمج متوقّف: {$gate['pending']} من سجلات الوفيات بانتظار الدمج، والحد الآمن {$gate['limit']}. راجع الحالات في القائمة، ثم اضغط «تأكيد الدمج» إذا كانت صحيحة.");
+        }
+
         [$merged, $notFound] = $this->mergeWithCivilRegistry();
 
         $message = "تم دمج {$merged} سجل مع السجل المدني";
@@ -279,6 +381,9 @@ class DeathsController extends Controller
 
     /**
      * يضع علامة متوفى (CI_DEAD_DT=1) على كل هوية في deaths_list موجودة في persons
+     *
+     * السجلات ذات الحالة «حي» أو «غير محدد» مستثناة: وسمها كان يحوّل الأحياء إلى
+     * متوفين في السجل المدني نفسه، وهي خطوة لا رجعة فيها من هذه الشاشة.
      * @return array [$merged, $notFound]
      */
     private function mergeWithCivilRegistry(): array
@@ -288,6 +393,7 @@ class DeathsController extends Controller
 
         // كل الهويات غير المدموجة بعد
         $pending = DeathRecord::query()
+            ->statusKey('dead')
             ->where('civil_matched', false)
             ->pluck('identity_number')
             ->map(fn ($v) => trim((string) $v))
@@ -315,6 +421,7 @@ class DeathsController extends Controller
                         ->update(['CI_DEAD_DT' => 1]);
 
                     DeathRecord::query()
+                        ->statusKey('dead')
                         ->whereIn('identity_number', [$identity])
                         ->where('civil_matched', false)
                         ->update(['civil_matched' => true]);
@@ -383,16 +490,87 @@ class DeathsController extends Controller
         return null;
     }
 
-    /** تحويل قيمة الحالة إلى نص موحد (متوفى افتراضياً) */
-    private function parseStatus($value): string
+    /* ===================== حالة السجل وحدود الدمج ===================== */
+
+    /**
+     * خريطة هوية => ['id' => , 'status' => ] لكل صفوف deaths_list الحالية.
+     * تُحمَّل مرة واحدة لكل رفع، كما كانت قائمة الهويات تُحمَّل قبل ذلك.
+     */
+    private function existingRecordsIndex(): array
     {
-        if ($value === null || trim((string) $value) === '') {
-            return 'متوفى';
+        return DeathRecord::query()
+            ->get(['id', 'identity_number', 'status'])
+            ->mapWithKeys(fn ($row) => [
+                trim((string) $row->identity_number) => [
+                    'id'     => $row->id,
+                    'status' => (string) $row->status,
+                ],
+            ])
+            ->all();
+    }
+
+    /**
+     * تصعيد حالة هوية مسجّلة سابقاً (حي/غير محدد => متوفى) بدل تخطّيها كتكرار،
+     * مع إعادة civil_matched إلى false حتى يلتقطها الدمج من جديد.
+     */
+    private function applyStatusUpgrades(array $upgrades, array &$errors, string $fileName): void
+    {
+        foreach ($upgrades as $upgrade) {
+            try {
+                DeathRecord::query()
+                    ->whereKey($upgrade['id'])
+                    ->update([
+                        'status'        => $upgrade['status'],
+                        'source_file'   => $upgrade['source_file'],
+                        'civil_matched' => false,
+                        'updated_at'    => now(),
+                    ]);
+            } catch (\Throwable $e) {
+                $rowId = $upgrade['id'];
+                $errors[] = "الملف ({$fileName}) السجل {$rowId}: فشل تحديث الحالة";
+            }
         }
-        $clean = normalizeArabicText(trim((string) $value));
-        if (in_array($clean, ['0', 'حي', 'alive', 'على قيد الحياة', 'غير متوفي', 'غير متوفى'], true)) {
-            return 'حي';
+    }
+
+    /**
+     * حدّ السلامة للدمج: كم سجلاً معلّقاً، وما أقصى دفعة تُقبل بلا تأكيد صريح.
+     * الحدّان من config/deaths_merge.php حتى يُضبطا على السيرفر بلا تعديل كود.
+     */
+    private function mergeGate(): array
+    {
+        $pending = DeathRecord::query()
+            ->statusKey('dead')
+            ->where('civil_matched', false)
+            ->count();
+
+        $maxRows = max(1, (int) config('deaths_merge.auto_max_rows', 500));
+        $maxRatio = (float) config('deaths_merge.auto_max_ratio', 0.05);
+        $registrySize = $this->registrySize();
+
+        $limit = $registrySize > 0
+            ? min($maxRows, max(1, (int) floor($registrySize * $maxRatio)))
+            : $maxRows;
+
+        return [
+            'pending' => $pending,
+            'limit'   => $limit,
+            'blocked' => $pending > $limit,
+        ];
+    }
+
+    /** حجم جدول persons — يُحسب مرة واحدة في الطلب، والفشل لا يوقف الشاشة */
+    private function registrySize(): int
+    {
+        static $size = null;
+
+        if ($size === null) {
+            try {
+                $size = (int) DB::connection('civilregistry')->table('persons')->count();
+            } catch (\Throwable $e) {
+                $size = 0;
+            }
         }
-        return 'متوفى';
+
+        return $size;
     }
 }

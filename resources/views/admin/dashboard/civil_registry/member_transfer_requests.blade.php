@@ -74,9 +74,6 @@
                                     ])->filter()->implode(' '));
                                     $target = $guardians->get((int) $row->file_id_number);
                                     $source = $row->source_file_id_number ? $guardians->get((int) $row->source_file_id_number) : null;
-                                    $memberStillInSource = $isGuardianAsMember
-                                        ? $source !== null
-                                        : $liveMembers->has(ltrim(trim((string) $row->source_file_id_number), '0') . '|' . ltrim(trim((string) $row->identity_number), '0'));
                                     $requestTypeLabel = $isPromotion
                                         ? 'تحويل فرد إلى معيل مستقل'
                                         : ($isGuardianAsMember ? 'تحويل معيل إلى فرد أسرة' : 'نقل فرد بين معيلين');
@@ -157,9 +154,6 @@
                                             @default
                                                 <span class="badge badge-secondary">{{ $row->status }}</span>
                                         @endswitch
-                                        @if($canAct && !$memberStillInSource)
-                                            <div><small class="text-danger">الفرد لم يعد في ملف المصدر</small></div>
-                                        @endif
                                     </td>
                                     <td><small>{{ $row->reason ?? '—' }}</small></td>
                                     <td>

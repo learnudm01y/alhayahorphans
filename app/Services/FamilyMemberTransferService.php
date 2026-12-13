@@ -354,6 +354,109 @@ class FamilyMemberTransferService
         });
     }
 
+    /**
+     * إغلاق الطلبات المعلّقة التي لا يمكن تنفيذها لأن الفرد غادر ملف المصدر.
+     *
+     * الطلب المعلّق يحجز حالة «مقبول» عن ملف الأسرة (ManageTheUserRequestDataTable)،
+     * فإخفاؤه من الطابور وحده يترك الملف معلّقاً بلا سبب ظاهر. وإذا كان الهدف تحقق
+     * يدوياً — الفرد في ملف الهدف، أو صار له ملف معيل مستقل — تُسجَّل approved.
+     *
+     * @return array{settled:int,approved:int,failed:int}
+     */
+    public function closeOrphanedPendingRequests(?int $reviewerId): array
+    {
+        if (!MemberTransferRequest::tableExists()) {
+            return ['settled' => 0, 'approved' => 0, 'failed' => 0];
+        }
+
+        $pending = MemberTransferRequest::pending()->get([
+            'id', 'file_id_number', 'source_file_id_number', 'identity_number', 'member_snapshot',
+        ]);
+
+        if ($pending->isEmpty()) {
+            return ['settled' => 0, 'approved' => 0, 'failed' => 0];
+        }
+
+        $identities = $pending->pluck('identity_number')->unique();
+
+        // ملفات الفرد القائمة كلها: منها يُستنتج وجوده في المصدر وفي الهدف بجلب واحد
+        $memberFiles = RePeople::whereIn('person_id', $identities)
+            ->get(['id', 'person_id', 'registration_id'])
+            ->groupBy(fn (RePeople $member): string => $this->numberKey($member->person_id))
+            ->map(fn (Collection $members): array => $members
+                ->map(fn (RePeople $member): string => $this->numberKey($member->registration_id))->all());
+
+        $sourceFiles = Data::whereIn('file_id_number', $pending->pluck('source_file_id_number')->filter()->unique())
+            ->get(['id', 'file_id_number'])
+            ->mapWithKeys(fn (Data $guardian): array => [$this->numberKey($guardian->file_id_number) => true]);
+
+        $guardianIdentities = Data::whereIn('data_id_number', $identities)
+            ->get(['id', 'data_id_number'])
+            ->mapWithKeys(fn (Data $guardian): array => [$this->numberKey($guardian->data_id_number) => true]);
+
+        $counts = ['approved' => 0, 'failed' => 0];
+
+        foreach ($pending as $request) {
+            $identity = $this->numberKey($request->identity_number);
+            $sourceKey = $this->numberKey($request->source_file_id_number);
+            $files = $memberFiles[$identity] ?? [];
+
+            // تحويل المعيل إلى فرد لا يكتب صفاً في re_people قبل الموافقة: ملف المصدر نفسه هو شرط التنفيذ.
+            $stillActionable = $sourceKey !== '' && ($request->isGuardianAsMember()
+                ? isset($sourceFiles[$sourceKey])
+                : in_array($sourceKey, $files, true));
+
+            if ($stillActionable) {
+                continue;
+            }
+
+            $completed = $request->isGuardianPromotion()
+                ? isset($guardianIdentities[$identity])
+                : in_array($this->numberKey($request->file_id_number), $files, true);
+
+            $status = $completed ? MemberTransferRequest::STATUS_APPROVED : MemberTransferRequest::STATUS_FAILED;
+            $reason = $completed
+                ? ($request->isGuardianPromotion()
+                    ? 'أُغلق تلقائياً: أصبح لهذا الفرد ملف معيل مستقل.'
+                    : 'أُغلق تلقائياً: اكتمل النقل، فالفرد مرتبط بملف الهدف.')
+                : 'أُغلق تلقائياً: لم يعد الفرد ضمن ملف المصدر، فالنقل غير قابل للتنفيذ.';
+
+            // التحديث مشروط ببقاء pending: موافقة متزامنة نُفّذت فعلاً لا تُلغى بأقرب قراءة للطابور.
+            $closed = MemberTransferRequest::where('id', $request->id)
+                ->where('status', MemberTransferRequest::STATUS_PENDING)
+                ->update([
+                    'status' => $status,
+                    'reason' => $reason,
+                    'reviewed_by' => $reviewerId,
+                    'reviewed_at' => now(),
+                ]);
+
+            if ($closed) {
+                $counts[$status]++;
+            }
+        }
+
+        $settled = $counts['approved'] + $counts['failed'];
+
+        if ($settled > 0) {
+            Log::info('♻️ إغلاق طلبات نقل يتيمة في طابور الأفراد', [
+                'approved' => $counts['approved'],
+                'failed' => $counts['failed'],
+                'user_id' => $reviewerId,
+            ]);
+        }
+
+        return ['settled' => $settled] + $counts;
+    }
+
+    /**
+     * رقم بهوية/ملف للمقارنة بلا أصفار بادئة: الأعمدة نصية وقد تُخزَّن مهيّأة أو لا.
+     */
+    private function numberKey($value): string
+    {
+        return ltrim(trim((string) $value), '0');
+    }
+
     public function guardianFullName(Data $guardian): string
     {
         return trim(implode(' ', array_filter([

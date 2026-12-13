@@ -1354,6 +1354,126 @@ class PublicRegistrationValidationTest extends TestCase
         $response->assertSee('نعم، انقل الأسرة واحذف المصدر');
     }
 
+    private function actAsTransferReviewer(): \App\Models\User
+    {
+        (require database_path('migrations/2025_05_01_034534_create_permission_tables.php'))->up();
+        $user = \App\Models\User::create([
+            'name' => 'مراجع الطابور',
+            'email' => 'queue-reviewer@example.test',
+            'password' => bcrypt('test-only-password'),
+            'role' => 'admin',
+        ]);
+        $this->actingAs($user);
+        $user->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate('عرض قسم إدارة التسجيلات', 'web'));
+        $user->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate('تعديل سجل', 'web'));
+
+        return $user;
+    }
+
+    private function queuePlainTransfer(): \App\Models\MemberTransferRequest
+    {
+        $targetId = DB::table('data')->insertGetId([
+            'file_id_number' => 555, 'data_id_number' => '555555555', 'data_first_name' => 'المعيل الهدف',
+            'data_request_status' => 4,
+        ]);
+
+        return \App\Models\MemberTransferRequest::recordPending($targetId, 555, 111111111, 111, [
+            'first_name' => 'الاسم الأصلي', 'person_id' => '111111111',
+        ]);
+    }
+
+    public function test_transfer_screen_closes_a_pending_request_whose_member_left_the_source_file(): void
+    {
+        $this->createPromotionSchema();
+        $reviewer = $this->actAsTransferReviewer();
+        $transfer = $this->queuePlainTransfer();
+        DB::table('re_people')->where('person_id', '111111111')->delete();
+
+        $response = $this->get(route('admin.member-transfer-requests.index'));
+
+        $response->assertOk();
+        $response->assertSee('لا توجد طلبات في هذا الوضع');
+        $transfer->refresh();
+        $this->assertSame('failed', $transfer->status);
+        $this->assertStringContainsString('لم يعد الفرد ضمن ملف المصدر', $transfer->reason);
+        $this->assertSame($reviewer->id, $transfer->reviewed_by);
+        $this->assertNotNull($transfer->reviewed_at);
+    }
+
+    public function test_transfer_screen_closes_a_transfer_already_completed_manually_as_approved(): void
+    {
+        $this->createPromotionSchema();
+        $this->actAsTransferReviewer();
+        $transfer = $this->queuePlainTransfer();
+        DB::table('re_people')->where('person_id', '111111111')->update(['registration_id' => 555]);
+
+        $this->get(route('admin.member-transfer-requests.index'))->assertOk();
+
+        $transfer->refresh();
+        $this->assertSame('approved', $transfer->status);
+        $this->assertStringContainsString('الفرد مرتبط بملف الهدف', $transfer->reason);
+    }
+
+    public function test_transfer_screen_keeps_an_actionable_request_pending_and_drops_the_stale_note(): void
+    {
+        $this->createPromotionSchema();
+        $this->actAsTransferReviewer();
+        $transfer = $this->queuePlainTransfer();
+
+        $response = $this->get(route('admin.member-transfer-requests.index'));
+
+        $response->assertOk();
+        $response->assertSee('موافقة ونقل');
+        $response->assertDontSee('الفرد لم يعد في ملف المصدر');
+        $transfer->refresh();
+        $this->assertSame('pending', $transfer->status);
+        $this->assertNull($transfer->reviewed_at);
+    }
+
+    public function test_transfer_screen_leaves_requests_outside_pending_untouched(): void
+    {
+        $this->createPromotionSchema();
+        $this->actAsTransferReviewer();
+        $transfer = $this->queuePlainTransfer();
+        $transfer->update(['status' => 'cancelled', 'reason' => 'قرار إداري سابق']);
+        DB::table('re_people')->where('person_id', '111111111')->delete();
+
+        $this->get(route('admin.member-transfer-requests.index'))->assertOk();
+
+        $transfer->refresh();
+        $this->assertSame('cancelled', $transfer->status);
+        $this->assertSame('قرار إداري سابق', $transfer->reason);
+    }
+
+    public function test_transfer_screen_closes_guardian_as_member_request_after_source_file_is_deleted(): void
+    {
+        $this->createGuardianAsMemberFixture();
+        $transfer = $this->queueGuardianAsMember();
+        $this->actAsTransferReviewer();
+        DB::table('data')->where('file_id_number', 999)->delete();
+
+        $this->get(route('admin.member-transfer-requests.index'))->assertOk();
+
+        $transfer->refresh();
+        $this->assertSame('failed', $transfer->status);
+        $this->assertStringContainsString('لم يعد الفرد ضمن ملف المصدر', $transfer->reason);
+    }
+
+    public function test_transfer_screen_closes_promotion_once_the_member_has_a_guardian_file(): void
+    {
+        $this->createPromotionSchema();
+        $transfer = $this->queuePromotion();
+        $this->actAsTransferReviewer();
+        DB::table('re_people')->where('person_id', '111111111')->delete();
+        DB::table('data')->insert(['file_id_number' => 666, 'data_id_number' => '111111111', 'data_first_name' => 'معيل مستقل']);
+
+        $this->get(route('admin.member-transfer-requests.index'))->assertOk();
+
+        $transfer->refresh();
+        $this->assertSame('approved', $transfer->status);
+        $this->assertStringContainsString('أصبح لهذا الفرد ملف معيل مستقل', $transfer->reason);
+    }
+
     public function test_thank_you_page_explains_pending_guardian_as_member_requests(): void
     {
         $response = $this->get(route('user.thank.you.page', ['guardian_as_member' => 'pending']));
