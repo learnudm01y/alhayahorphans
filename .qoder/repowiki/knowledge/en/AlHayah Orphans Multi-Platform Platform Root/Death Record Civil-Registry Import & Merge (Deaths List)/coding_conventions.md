@@ -1,0 +1,5 @@
+- Model-level status/tokens are expressed as class constants plus a private `tokenSet()` that memoizes the lowercase + Arabic-normalized token lists, reused by normalization callers.
+- Filter keys are whitelisted through a dedicated `statusKey($key)` helper that falls back to `'all'` before being handed to an Eloquent scope (`scopeStatusKey`), keeping controller/data-table callsites free of raw strings.
+- Per-request heavy lookups (e.g. `persons` count) are cached in a PHP static variable at the end of the caller method so repeated reads stay O(1).
+- Configurable safety limits live in their own small config file accessed through `config('feature.*', default)` rather than inlined magic numbers.
+- Dangerous write paths expose a gating result object (e.g. `{pending, limit, blocked}` from `mergeGate()`) instead of performing the action directly, leaving policy decisions to the caller.

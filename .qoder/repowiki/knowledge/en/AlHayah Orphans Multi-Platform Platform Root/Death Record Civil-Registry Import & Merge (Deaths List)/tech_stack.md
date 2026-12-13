@@ -1,0 +1,1 @@
+Laravel Eloquent against a second MySQL connection named `civilregistry` (`$connection = 'civilregistry'`); PhpOffice PhpSpreadsheet for import/template download; Yajra DataTables for server-side listing; config-driven merge gates via `config('deaths_merge.*')`.

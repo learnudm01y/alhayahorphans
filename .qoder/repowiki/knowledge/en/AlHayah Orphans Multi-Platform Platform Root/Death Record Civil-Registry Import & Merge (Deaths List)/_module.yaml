@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: api_backend
-title: Orphans Management Backend API (Laravel Application Core)
+title: Death Record Civil-Registry Import & Merge (Deaths List)
 scope:
     - app/
     - config/
@@ -16,16 +16,16 @@ kk_module_id: 9b46ba2b-281f-46bc-8571-7b281bca56ae
 kk_cards:
     architecture_design:
         id: d13fd543-a499-4bbd-bc13-b61f359a779c
-        title: Orphans Management Backend API (Laravel Application Core)
+        title: Death Record Civil-Registry Import & Merge (Deaths List)
     coding_conventions:
         id: b911796b-96ee-4999-99d2-c79c0f417255
-        title: Orphans Management Backend API (Laravel Application Core)
+        title: Death Record Civil-Registry Import & Merge (Deaths List)
     overview:
         id: 21c297a7-198e-4ba0-9252-0d248163569d
-        title: Orphans Management Backend API (Laravel Application Core)
+        title: Death Record Civil-Registry Import & Merge (Deaths List)
     tech_stack:
         id: bbf3f312-664d-44cf-883a-d1373ff37061
-        title: Orphans Management Backend API (Laravel Application Core)
+        title: Death Record Civil-Registry Import & Merge (Deaths List)
     unique_setup_and_commands:
         id: 2de396c4-fb2e-480f-8eda-7118734969bd
-        title: Orphans Management Backend API (Laravel Application Core)
+        title: Death Record Civil-Registry Import & Merge (Deaths List)
