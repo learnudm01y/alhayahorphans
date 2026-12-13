@@ -1,0 +1,441 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\DeathRecord;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * دمج «قائمة الوفيات» مع جدول persons في السجل المدني.
+ *
+ * الموجود يُوسَم بعلامة وفاة، وغير الموجود يُنشَأ له سجل بالهوية والاسم المقسَّم
+ * وعلامة الوفاة نفسها. العمل يتم على مؤشّر (cursor) بـ deaths_list.id فيستأنف من
+ * حيث توقف بعد أي انقطاع، وهو قابل لإعادة التشغيل: الصفوف المعالَجة تخرج من pending.
+ */
+class DeathRegistryMergeService
+{
+    /** civil_matched = 1: مطابقة موجودة في persons فوُسِمَت بعلامة الوفاة */
+    public const MATCH_FLAGGED = 1;
+
+    /** civil_matched = 2: لم يكن لها سجل، فأُنشئ في persons بهذه الهوية */
+    public const MATCH_CREATED = 2;
+
+    /**
+     * خانات الاسم إلزامية في persons (NOT NULL)، فالناقص يُعلَّن نصاً بدل أن يُبتر
+     * التقسيم أو تُرفض الكتابة بصمت؛ والعلامة تظهر في تقرير ما قبل التنفيذ.
+     */
+    public const UNKNOWN_PART = 'غير معروف';
+
+    public const PROGRESS_KEY = 'deaths:merge:progress';
+
+    public const CURSOR_KEY = 'deaths:merge:cursor';
+
+    public const LOCK_KEY = 'deaths:merge:lock';
+
+    /**
+     * أدوات تسبق الاسم تُدمج مع الكلمة التالية في الخانة نفسها، لأن «عبد الله»
+     * اسم واحد وقسمته إلى «عبد» + «الله» تُفسد السجل المنشأ.
+     */
+    private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'بنت', 'بن', 'ابنة', 'أبو', 'أم', 'آل'];
+
+    private const CHUNK = 1000;
+
+    private const WRITE_BATCH = 200;
+
+    private const SAMPLES = 25;
+
+    private const PROGRESS_TTL = 3600;
+
+    public function pendingCount(): int
+    {
+        return DeathRecord::query()->statusKey('dead')->where('civil_matched', 0)->count();
+    }
+
+    public function flaggedCount(): int
+    {
+        return DeathRecord::query()->statusKey('dead')->where('civil_matched', self::MATCH_FLAGGED)->count();
+    }
+
+    public function createdCount(): int
+    {
+        return DeathRecord::query()->statusKey('dead')->where('civil_matched', self::MATCH_CREATED)->count();
+    }
+
+    public function progress(): array
+    {
+        return (array) Cache::get(self::PROGRESS_KEY, $this->blankProgress('idle') + $this->counters(0));
+    }
+
+    public function reset(): void
+    {
+        Cache::forget(self::CURSOR_KEY);
+        Cache::forget(self::PROGRESS_KEY);
+    }
+
+    public function acquireLock(): bool
+    {
+        return Cache::add(self::LOCK_KEY, 1, 1800);
+    }
+
+    /**
+     * قفل الدمج هو دليل العمل: يجدّده كل job بجولته ويطلقه عند الانتهاء،
+     * فمهلته (30 د) سقف بطيء لعامل ميت لا لتقدّم حيّ.
+     */
+    public function isRunning(): bool
+    {
+        return Cache::has(self::LOCK_KEY);
+    }
+
+    public function releaseLock(): void
+    {
+        Cache::forget(self::LOCK_KEY);
+    }
+
+    /**
+     * @param  int|null  $limit       أقصى عدد صفوف تُعالَج في هذه الجولة (مرحلة التجربة)
+     * @param  bool      $dryRun      حساب وتقرير بلا أي كتابة
+     * @param  int       $maxSeconds  صفر = بلا حد (سطر الأوامر)، وغير ذلك يترك العمل للاستئناف
+     * @return array{processed:int,flagged:int,created:int,invalid:int,cursor:int,finished:bool,phase:string,samples:array}
+     */
+    public function run(?int $limit = null, bool $dryRun = false, int $maxSeconds = 0): array
+    {
+        $startedAt = microtime(true);
+        $cursor = $dryRun ? 0 : (int) Cache::get(self::CURSOR_KEY, 0);
+
+        $stats = $this->blankProgress($dryRun ? 'dry-run' : 'running')
+            + $this->counters($cursor)
+            + ['pending' => $this->pendingCount(), 'samples' => []];
+
+        if (! $dryRun) {
+            $this->saveProgress($stats);
+        }
+
+        while (true) {
+            $take = self::CHUNK;
+
+            if ($limit !== null) {
+                $remainingRows = $limit - $stats['processed'];
+                if ($remainingRows <= 0) {
+                    $stats['phase'] = 'limit-reached';
+                    break;
+                }
+                $take = min($take, $remainingRows);
+            }
+
+            $rows = DeathRecord::query()
+                ->statusKey('dead')
+                ->where('civil_matched', 0)
+                ->where('id', '>', $cursor)
+                ->orderBy('id')
+                ->limit($take)
+                ->get(['id', 'identity_number', 'name']);
+
+            if ($rows->isEmpty()) {
+                $stats['finished'] = true;
+                $stats['phase'] = 'done';
+                break;
+            }
+
+            // المؤشّر يسبق الكتابة: صفٌ تفشل معالجته يُترك pending ولا يُعيد الدورة.
+            $cursor = (int) $rows->pluck('id')->max();
+            $stats['cursor'] = $cursor;
+            $stats['processed'] += $rows->count();
+
+            $this->applyBatch($rows, $stats, $dryRun);
+
+            if ($maxSeconds > 0 && (microtime(true) - $startedAt) >= $maxSeconds) {
+                $stats['phase'] = 'yielded';
+                break;
+            }
+
+            if (! $dryRun) {
+                $this->saveProgress($stats);
+            }
+        }
+
+        if (! $dryRun) {
+            $this->saveProgress($stats);
+            if ($stats['finished']) {
+                Cache::forget(self::CURSOR_KEY);
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * تقسيم الاسم العربي إلى خانات السجل المدني الأربعة.
+     *
+     * الخانات الثلاث الأولى إلزامية في persons، فما ينقص من الاسم يُملأ بالعلامة.
+     *
+     * @return array{CI_FIRST_ARB:string,CI_FATHER_ARB:string,CI_GRAND_FATHER_ARB:?string,CI_FAMILY_ARB:string}
+     */
+    public static function splitFullName(?string $name): array
+    {
+        $tokens = preg_split('/\s+/u', trim((string) $name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        $units = [];
+        for ($i = 0; $i < count($tokens); $i++) {
+            $token = $tokens[$i];
+            if (in_array($token, self::PARTICLES, true) && $i + 1 < count($tokens)) {
+                $units[] = $token.' '.$tokens[++$i];
+                continue;
+            }
+            $units[] = $token;
+        }
+
+        $first = $units[0] ?? self::UNKNOWN_PART;
+        $count = count($units);
+
+        if ($count === 0) {
+            return [
+                'CI_FIRST_ARB' => self::UNKNOWN_PART, 'CI_FATHER_ARB' => self::UNKNOWN_PART,
+                'CI_GRAND_FATHER_ARB' => null, 'CI_FAMILY_ARB' => self::UNKNOWN_PART,
+            ];
+        }
+
+        if ($count === 1) {
+            return [
+                'CI_FIRST_ARB' => $first, 'CI_FATHER_ARB' => self::UNKNOWN_PART,
+                'CI_GRAND_FATHER_ARB' => null, 'CI_FAMILY_ARB' => self::UNKNOWN_PART,
+            ];
+        }
+
+        if ($count === 2) {
+            // الكلمة الثانية أبٌ لا عائلة: هذا ترتيب الأسماء العراقية، وخانة الأب إلزامية.
+            return [
+                'CI_FIRST_ARB' => $first, 'CI_FATHER_ARB' => $units[1],
+                'CI_GRAND_FATHER_ARB' => null, 'CI_FAMILY_ARB' => self::UNKNOWN_PART,
+            ];
+        }
+
+        if ($count === 3) {
+            return [
+                'CI_FIRST_ARB' => $first, 'CI_FATHER_ARB' => $units[1],
+                'CI_GRAND_FATHER_ARB' => null, 'CI_FAMILY_ARB' => $units[2],
+            ];
+        }
+
+        return [
+            'CI_FIRST_ARB' => $first, 'CI_FATHER_ARB' => $units[1],
+            'CI_GRAND_FATHER_ARB' => $units[2],
+            'CI_FAMILY_ARB' => implode(' ', array_slice($units, 3)),
+        ];
+    }
+
+    /**
+     * دفعة واحدة: وسم جماعي للموجودين، وإنشاء لمن ليس له سجل.
+     *
+     * @param  \Illuminate\Support\Collection<int, DeathRecord>  $rows
+     * @param  array  $stats
+     */
+    private function applyBatch($rows, array &$stats, bool $dryRun): void
+    {
+        $rowIdsByIdentity = [];
+        $nameByIdentity = [];
+
+        foreach ($rows as $row) {
+            // الهوية عمود نصي: تُقارَن نصاً وإلا أُلغى استعمال المؤشر في deaths_list.
+            $identity = trim((string) $row->identity_number);
+
+            if ($identity === '' || ! preg_match('/^\d{1,20}$/', $identity)) {
+                $stats['invalid']++;
+                continue;
+            }
+
+            $rowIdsByIdentity[$identity][] = (int) $row->id;
+            if (! isset($nameByIdentity[$identity])) {
+                $nameByIdentity[$identity] = (string) $row->name;
+            }
+        }
+
+        if ($rowIdsByIdentity === []) {
+            return;
+        }
+
+        $identities = array_keys($rowIdsByIdentity);
+
+        $found = DB::connection('civilregistry')->table('persons')
+            ->whereIn('CI_ID_NUM', $identities)
+            ->pluck('CI_ID_NUM')
+            ->map(fn ($value) => (string) (int) trim((string) $value))
+            ->unique()
+            ->all();
+
+        $existing = array_fill_keys($found, true);
+
+        $flag = [];
+        $create = [];
+
+        foreach ($identities as $identity) {
+            if (isset($existing[$identity])) {
+                $flag[$identity] = $rowIdsByIdentity[$identity];
+            } else {
+                $create[$identity] = $rowIdsByIdentity[$identity];
+            }
+
+            if ($dryRun && count($stats['samples']) < self::SAMPLES) {
+                $stats['samples'][] = $this->sample($identity, $nameByIdentity[$identity], isset($existing[$identity]));
+            }
+        }
+
+        if ($flag !== []) {
+            $stats['flagged'] += $this->flagExisting($flag, $dryRun);
+        }
+
+        if ($create !== []) {
+            $stats['created'] += $this->createMissing($create, $nameByIdentity, $stats, $dryRun);
+        }
+    }
+
+    /**
+     * @param  array<string, array<int>>  $rowIdsByIdentity
+     */
+    private function flagExisting(array $rowIdsByIdentity, bool $dryRun): int
+    {
+        $deathRowIds = array_merge(...array_values($rowIdsByIdentity));
+
+        if ($dryRun) {
+            return count($deathRowIds);
+        }
+
+        $persons = array_map(fn (string $identity) => (int) $identity, array_keys($rowIdsByIdentity));
+
+        foreach (array_chunk($persons, self::WRITE_BATCH) as $chunk) {
+            DB::connection('civilregistry')->table('persons')
+                ->whereIn('CI_ID_NUM', $chunk)
+                ->where(fn ($query) => $query->whereNull('CI_DEAD_DT')->orWhere('CI_DEAD_DT', 0))
+                ->update(['CI_DEAD_DT' => 1, 'updated_at' => now()]);
+        }
+
+        $this->markRows($deathRowIds, self::MATCH_FLAGGED);
+
+        return count($deathRowIds);
+    }
+
+    /**
+     * @param  array<string, array<int>>  $rowIdsByIdentity
+     * @param  array<string, string>      $nameByIdentity
+     * @param  array  $stats
+     */
+    private function createMissing(array $rowIdsByIdentity, array $nameByIdentity, array &$stats, bool $dryRun): int
+    {
+        $created = 0;
+
+        foreach ($rowIdsByIdentity as $identity => $deathRowIds) {
+            $parts = self::splitFullName($nameByIdentity[$identity] ?? null);
+
+            if (in_array(self::UNKNOWN_PART, [$parts['CI_FATHER_ARB'], $parts['CI_FAMILY_ARB']], true)) {
+                $stats['placeholder']++;
+            }
+
+            if ($dryRun) {
+                $created++;
+                continue;
+            }
+
+            $payload = [
+                'CI_ID_NUM' => (int) $identity,
+                'CI_DEAD_DT' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ] + $parts;
+
+            try {
+                DB::connection('civilregistry')->table('persons')->insert($payload);
+                $this->markRows($deathRowIds, self::MATCH_CREATED);
+                $created++;
+            } catch (\Throwable $exception) {
+                // الازدحام على هوية واحدة: السجل صار موجوداً، فيُوسَم بدل أن يُنشَأ.
+                $alreadyExists = DB::connection('civilregistry')->table('persons')
+                    ->where('CI_ID_NUM', (int) $identity)->exists();
+
+                if (! $alreadyExists) {
+                    $stats['invalid']++;
+                    Log::warning('death merge insert failed', [
+                        'identity' => $identity,
+                        'reason'   => $exception->getMessage(),
+                    ]);
+                    continue;
+                }
+
+                DB::connection('civilregistry')->table('persons')
+                    ->where('CI_ID_NUM', (int) $identity)
+                    ->where(fn ($query) => $query->whereNull('CI_DEAD_DT')->orWhere('CI_DEAD_DT', 0))
+                    ->update(['CI_DEAD_DT' => 1, 'updated_at' => now()]);
+
+                $this->markRows($deathRowIds, self::MATCH_FLAGGED);
+                $stats['flagged'] += count($deathRowIds);
+            }
+        }
+
+        return $created;
+    }
+
+    /**
+     * عيّنة تُعرض قبل التنفيذ: الاسم الأصلي وأجزاءه الأين ستذهب.
+     *
+     * @return array<string, string|null>
+     */
+    private function sample(string $identity, string $name, bool $existed): array
+    {
+        $parts = self::splitFullName($name);
+
+        return [
+            'identity'  => $identity,
+            'name'      => $name,
+            'action'    => $existed ? 'وسم' : 'إنشاء',
+            'first'     => $parts['CI_FIRST_ARB'],
+            'father'    => $parts['CI_FATHER_ARB'],
+            'grand'     => $parts['CI_GRAND_FATHER_ARB'],
+            'family'    => $parts['CI_FAMILY_ARB'],
+        ];
+    }
+
+    /**
+     * إخراج الصفوف من pending دفعة واحدة؛ تُحدَّد الحالة لكل مجموعة على حده.
+     *
+     * @param  array<int>  $deathRowIds
+     */
+    private function markRows(array $deathRowIds, int $state): void
+    {
+        foreach (array_chunk(array_values(array_unique($deathRowIds)), self::WRITE_BATCH) as $chunk) {
+            DB::connection('civilregistry')->table('deaths_list')
+                ->whereIn('id', $chunk)
+                ->where('civil_matched', 0)
+                ->update(['civil_matched' => $state, 'updated_at' => now()]);
+        }
+    }
+
+    private function counters(int $cursor): array
+    {
+        return [
+            'processed'   => 0,
+            'flagged'     => 0,
+            'created'     => 0,
+            'placeholder' => 0,
+            'invalid'     => 0,
+            'cursor'      => $cursor,
+        ];
+    }
+
+    private function blankProgress(string $phase): array
+    {
+        return [
+            'phase'    => $phase,
+            'finished' => false,
+            'started'  => now()->toDateTimeString(),
+        ];
+    }
+
+    private function saveProgress(array $stats): void
+    {
+        unset($stats['samples']);
+        $stats['updated'] = now()->toDateTimeString();
+        $stats['remaining'] = max(0, ($stats['pending'] ?? 0) - $stats['processed']);
+        Cache::put(self::CURSOR_KEY, (int) $stats['cursor'], self::PROGRESS_TTL);
+        Cache::put(self::PROGRESS_KEY, $stats, self::PROGRESS_TTL);
+    }
+}

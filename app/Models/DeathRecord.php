@@ -55,8 +55,12 @@ class DeathRecord extends Model
         'imported_by',
     ];
 
+    /**
+     * عدد صحيح لا منطقي: 0 لم يُعالَج، 1 وُسمت مطابقته، 2 أُنشئ له سجل في persons.
+     * cast المنطقي كان يحوّل القيمة 2 إلى true فتُقرأ مطابقةً وقد كُتبت في السجل المدني.
+     */
     protected $casts = [
-        'civil_matched' => 'boolean',
+        'civil_matched' => 'integer',
     ];
 
     /**

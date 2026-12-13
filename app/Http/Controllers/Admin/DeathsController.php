@@ -4,13 +4,19 @@ namespace App\Http\Controllers\Admin;
 
 use App\DataTables\DeathsDataTable;
 use App\Http\Controllers\Controller;
+use App\Jobs\MergeDeathsIntoRegistryJob;
 use App\Models\DeathRecord;
+use App\Services\DeathRegistryMergeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class DeathsController extends Controller
 {
+    public function __construct(private DeathRegistryMergeService $merger)
+    {
+    }
+
     /** شاشة قائمة الوفيات */
     public function index(DeathsDataTable $dataTable, Request $request)
     {
@@ -30,9 +36,12 @@ class DeathsController extends Controller
             'counts'     => $counts,
             'total'      => DeathRecord::query()->statusKey($scoped)->count(),
             // عدّادات الدمج تخص المتوفين فقط — لأن الدمج لا يمسّ الأحياء ولا غير المحددين
-            'matched'    => DeathRecord::query()->statusKey('dead')->where('civil_matched', true)->count(),
-            'unmatched'  => DeathRecord::query()->statusKey('dead')->where('civil_matched', false)->count(),
+            'matched'    => $this->merger->flaggedCount(),
+            'created'    => $this->merger->createdCount(),
+            'unmatched'  => $this->merger->pendingCount(),
             'mergeGate'  => $this->mergeGate(),
+            'mergeRunning' => $this->merger->isRunning(),
+            'mergeProgress' => $this->merger->progress(),
         ]);
     }
 
@@ -109,8 +118,6 @@ class DeathsController extends Controller
         $updated = 0;
         $conflicts = 0;
         $duplicates = 0;
-        $merged = 0;
-        $notFound = 0;
         $errors = [];
         $unknownStatusValues = []; // قيم الحالة غير المفهومة (قيمة => عدد) ليقراها المشرف
         $processedFileStats = [];
@@ -258,14 +265,17 @@ class DeathsController extends Controller
             return back()->with('error', 'خطأ في معالجة الملفات: ' . $e->getMessage());
         }
 
-        // ===== الدمج التلقائي مع السجل المدني — يخضع لحدّ السلامة =====
+        // ===== الدمج مع السجل المدني — مهمة طابور تخضع لحدّ السلامة =====
         $gate = $this->mergeGate();
         $mergeSkipped = null;
+        $mergeStarted = false;
 
         if ($gate['blocked']) {
-            $mergeSkipped = "الدمج التلقائي متوقّف: {$gate['pending']} من سجلات الوفيات بانتظار الدمج، وهو أكثر من الحد الآمن ({$gate['limit']}). راجع الحالات في القائمة، ثم أكّد الدمج يدوياً إذا كانت صحيحة.";
+            $mergeSkipped = "الدمج متوقّف: {$gate['pending']} من سجلات الوفيات بانتظار الدمج، وهو أكثر من الحد الآمن ({$gate['limit']}). راجع الحالات في القائمة، ثم أكّد الدمج يدوياً إذا كانت صحيحة.";
+        } elseif ($this->startMerge()) {
+            $mergeStarted = true;
         } else {
-            [$merged, $notFound] = $this->mergeWithCivilRegistry();
+            $mergeSkipped = 'دمج الوفيات قيد التنفيذ الآن، فلم يبدأ دمج جديد. تابع العدّاد ثم أعد الرفع إن لزم.';
         }
 
         // بناء رسالة التقرير النهائي
@@ -276,11 +286,8 @@ class DeathsController extends Controller
         if ($updated > 0) {
             $parts[] = "تحديث حالة {$updated} سجل";
         }
-        if ($merged > 0) {
-            $parts[] = "دمج {$merged} مع السجل المدني";
-        }
-        if ($notFound > 0) {
-            $parts[] = "{$notFound} غير موجود في السجل المدني";
+        if ($mergeStarted) {
+            $parts[] = "بدأ دمج {$gate['pending']} سجل في الخلفية";
         }
         if ($conflicts > 0) {
             $parts[] = "{$conflicts} تعارض حالة أُبقيت فيه الحالة الأرفع";
@@ -301,7 +308,7 @@ class DeathsController extends Controller
             $parts[] = 'تخطي ' . count($errors) . ' صف بسبب أخطاء';
             \Illuminate\Support\Facades\Log::warning('أخطاء رفع قائمة الوفيات', $errors);
         }
-        if ($imported === 0 && $updated === 0 && $merged === 0 && empty($errors)) {
+        if ($imported === 0 && $updated === 0 && ! $mergeStarted && empty($errors)) {
             $parts[] = 'لم يتم العثور على بيانات صالحة في الملفات';
         }
         if ($mergeSkipped !== null) {
@@ -318,13 +325,13 @@ class DeathsController extends Controller
         }
 
         $result = [
-            'success' => $imported > 0 || $updated > 0 || $merged > 0,
+            'success' => $imported > 0 || $updated > 0 || $mergeStarted,
             'imported' => $imported,
             'updated' => $updated,
             'conflicts' => $conflicts,
-            'merged' => $merged,
+            'merge_started' => $mergeStarted,
+            'merge_pending' => $gate['pending'],
             'merge_skipped' => $mergeSkipped,
-            'not_found' => $notFound,
             'duplicates' => $duplicates,
             'unknown_status' => array_sum($unknownStatusValues),
             'message' => $message,
@@ -337,7 +344,7 @@ class DeathsController extends Controller
             return response()->json($result);
         }
 
-        if ($imported === 0 && $updated === 0 && $merged === 0 && empty($errors)) {
+        if ($imported === 0 && $updated === 0 && ! $mergeStarted && empty($errors)) {
             return back()->with('error', 'لم يتم العثور على بيانات في الملفات. تأكد من تطابق صف الرؤوس مع القالب.');
         }
 
@@ -345,8 +352,11 @@ class DeathsController extends Controller
     }
 
     /**
-     * إعادة الدمج: تطبيق الوفيات على أي سجلات أُضيفت لاحقاً في persons
+     * إعادة الدمج: تطبيق الوفيات على أي سجلات أُضيفت لاحقاً في persons، وإنشاء من لا سجل له.
      * الدفعة الكبيرة تتطلب تأكيداً صريحاً، فلا تكفي ضغطة زر واحدة لوسم السجل المدني كاملاً.
+     *
+     * العمل يُسلَّم إلى الطابور: الدمج السابق كان يبقى داخل الطلب حتى يقطعه الوسيط (524)
+     * بينما يستمر العامل في الكتابة بلاreport يعرفه المشرف.
      */
     public function merge(Request $request)
     {
@@ -357,14 +367,42 @@ class DeathsController extends Controller
                 ->with('error', "الدمج متوقّف: {$gate['pending']} من سجلات الوفيات بانتظار الدمج، والحد الآمن {$gate['limit']}. راجع الحالات في القائمة، ثم اضغط «تأكيد الدمج» إذا كانت صحيحة.");
         }
 
-        [$merged, $notFound] = $this->mergeWithCivilRegistry();
-
-        $message = "تم دمج {$merged} سجل مع السجل المدني";
-        if ($notFound > 0) {
-            $message .= "، و{$notFound} غير موجود في السجل المدني";
+        if (! $this->startMerge()) {
+            return redirect()->route('civil-registry.deaths.index')
+                ->with('error', 'دمج الوفيات قيد التنفيذ الآن. تابع العدّاد في الأسفل، ثم أعد المحاولة بعد انتهائه.');
         }
 
-        return redirect()->route('civil-registry.deaths.index')->with('success', $message);
+        return redirect()->route('civil-registry.deaths.index')
+            ->with('success', "بدأ الدمج في الخلفية: {$gate['pending']} سجل. الموجود في السجل المدني يُوسَم بعلامة وفاة، ومن لا سجل له يُنشَأ له سجل بالاسم المقسّم.");
+    }
+
+    /** عدّاد التقدّم — يُقرأ كل ثانيتين من الشاشة أثناء عمل الطابور */
+    public function mergeStatus()
+    {
+        $progress = $this->merger->progress();
+
+        return response()->json([
+            'running'  => $this->merger->isRunning(),
+            'pending'  => $this->merger->pendingCount(),
+            'flagged'  => $this->merger->flaggedCount(),
+            'created'  => $this->merger->createdCount(),
+            'progress' => array_diff_key($progress, ['samples' => 1]),
+        ]);
+    }
+
+    /**
+     * @return bool هل بدأ الدمج فعلاً (false = جولة أخرى تعمل الآن)
+     */
+    private function startMerge(): bool
+    {
+        if (! $this->merger->acquireLock()) {
+            return false;
+        }
+
+        $this->merger->reset();
+        MergeDeathsIntoRegistryJob::dispatch();
+
+        return true;
     }
 
     /**
@@ -375,65 +413,6 @@ class DeathsController extends Controller
         $death->delete();
 
         return redirect()->route('civil-registry.deaths.index')->with('success', 'تم حذف السجل');
-    }
-
-    /* ===================== الدمج مع السجل المدني ===================== */
-
-    /**
-     * يضع علامة متوفى (CI_DEAD_DT=1) على كل هوية في deaths_list موجودة في persons
-     *
-     * السجلات ذات الحالة «حي» أو «غير محدد» مستثناة: وسمها كان يحوّل الأحياء إلى
-     * متوفين في السجل المدني نفسه، وهي خطوة لا رجعة فيها من هذه الشاشة.
-     * @return array [$merged, $notFound]
-     */
-    private function mergeWithCivilRegistry(): array
-    {
-        $merged = 0;
-        $notFound = 0;
-
-        // كل الهويات غير المدموجة بعد
-        $pending = DeathRecord::query()
-            ->statusKey('dead')
-            ->where('civil_matched', false)
-            ->pluck('identity_number')
-            ->map(fn ($v) => trim((string) $v))
-            ->unique()
-            ->values();
-
-        if ($pending->isEmpty()) {
-            return [0, 0];
-        }
-
-        foreach ($pending->chunk(500) as $chunk) {
-            // جلب الهويات الموجودة فعلياً في persons
-            $found = DB::connection('civilregistry')->table('persons')
-                ->whereIn('CI_ID_NUM', $chunk->all())
-                ->pluck('CI_ID_NUM')
-                ->map(fn ($v) => trim((string) $v))
-                ->flip();
-
-            foreach ($chunk as $identity) {
-                if (isset($found[$identity])) {
-                    // وضع علامة الوفاة على السجل المطابق
-                    DB::connection('civilregistry')->table('persons')
-                        ->where('CI_ID_NUM', $identity)
-                        ->where(fn ($q) => $q->whereNull('CI_DEAD_DT')->orWhere('CI_DEAD_DT', 0))
-                        ->update(['CI_DEAD_DT' => 1]);
-
-                    DeathRecord::query()
-                        ->statusKey('dead')
-                        ->whereIn('identity_number', [$identity])
-                        ->where('civil_matched', false)
-                        ->update(['civil_matched' => true]);
-
-                    $merged++;
-                } else {
-                    $notFound++;
-                }
-            }
-        }
-
-        return [$merged, $notFound];
     }
 
     /* ===================== أدوات قراءة الملف ===================== */

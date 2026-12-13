@@ -742,6 +742,9 @@ Route::prefix('admin')->group(function () {
         Route::post('deaths/merge', [DeathsController::class, 'merge'])
             ->middleware('permission:عرض قسم إدارة السجل المدني|إضافة مواطن')
             ->name('civil-registry.deaths.merge');
+        Route::get('deaths/merge-status', [DeathsController::class, 'mergeStatus'])
+            ->middleware('permission:عرض قسم إدارة السجل المدني|السجل المدني الجديد')
+            ->name('civil-registry.deaths.merge-status');
         Route::delete('deaths/{death}', [DeathsController::class, 'destroy'])
             ->middleware('permission:عرض قسم إدارة السجل المدني|إضافة مواطن')
             ->name('civil-registry.deaths.destroy');

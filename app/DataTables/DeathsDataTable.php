@@ -3,6 +3,7 @@
 namespace App\DataTables;
 
 use App\Models\DeathRecord;
+use App\Services\DeathRegistryMergeService;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Yajra\DataTables\EloquentDataTable;
 use Yajra\DataTables\Services\DataTable;
@@ -12,11 +13,13 @@ class DeathsDataTable extends DataTable
     public function dataTable(QueryBuilder $query): EloquentDataTable
     {
         return (new EloquentDataTable($query))
-            ->editColumn('civil_matched', fn ($row) =>
-                $row->civil_matched
-                    ? '<span class="badge bg-success">مدموج</span>'
-                    : '<span class="badge bg-secondary">غير مدموج</span>'
-            )
+            ->editColumn('civil_matched', fn ($row) => match ((int) $row->civil_matched) {
+                // 1 مطابقة وُسِمَت، 2 سجل أُنشئ له في persons — لا يُقرأان واحداً:
+                // الثاني معنى لم يكن موجوداً قبل الدمج، وصاحبه يحتاج مراجعة بياناته.
+                DeathRegistryMergeService::MATCH_FLAGGED => '<span class="badge bg-success">مدموج</span>',
+                DeathRegistryMergeService::MATCH_CREATED => '<span class="badge bg-info">سُجِّل في السجل المدني</span>',
+                default => '<span class="badge bg-secondary">غير مدموج</span>',
+            })
             ->editColumn('status', function ($row) {
                 $badge = match ((string) $row->status) {
                     DeathRecord::STATUS_DEAD  => 'bg-danger',

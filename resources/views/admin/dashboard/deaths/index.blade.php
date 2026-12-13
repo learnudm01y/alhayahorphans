@@ -57,8 +57,9 @@
                             @endforeach
 
                             <span class="badge bg-primary me-1">في هذا العرض: {{ $total }}</span>
-                            <span class="badge bg-success me-1">متوفى مدموج: {{ $matched }}</span>
-                            <span class="badge bg-secondary me-1">متوفى بانتظار الدمج: {{ $unmatched }}</span>
+                            <span class="badge bg-success me-1">متوفى مدموج: <span id="deathsChipMatched">{{ $matched }}</span></span>
+                            <span class="badge bg-info me-1">سُجِّل في السجل المدني: <span id="deathsChipCreated">{{ $created }}</span></span>
+                            <span class="badge bg-secondary me-1">متوفى بانتظار الدمج: <span id="deathsChipPending">{{ $unmatched }}</span></span>
 
                             @if($mergeGate['blocked'])
                                 <span class="badge bg-dark">
@@ -75,6 +76,21 @@
                         @if(session('error'))
                             <div class="alert alert-danger">{{ session('error') }}</div>
                         @endif
+
+                        <!-- عدّاد تقدّم الدمج في الطابور -->
+                        <div id="deathsMergeProgress"
+                             class="alert alert-light border py-3 {{ $mergeRunning || (($mergeProgress['processed'] ?? 0) > 0) ? '' : 'd-none' }}">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <strong class="small">
+                                    <i class="bi bi-hdd-network me-1"></i> دمج الوفيات مع السجل المدني
+                                </strong>
+                                <span class="badge bg-secondary" id="deathsMergePhase">—</span>
+                            </div>
+                            <div class="progress mb-2" style="height: 8px;">
+                                <div class="progress-bar progress-bar-striped bg-danger" id="deathsMergeBar" style="width: 0%"></div>
+                            </div>
+                            <div class="small text-muted" id="deathsMergeCounters">—</div>
+                        </div>
 
                         {!! $dataTable->table(['class' => 'table table-bordered table-striped text-center align-middle w-100'], true) !!}
                     </div>
@@ -201,12 +217,83 @@
                 URL.revokeObjectURL(a.href);
             });
 
-            // تأكيد إعادة الدجم
+            // تأكيد الدمج: صار مهمة طابور، فلا تعليق للطلب ولا 524 في المنتصف
             $('#deathsMergeForm').on('submit', function (e) {
-                if (!confirm('سيتم تطبيق الوفيات على السجل المدني. هل تريد المتابعة؟')) {
+                $('#deathsMergeForm').data('buttonLabel', $(this).find('button[type=submit]').html());
+                var words = 'سيبدأ الدمج في الخلفية: الموجود في السجل المدني يُوسَم بعلامة وفاة، '
+                    + 'ومن لا سجل له يُنشَأ له سجل بالاسم المقسّم. هل تريد المتابعة؟';
+                if (!confirm(words)) {
                     e.preventDefault();
+                    return;
                 }
+                $(this).find('button[type=submit]').prop('disabled', true).text('جارٍ بدء الدمج…');
+                startMergePolling();
             });
+
+            /* ===== عدّاد تقدّم الدمج: يُقرأ من الطابور كل ثانيتين ===== */
+            var mergeTimer = null;
+            var mergePhases = {
+                'running': 'جارٍ الدمج',
+                'yielded': 'انتهت مهلة الجولة، تستأنف بعد لحظات',
+                'limit-reached': 'بلغ حدّ الصفوف المحدّد',
+                'done': 'اكتمل الدمج',
+                'idle': 'لا توجد جولة',
+                'dry-run': 'معاينة بلا كتابة'
+            };
+
+            function renderMergeProgress(data) {
+                var p = data.progress || {};
+                var processed = p.processed || 0;
+                var started = p.pending || 0;
+                var pct = started > 0 ? Math.min(100, Math.round((processed / started) * 100)) : (data.running ? 5 : 100);
+
+                $('#deathsMergeProgress').removeClass('d-none');
+                $('#deathsMergeBar').css('width', pct + '%')
+                    .toggleClass('progress-bar-animated', !!data.running)
+                    .toggleClass('bg-danger', !!data.running)
+                    .toggleClass('bg-success', !data.running);
+                $('#deathsMergePhase').text(data.running ? 'قيد التنفيذ' : (mergePhases[p.phase] || 'متوقّف'));
+                $('#deathsMergeCounters').text(
+                    'معالَج ' + processed + ' — موسومة ' + (p.flagged || 0) + ' — مُنشأة ' + (p.created || 0) +
+                    ' — خانة اسم ناقصة ' + (p.placeholder || 0) + ' — غير صالحة ' + (p.invalid || 0) +
+                    ' — بقي ' + (data.pending || 0) + (p.cursor ? ' — المؤشّر ' + p.cursor : '')
+                );
+                $('#deathsChipMatched').text(data.flagged || 0);
+                $('#deathsChipCreated').text(data.created || 0);
+                $('#deathsChipPending').text(data.pending || 0);
+            }
+
+            function pollMergeStatus() {
+                $.get(@json(route('civil-registry.deaths.merge-status')))
+                    .done(function (data) {
+                        renderMergeProgress(data);
+                        if (data.running || !mergeTimer) return;
+                        clearInterval(mergeTimer);
+                        mergeTimer = null;
+                        $('#deathsMergeForm').find('button[type=submit]').prop('disabled', false)
+                            .html($('#deathsMergeForm').data('buttonLabel') || 'إعادة الدمج مع السجل المدني');
+                        if (typeof $.fn.DataTable !== 'undefined' && $.fn.DataTable.isDataTable('#deaths-table')) {
+                            $('#deaths-table').DataTable().ajax.reload(null, false);
+                        }
+                    })
+                    .fail(function () { /* انقطاع شبكة عابر: تُعاد المحاولة في الدورة التالية */ });
+            }
+
+            function startMergePolling() {
+                if (mergeTimer) return;
+                pollMergeStatus();
+                mergeTimer = setInterval(pollMergeStatus, 2000);
+            }
+
+            @if($mergeRunning)
+            startMergePolling();
+            @elseif(($mergeProgress['processed'] ?? 0) > 0)
+            @php
+                // سطر واحد: @json متعدد الأسطر يبتُر الوسائط عند ترجمة Blade في هذا التطبيق
+                $mergeInitialState = ['running' => false, 'pending' => $unmatched, 'flagged' => $matched, 'created' => $created, 'progress' => $mergeProgress];
+            @endphp
+            renderMergeProgress(@json($mergeInitialState));
+            @endif
 
             // رفع عدة ملفات واحداً تلو الآخر
             $('#deathsImportForm').on('submit', function (e) {
@@ -215,8 +302,9 @@
                 if (!files.length) return;
 
                 var total = files.length;
-                var summary = { imported: 0, updated: 0, conflicts: 0, merged: 0, not_found: 0, duplicates: 0, errors: 0 };
+                var summary = { imported: 0, updated: 0, conflicts: 0, duplicates: 0, errors: 0 };
                 var mergeSkipped = '';
+                var mergeStarted = false;
                 var allErrors = [];
                 var token = $('meta[name="csrf-token"]').attr('content');
                 var url = @json(route('civil-registry.deaths.import'));
@@ -266,17 +354,16 @@
                     xhr.onload = function () {
                         var resp = null;
                         try { resp = JSON.parse(xhr.responseText); } catch (err) {}
-                        if (xhr.status >= 200 && xhr.status < 300 && resp && (resp.success || resp.imported > 0 || resp.merged > 0)) {
+                        if (xhr.status >= 200 && xhr.status < 300 && resp && (resp.success || resp.imported > 0 || resp.merge_started)) {
                             $bar.css('width', '100%').removeClass('bg-danger').addClass('bg-success');
-                            $status.text('تم: رفع ' + resp.imported + '، تحديث ' + (resp.updated || 0) + '، دمج ' + (resp.merged || 0) + '، مكرر ' + (resp.duplicates || 0))
+                            $status.text('تم: رفع ' + resp.imported + '، تحديث ' + (resp.updated || 0) + '، مكرر ' + (resp.duplicates || 0))
                                    .removeClass('text-muted text-primary text-danger').addClass('text-success');
                             summary.imported += resp.imported || 0;
                             summary.updated += resp.updated || 0;
                             summary.conflicts += resp.conflicts || 0;
-                            summary.merged += resp.merged || 0;
-                            summary.not_found += resp.not_found || 0;
                             summary.duplicates += resp.duplicates || 0;
                             summary.errors += resp.errors_count || 0;
+                            if (resp.merge_started) mergeStarted = true;
                             if (resp.merge_skipped) mergeSkipped = resp.merge_skipped;
                             if (resp.errors && resp.errors.length) allErrors = allErrors.concat(resp.errors);
                         } else {
@@ -308,11 +395,13 @@
                     var $sum = $('#deathsImportSummary').removeClass('alert-danger alert-success alert-warning').addClass(warnClass);
                     var html = '<strong>اكتمل الرفع:</strong> إجمالي مستورد ' + summary.imported +
                         '، مُحدَّث الحالة ' + summary.updated +
-                        '، دمج مع السجل المدني ' + summary.merged +
-                        '، غير موجود ' + summary.not_found +
                         '، تعارض حالة ' + summary.conflicts +
                         '، مكرر ' + summary.duplicates +
                         '، أخطاء ' + summary.errors + ' — من أصل ' + total + ' ملف.';
+                    if (mergeStarted) {
+                        html += '<hr class="my-2"><div class="small mb-0">بدأ دمج المتوفين في الخلفية؛ تابع العدّاد في الأسفل.</div>';
+                        startMergePolling();
+                    }
                     if (mergeSkipped) {
                         $sum.removeClass('alert-success').addClass('alert-warning');
                         html += '<hr class="my-2"><div class="small mb-0">' + $('<div>').text(mergeSkipped).html() + '</div>';
