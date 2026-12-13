@@ -44,8 +44,14 @@ class DeathRegistryMergeService
      */
     private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'ابنه', 'بن', 'بنت', 'ابو', 'ام', 'عز'];
 
-    /** «طفل/فلانة» في ملف الوفيات: الاسم بعد الشرطة هو اسم المتوفاة نفسه */
-    private const CHILD_MARKER = '/^\s*طفل(?:ة|ه)?\s*\/\s*/u';
+    /** «طفل/فلانة» و«طفلة2/فلانة»: الاسم بعد الشرطة هو اسم المتوفاة، والترويسة ليست اسماً */
+    private const CHILD_MARKER = '/^\s*طفل(?:ة|ه)?\s*\d*\s*\/\s*/u';
+
+    /**
+     * شرطة بسندٍ من مسافة: فاصل نسَبين («القدرة /الاسطل»). والشرطة بلا مسافة تبقى كما
+     * هي لأنها جزء من القيمة: «مجهول21/11/23» تاريخ لا اسم، و«44066768» نحو ذلك.
+     */
+    private const SPACED_SLASH = '/\s+\/\s*|\s*\/\s+/u';
 
     /** أداة التعريف تُكتب ملتصقة فيما بعدها دائماً */
     private const ARTICLE = 'ال';
@@ -185,9 +191,16 @@ class DeathRegistryMergeService
     public static function splitFullName(?string $name): array
     {
         // «طفل/رشا عاطف…»: الشرطة جزءٌ من ترويسة الملف لا من الاسم، فتُزال ويُبداً من الاسم.
-        $clean = str_replace('/', ' ', preg_replace(self::CHILD_MARKER, '', trim((string) $name), 1));
+        $clean = preg_replace(self::CHILD_MARKER, '', trim((string) $name), 1);
 
-        $tokens = preg_split('/\s+/u', trim($clean), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // ثم الشرطة التي تقف بين مسافتين تُجعَل فاصلاً؛ وما عداها يبقى داخل الكلمة.
+        $clean = preg_replace(self::SPACED_SLASH, ' ', (string) $clean);
+
+        // أرقام مفردة من أعمدة الملف («0»، «00») لا تدخل في اسم؛ تُحذف قبل التقسيم.
+        $tokens = array_values(array_filter(
+            preg_split('/\s+/u', trim((string) $clean), -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            fn (string $token) => ! preg_match('/^\d+$/u', $token)
+        ));
 
         $units = [];
         $last = count($tokens) - 1;

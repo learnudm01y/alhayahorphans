@@ -200,6 +200,19 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame('القدرة الاسطل',
             DeathRegistryMergeService::splitFullName('اسماء احمد محمد القدرة /الاسطل')['CI_FAMILY_ARB']);
 
+        // رقم بعد الترويسة لا يوقفها: «طفل2/ايمان …»
+        $this->assertSame('ايمان', DeathRegistryMergeService::splitFullName('طفل2/ايمان نبيل عبد الرازق ابو الجديان')['CI_FIRST_ARB']);
+        $this->assertSame('ابو الجديان', DeathRegistryMergeService::splitFullName('طفل2/ايمان نبيل عبد الرازق ابو الجديان')['CI_FAMILY_ARB']);
+
+        // شرطة بلا مسافتين حولها جزء من القيمة: تاريخ لا فاصل اسمين
+        $this->assertSame('مجهول21/11/23',
+            DeathRegistryMergeService::splitFullName('مجهول5 مجهول 00 مجهول21/11/23')['CI_FAMILY_ARB']);
+
+        // أرقام مفردة من أعمدة الملف لا تدخل في خانة الجدّ
+        $parts = DeathRegistryMergeService::splitFullName('طفل/اخلاص محمد 0 ابومحسن');
+        $this->assertSame('اخلاص', $parts['CI_FIRST_ARB']);
+        $this->assertSame('ابومحسن', $parts['CI_FAMILY_ARB']);
+
         // الاسم الخالي من الشرطة لا يتغيّر بما يُضاف عليها
         $this->assertSame('جبر', DeathRegistryMergeService::splitFullName('رشا عاطف حسين جبر')['CI_FAMILY_ARB']);
     }
