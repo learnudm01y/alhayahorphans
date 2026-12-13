@@ -220,7 +220,19 @@ class Kernel extends ConsoleKernel
      */
     private function redriveStuckDriveUploads(): void
     {
-        $stuck = \App\Models\GoogleDriveUpload::where('upload_status', 'uploading')
+        // pending أيضاً: فشل توزيع المهمة بعد حفظ صفحة التحديث يترك الصف بلا
+        // مهمة أصلاً، فلا يلتقطه شرط uploading وحده ويضيع مرفق درايڤ بصمت.
+        // التضييق بالمرفق الحقيقي: صفّات البوابة تحمل server_attachment_id، أما
+        // صفّات الموبايل القديمة فتبقى بلا مرفق (131 على الإنتاج من 2026-01 إلى
+        // 2026-07)، وإعادة قيادتها ترفع وسائط عمرها أشهر إلى درايڤ الأسر بلا صاحب.
+        // المقارنة بـ>0 تستبعد NULL أصلاً، فشرط uploading يبقى بعمومه السابق.
+        $stuck = \App\Models\GoogleDriveUpload::where(function ($query) {
+                $query->where('upload_status', 'uploading')
+                    ->orWhere(function ($pending) {
+                        $pending->where('upload_status', 'pending')
+                            ->where('server_attachment_id', '>', 0);
+                    });
+            })
             ->where('updated_at', '<', now()->subHours(2))
             ->where('retry_count', '<', 5)
             ->limit(25)
@@ -242,6 +254,19 @@ class Kernel extends ConsoleKernel
                     'updated_at' => now(),
                 ]);
                 continue;
+            }
+
+            // صف pending لم تبدأ مهمته: نستحوذ عليه ذرّياً قبل التوزيع حتى لا
+            // تتكرر المهمة لو تقاطعت دورتا كنس، ويتحدث updated_at فلا تلتقطه
+            // الدورة التالية وهو ما زال في انتظار عامل الطابور.
+            if ($record->upload_status === 'pending') {
+                $claimed = \App\Models\GoogleDriveUpload::where('id', $record->id)
+                    ->where('upload_status', 'pending')
+                    ->update(['upload_status' => 'uploading', 'updated_at' => now()]);
+
+                if (!$claimed) {
+                    continue;
+                }
             }
 
             $record->increment('retry_count');
