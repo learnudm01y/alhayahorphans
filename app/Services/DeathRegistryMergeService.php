@@ -37,8 +37,11 @@ class DeathRegistryMergeService
     /**
      * أدوات تسبق الاسم تُدمج مع الكلمة التالية في الخانة نفسها، لأن «عبد الله»
      * اسم واحد وقسمته إلى «عبد» + «الله» تُفسد السجل المنشأ.
+     *
+     * الصور هنا مطبَّعة (بلا همز) لأن المقارنة تتم بعد normalizeArabicText:
+     * «أبو» و«ابو» و«آل» و«ال» كلها ترد من الملف بصور مختلفة.
      */
-    private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'بنت', 'بن', 'ابنة', 'أبو', 'أم', 'آل'];
+    private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'ابنه', 'بن', 'بنت', 'ابو', 'ام', 'ال', 'عز'];
 
     private const CHUNK = 1000;
 
@@ -177,12 +180,31 @@ class DeathRegistryMergeService
         $tokens = preg_split('/\s+/u', trim((string) $name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         $units = [];
-        for ($i = 0; $i < count($tokens); $i++) {
+        $last = count($tokens) - 1;
+
+        for ($i = 0; $i <= $last; $i++) {
             $token = $tokens[$i];
-            if (in_array($token, self::PARTICLES, true) && $i + 1 < count($tokens)) {
-                $units[] = $token.' '.$tokens[++$i];
+
+            if ($i < $last && (mb_strlen($token) === 1 || self::isParticle($token))) {
+                $next = $tokens[++$i];
+
+                if (mb_strlen($token) === 1 && mb_substr($next, 0, 1) === $token) {
+                    // مضاعفة من قارئ الملفات: «م محمد» اسمها «محمد»، لا «ممحمد».
+                    $units[] = $next;
+                    continue;
+                }
+
+                // الأداة تُشارَك بمسافة («عبد الله» اسم واحد)، والقطعة ذات الحرف الواحد
+                // تُلحق بلا مسافة: «ا ررسف» خطأ إدخال في الملف واسمها أصلًا «اررسف».
+                $units[] = self::isParticle($token) ? $token.' '.$next : $token.$next;
                 continue;
             }
+
+            if ($units !== [] && $i === $last && mb_strlen($token) === 1) {
+                $units[count($units) - 1] .= $token;
+                continue;
+            }
+
             $units[] = $token;
         }
 
@@ -223,6 +245,12 @@ class DeathRegistryMergeService
             'CI_GRAND_FATHER_ARB' => $units[2],
             'CI_FAMILY_ARB' => implode(' ', array_slice($units, 3)),
         ];
+    }
+
+    /** أداة تركب مع ما بعدها؟ المقارنة بعد تطبيع الهمزات والتاء المربوطة */
+    private static function isParticle(string $token): bool
+    {
+        return in_array(mb_strtolower(normalizeArabicText($token), 'UTF-8'), self::PARTICLES, true);
     }
 
     /**

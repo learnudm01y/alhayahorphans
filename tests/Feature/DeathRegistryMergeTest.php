@@ -167,6 +167,23 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame('عبد الرحمن', $parts['CI_FATHER_ARB']);
         $this->assertSame('الجبوري', $parts['CI_FAMILY_ARB']);
         $this->assertNull($parts['CI_GRAND_FATHER_ARB']);
+
+        // الهمزة الزائدة والناقصة أداةٌ واحدة: «ابو» مثل «أبو»
+        $this->assertSame('ابو حطب', DeathRegistryMergeService::splitFullName('ساجدة محمد عمر ابو حطب')['CI_FAMILY_ARB']);
+        $this->assertSame('أبو بكر', DeathRegistryMergeService::splitFullName('خالد أبو بكر النعيمي')['CI_FATHER_ARB']);
+        $this->assertSame('عز الدين', DeathRegistryMergeService::splitFullName('عز الدين صهيب الحداد')['CI_FIRST_ARB']);
+    }
+
+    public function test_it_joins_fragments_split_by_source_file_typography(): void
+    {
+        // من أسماء الإنتاج فعلاً: حرف مفصول وسط الكلمة و«ال» منفصلة عن ما بعدها
+        $parts = DeathRegistryMergeService::splitFullName('ساميه ا ررسف عبد اللطيف ال يقاوي');
+        $this->assertSame('ساميه', $parts['CI_FIRST_ARB']);
+        $this->assertSame('اررسف', $parts['CI_FATHER_ARB'], 'الحرف المفصول بقي خانة مستقلة');
+        $this->assertSame('عبد اللطيف', $parts['CI_GRAND_FATHER_ARB']);
+        $this->assertSame('ال يقاوي', $parts['CI_FAMILY_ARB']);
+
+        $this->assertSame('محمد', DeathRegistryMergeService::splitFullName('علي م محمد الكعبي')['CI_FATHER_ARB']);
     }
 
     /* ===================== الدمج ===================== */
