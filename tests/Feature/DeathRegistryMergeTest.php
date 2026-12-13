@@ -12,7 +12,6 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use ReflectionMethod;
 use Tests\TestCase;
 
 /**
@@ -306,19 +305,57 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame(0, $this->stateOf($death));
     }
 
-    public function test_a_large_pending_batch_still_requires_explicit_confirmation(): void
+    public function test_the_merge_button_runs_the_job_and_the_status_endpoint_reports_it(): void
     {
-        config(['deaths_merge.auto_max_rows' => 3]);
+        $this->addPerson(1002003003);
+        $this->addDeath('1002003003', 'سالم ناصر العزاوي');
+        $death = $this->addDeath('5566778811', 'علي حسن محمد الكعبي');
 
-        for ($i = 0; $i < 4; $i++) {
-            $this->addDeath((string) (8000000000 + $i), 'علي حسن الكعبي');
-        }
+        $controller = app(DeathsController::class);
+        $request = \Illuminate\Http\Request::create('/admin/civil-registry/deaths/merge', 'POST', ['confirmed' => 1]);
 
-        $gate = (new ReflectionMethod(DeathsController::class, 'mergeGate'))
-            ->invoke(app(DeathsController::class));
+        $response = $controller->merge($request);
 
-        $this->assertTrue($gate['blocked']);
-        $this->assertSame(4, $gate['pending']);
-        $this->assertSame(3, $gate['limit']);
+        // queue.default = sync في هذا الاختبار: المهمة تُنفَّذ فور التوزيع، كما في الطابور حيّاً
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(0, $this->service->pendingCount());
+        $this->assertSame(1, $this->service->flaggedCount());
+        $this->assertSame(1, $this->service->createdCount());
+        $this->assertSame(DeathRegistryMergeService::MATCH_CREATED, $this->stateOf($death));
+        $this->assertNotNull($this->person(5566778811));
+        $this->assertFalse($this->service->isRunning(), 'القفل لم يُطلق بعد اكتمال الدمج');
+
+        $status = $controller->mergeStatus()->getData(true);
+        $this->assertFalse($status['running']);
+        $this->assertSame(0, $status['pending']);
+        $this->assertSame(1, $status['created']);
+        $this->assertSame('done', $status['progress']['phase']);
+    }
+
+    public function test_a_running_merge_is_not_dispatched_twice(): void
+    {
+        $this->addDeath('5566778822', 'علي حسن محمد الكعبي');
+        $this->service->acquireLock();
+
+        $response = app(DeathsController::class)
+            ->merge(\Illuminate\Http\Request::create('/admin/civil-registry/deaths/merge', 'POST', ['confirmed' => 1]));
+
+        $this->assertSame('error', $response->getSession()->get('error') === null ? 'none' : 'error');
+        $this->assertSame(1, $this->service->pendingCount());
+        $this->assertSame(0, $this->service->createdCount());
+    }
+
+    public function test_an_unconfirmed_large_batch_is_refused_before_anything_runs(): void
+    {
+        config(['deaths_merge.auto_max_rows' => 1]);
+        $this->addDeath('5566778833', 'علي حسن محمد الكعبي');
+        $this->addDeath('5566778844', 'سالم ناصر العزاوي');
+
+        $response = app(DeathsController::class)
+            ->merge(\Illuminate\Http\Request::create('/admin/civil-registry/deaths/merge', 'POST'));
+
+        $this->assertStringContainsString('الدمج متوقّف', (string) $response->getSession()->get('error'));
+        $this->assertSame(2, $this->service->pendingCount());
+        $this->assertNull($this->person(5566778833));
     }
 }
