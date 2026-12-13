@@ -104,21 +104,6 @@ Route::prefix('api/civil-registry')->group(function () {
     });
 });
 
-// Civil Registry CRUD Routes - مسارات إدارة السجل المدني
-Route::middleware(['auth', 'verified'])->group(function () {
-    Route::prefix('admin/civil-registry')->name('admin.civil-registry.')->group(function () {
-        Route::get('/', [App\Http\Controllers\Admin\CivilRegistryController::class, 'index'])->name('index');
-        Route::get('/create', [App\Http\Controllers\Admin\CivilRegistryController::class, 'create'])->name('create');
-        Route::post('/', [App\Http\Controllers\Admin\CivilRegistryController::class, 'store'])->name('store');
-        Route::get('/{id}', [App\Http\Controllers\Admin\CivilRegistryController::class, 'show'])->name('show');
-        Route::get('/{id}/edit', [App\Http\Controllers\Admin\CivilRegistryController::class, 'edit'])->name('edit');
-        Route::put('/{id}', [App\Http\Controllers\Admin\CivilRegistryController::class, 'update'])->name('update');
-        Route::delete('/{id}', [App\Http\Controllers\Admin\CivilRegistryController::class, 'destroy'])->name('destroy');
-        Route::get('/search', [App\Http\Controllers\Admin\CivilRegistryController::class, 'search'])->name('search');
-        Route::get('/stats', [App\Http\Controllers\Admin\CivilRegistryController::class, 'stats'])->name('stats');
-    });
-});
-
 // Public API routes for duplicate files (إداري فقط)
 Route::prefix('public-api/duplicate-files')->middleware(['auth', 'verified', 'rolebreeze:admin'])->group(function () {
     Route::get('paginated', [UnifiedFileManagementController::class, 'getDuplicateFilesPaginated'])->name('public.duplicate.files.paginated');

@@ -747,10 +747,10 @@ Route::prefix('admin')->group(function () {
             ->name('civil-registry.deaths.destroy');
 
         Route::post('/', [CivilRegistryController::class, 'store'])->name('civil-registry.store');
-        Route::get('/{id}', [CivilRegistryController::class, 'show'])->name('civil-registry.show');
-        Route::get('/{id}/edit', [CivilRegistryController::class, 'edit'])->name('civil-registry.edit');
-        Route::put('/{id}', [CivilRegistryController::class, 'update'])->name('civil-registry.update');
-        Route::delete('/{id}', [CivilRegistryController::class, 'destroy'])->name('civil-registry.destroy');
+        Route::get('/{id}', [CivilRegistryController::class, 'show'])->whereNumber('id')->name('civil-registry.show');
+        Route::get('/{id}/edit', [CivilRegistryController::class, 'edit'])->whereNumber('id')->name('civil-registry.edit');
+        Route::put('/{id}', [CivilRegistryController::class, 'update'])->whereNumber('id')->name('civil-registry.update');
+        Route::delete('/{id}', [CivilRegistryController::class, 'destroy'])->whereNumber('id')->name('civil-registry.destroy');
         Route::get('/search', [CivilRegistryController::class, 'search'])->name('civil-registry.search');
         Route::get('/stats', [CivilRegistryController::class, 'stats'])->name('civil-registry.stats');
         Route::get('/import-template', [CivilRegistryController::class, 'importTemplate'])->name('civil-registry.import-template');
