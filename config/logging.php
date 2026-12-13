@@ -73,6 +73,16 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // جولات دمج الوفيات: مستوى القناة debug ثابت، لأن LOG_LEVEL على الإنتاج
+        // تحذير فتُسقَط منها سطور العدّاد الطبيعية ولا يبقى دليلٌ على التنفيذ.
+        'deaths_merge' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/deaths_merge.log'),
+            'level' => 'debug',
+            'days' => 30,
+            'replace_placeholders' => true,
+        ],
+
         // نتائج فحص الوجوه في الصور الشخصية (فحص الخادم + تقارير المتصفح) — للتشخيص والقياس
         'face_check' => [
             'driver' => 'daily',

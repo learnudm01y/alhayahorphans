@@ -131,6 +131,13 @@ public class ChunkedUploadWorker extends Worker {
      */
     private final AtomicBoolean authRejected = new AtomicBoolean(false);
 
+    /** تقدّم البايتات المؤكدة عبر كل خيوط الجولة الحالية. */
+    private static final UploadProgressTracker PROGRESS_TRACKER = UploadProgressTracker.shared();
+
+    static UploadProgressTracker progressTracker() {
+        return PROGRESS_TRACKER;
+    }
+
     private boolean budgetExhausted() {
         return (System.currentTimeMillis() - runStartedAt) > RUN_BUDGET_MS;
     }
@@ -140,6 +147,8 @@ public class ChunkedUploadWorker extends Worker {
 
     private static final String PREFS_DEVICE = "upload_device_prefs";
     private static final String KEY_DEVICE_ID = "device_upload_id";
+    private static final String PREFS_TRANSFER = "upload_transfer_prefs";
+    private static final String KEY_ADAPTIVE_CHUNK_SIZE = "adaptive_chunk_size";
 
     private final OkHttpClient httpClient;
 
@@ -252,14 +261,50 @@ public class ChunkedUploadWorker extends Worker {
 
     /** حجم الجزء المناسب لحالة الشبكة الحالية. */
     private int pickChunkSize() {
+        int networkChunkSize;
         try {
             switch (NetworkQuality.classify(getApplicationContext())) {
-                case NetworkQuality.FAST: return CHUNK_SIZE_FAST;
-                case NetworkQuality.WEAK: return CHUNK_SIZE_WEAK;
-                default:                  return CHUNK_SIZE_DEFAULT;
+                case NetworkQuality.FAST: networkChunkSize = CHUNK_SIZE_FAST; break;
+                case NetworkQuality.WEAK: networkChunkSize = CHUNK_SIZE_WEAK; break;
+                default:                  networkChunkSize = CHUNK_SIZE_DEFAULT;
             }
         } catch (Throwable ignored) {
-            return CHUNK_SIZE_DEFAULT;
+            networkChunkSize = CHUNK_SIZE_DEFAULT;
+        }
+
+        int storedChunkSize = getApplicationContext()
+            .getSharedPreferences(PREFS_TRANSFER, Context.MODE_PRIVATE)
+            .getInt(KEY_ADAPTIVE_CHUNK_SIZE, 0);
+        return UploadTransferPolicy.initialChunkSize(networkChunkSize, storedChunkSize);
+    }
+
+    private synchronized void recordChunkTimeout(int currentChunkSize) {
+        SharedPreferences prefs = getApplicationContext()
+            .getSharedPreferences(PREFS_TRANSFER, Context.MODE_PRIVATE);
+        int storedChunkSize = prefs.getInt(KEY_ADAPTIVE_CHUNK_SIZE, 0);
+        int nextChunkSize = UploadTransferPolicy.afterTimeout(currentChunkSize);
+        if (storedChunkSize > 0) {
+            nextChunkSize = Math.min(nextChunkSize, storedChunkSize);
+        }
+        prefs.edit().putInt(KEY_ADAPTIVE_CHUNK_SIZE, nextChunkSize).apply();
+        Log.w(TAG, "timeout — الجزء التالي " + (nextChunkSize / 1024) + " KiB بدل "
+            + (currentChunkSize / 1024) + " KiB");
+    }
+
+    private synchronized void recordChunkSuccess(int currentChunkSize, int bytesRead, long elapsedMs) {
+        SharedPreferences prefs = getApplicationContext()
+            .getSharedPreferences(PREFS_TRANSFER, Context.MODE_PRIVATE);
+        int storedChunkSize = prefs.getInt(KEY_ADAPTIVE_CHUNK_SIZE, 0);
+        if (storedChunkSize > 0 && storedChunkSize < currentChunkSize) {
+            return;
+        }
+
+        int nextChunkSize = UploadTransferPolicy.afterSuccess(currentChunkSize, bytesRead, elapsedMs);
+        if (storedChunkSize != nextChunkSize) {
+            prefs.edit().putInt(KEY_ADAPTIVE_CHUNK_SIZE, nextChunkSize).apply();
+        }
+        if (nextChunkSize != currentChunkSize) {
+            Log.i(TAG, "سرعة رفع مقاسة جيدة — الجزء التالي " + (nextChunkSize / 1024) + " KiB");
         }
     }
 
@@ -273,6 +318,19 @@ public class ChunkedUploadWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        if (!UploadRunGate.tryAcquire()) {
+            Log.i(TAG, "جولة رفع أخرى نشطة — إنهاء الطلب المكرر بلا تشغيل عمال إضافيين");
+            return Result.success();
+        }
+
+        try {
+            return doUploadWork();
+        } finally {
+            UploadRunGate.release();
+        }
+    }
+
+    private Result doUploadWork() {
         runStartedAt = System.currentTimeMillis();
         authRejected.set(false);
         Log.i(TAG, "بدء عامل الرفع المُجزَّأ");
@@ -506,15 +564,9 @@ public class ChunkedUploadWorker extends Worker {
                 });
             }
             try {
-                // ⚠️ timeout 5 دقائق: بدونه يعلق العامل إلى الأبد إن تشبّث
-                // اتصال شبكة ميّت، فيقتل WorkManager المهمة بالكامل ولا يعيدها
-                // إلا بعد 15 دقيقة (الperiodic sweep). بهذا ينتهي بسرعة ويُعيد
-                // الجدولة تلقائياً عبر Result.retry().
-                boolean finished = latch.await(5, TimeUnit.MINUTES);
-                if (!finished) {
-                    Log.w(TAG, "⚠️ انتهت مهلة انتظار العمال — إيقاف العمال المتبقية");
-                    stopped.set(true);
-                }
+                // مهل OkHttp وميزانية الجولة تحدّان الانتظار فعلياً. قطع العمال
+                // بعد خمس دقائق كان يلغي أجزاء سليمة على الوصلات البطيئة.
+                latch.await();
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             executor.shutdownNow();
             if (authRejected.get()) {
@@ -676,6 +728,7 @@ public class ChunkedUploadWorker extends Worker {
             String statusUrl = baseUrl + "/api/mobile/v4/upload-status/" + uploadId;
 
             java.util.Set<Integer> receivedChunks = fetchReceivedChunks(statusUrl, token);
+            PROGRESS_TRACKER.synchronizeReceived(item.id, fileSize, chunkSize, receivedChunks);
 
             try (InputStream fileStream = openStream(uri)) {
                 if (fileStream == null) {
@@ -717,7 +770,8 @@ public class ChunkedUploadWorker extends Worker {
                     boolean isLast = (chunkIndex == totalChunks - 1);
                     boolean chunkSuccess = uploadChunkWithRetry(
                         chunkUrl, token, uploadId, chunkIndex, totalChunks,
-                        fileName, fileType, sponsorshipId, buffer, bytesRead, isLast, dbHelper, item.id
+                        fileName, fileType, sponsorshipId, buffer, bytesRead, isLast,
+                        dbHelper, item.id
                     );
 
                     if (!chunkSuccess) {
@@ -831,7 +885,14 @@ public class ChunkedUploadWorker extends Worker {
                 fileName, fileType, sponsorshipId, buffer, bytesRead, isLast);
 
             if (result == ChunkResult.OK) {
+                PROGRESS_TRACKER.recordAcknowledged(itemId, chunkIndex, bytesRead);
                 return true;
+            }
+
+            if (result == ChunkResult.TIMEOUT) {
+                Log.w(TAG, "timeout في الجزء " + chunkIndex
+                    + " — إيقاف هذه الجولة ليُستأنف الملف بجزء أصغر");
+                return false;
             }
 
             // خطأ دائم (٤٢٢…): لا فائدة من التكرار في هذه الجولة.
@@ -864,11 +925,12 @@ public class ChunkedUploadWorker extends Worker {
         return false;
     }
 
-    private enum ChunkResult { OK, TRANSIENT, PERMANENT, AUTH }
+    private enum ChunkResult { OK, TRANSIENT, TIMEOUT, PERMANENT, AUTH }
 
     private ChunkResult uploadChunkData(String urlString, String token, String uploadId, int chunkIndex,
                                         int totalChunks, String fileName, String fileType,
                                         long sponsorshipId, byte[] buffer, int bytesRead, boolean isLast) {
+        long startedAt = System.nanoTime();
         try {
             RequestBody body = RequestBody.create(
                 buffer, MediaType.parse("application/octet-stream"), 0, bytesRead);
@@ -906,6 +968,9 @@ public class ChunkedUploadWorker extends Worker {
                 } catch (Exception ignored) {}
 
                 if (code < 400) {
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+                    recordChunkSuccess(buffer.length, bytesRead, elapsedMs);
+
                     // الجزء الأخير قد يؤكد الاكتمال مباشرة (تم رفعه مسبقاً / uploaded_to_drive)
                     if (isLast && responseBody != null && !responseBody.isEmpty()) {
                         try {
@@ -946,7 +1011,14 @@ public class ChunkedUploadWorker extends Worker {
                 return ChunkResult.PERMANENT;
             }
         } catch (Exception e) {
-            // كل استثناءات الشبكة عابرة بطبيعتها.
+            if (e instanceof java.net.SocketTimeoutException
+                || (e instanceof java.io.InterruptedIOException && "timeout".equalsIgnoreCase(e.getMessage()))) {
+                recordChunkTimeout(buffer.length);
+                Log.w(TAG, "timeout في الجزء " + chunkIndex + ": " + e.getMessage());
+                return ChunkResult.TIMEOUT;
+            }
+
+            // كل استثناءات الشبكة الأخرى عابرة بطبيعتها.
             Log.w(TAG, "استثناء شبكة في الجزء " + chunkIndex + ": " + e.getMessage());
             return ChunkResult.TRANSIENT;
         }

@@ -1,1 +1,1 @@
-Laravel feature modeling the civil-registry death list, importing Excel statuses into three-state records and gating a one-way merge with the persons table behind configurable safety limits.
+Laravel feature importing civil-registry death Excel listings into a three-state record table and merging them asynchronously against the persons table behind configurable safety limits.

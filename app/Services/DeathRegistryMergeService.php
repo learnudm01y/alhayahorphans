@@ -39,9 +39,16 @@ class DeathRegistryMergeService
      * اسم واحد وقسمته إلى «عبد» + «الله» تُفسد السجل المنشأ.
      *
      * الصور هنا مطبَّعة (بلا همز) لأن المقارنة تتم بعد normalizeArabicText:
-     * «أبو» و«ابو» و«آل» و«ال» كلها ترد من الملف بصور مختلفة.
+     * «أبو» و«ابو» و«آل» ترد من الملف بصور مختلفة. «ال» ليست هنا لأنها تُلحق
+     * بلا فاصل (القاعدة أدناه)، لا بمسافة كما في «عبد».
      */
-    private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'ابنه', 'بن', 'بنت', 'ابو', 'ام', 'ال', 'عز'];
+    private const PARTICLES = ['عبد', 'عبيد', 'ابن', 'ابنه', 'بن', 'بنت', 'ابو', 'ام', 'عز'];
+
+    /** «طفل/فلانة» في ملف الوفيات: الاسم بعد الشرطة هو اسم المتوفاة نفسه */
+    private const CHILD_MARKER = '/^\s*طفل(?:ة|ه)?\s*\/\s*/u';
+
+    /** أداة التعريف تُكتب ملتصقة فيما بعدها دائماً */
+    private const ARTICLE = 'ال';
 
     private const CHUNK = 1000;
 
@@ -177,7 +184,10 @@ class DeathRegistryMergeService
      */
     public static function splitFullName(?string $name): array
     {
-        $tokens = preg_split('/\s+/u', trim((string) $name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // «طفل/رشا عاطف…»: الشرطة جزءٌ من ترويسة الملف لا من الاسم، فتُزال ويُبداً من الاسم.
+        $clean = str_replace('/', ' ', preg_replace(self::CHILD_MARKER, '', trim((string) $name), 1));
+
+        $tokens = preg_split('/\s+/u', trim($clean), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         $units = [];
         $last = count($tokens) - 1;
@@ -185,7 +195,7 @@ class DeathRegistryMergeService
         for ($i = 0; $i <= $last; $i++) {
             $token = $tokens[$i];
 
-            if ($i < $last && (mb_strlen($token) === 1 || self::isParticle($token))) {
+            if ($i < $last && (mb_strlen($token) === 1 || self::isParticle($token) || self::isArticle($token))) {
                 $next = $tokens[++$i];
 
                 if (mb_strlen($token) === 1 && mb_substr($next, 0, 1) === $token) {
@@ -195,7 +205,7 @@ class DeathRegistryMergeService
                 }
 
                 // الأداة تُشارَك بمسافة («عبد الله» اسم واحد)، والقطعة ذات الحرف الواحد
-                // تُلحق بلا مسافة: «ا ررسف» خطأ إدخال في الملف واسمها أصلًا «اررسف».
+                // و«ال» يُلحقان بلا مسافة: «ا ررسف» خطأ إدخال في الملف واسمها أصلًا «اررسف».
                 $units[] = self::isParticle($token) ? $token.' '.$next : $token.$next;
                 continue;
             }
@@ -251,6 +261,12 @@ class DeathRegistryMergeService
     private static function isParticle(string $token): bool
     {
         return in_array(mb_strtolower(normalizeArabicText($token), 'UTF-8'), self::PARTICLES, true);
+    }
+
+    /** «ال» وحدها قطعة في الملف = أداة تعريف ناقصة، تُكتب ملتصقة بما بعدها */
+    private static function isArticle(string $token): bool
+    {
+        return mb_strtolower(normalizeArabicText($token), 'UTF-8') === self::ARTICLE;
     }
 
     /**
@@ -400,6 +416,103 @@ class DeathRegistryMergeService
         }
 
         return $created;
+    }
+
+    /**
+     * إعادة تقسيم الأسماء التي أنشأها الدمج، بعد تحسين القاعدة.
+     *
+     * يمسّ من أُنشئ له سجل فقط (civil_matched = 2): أما من وُسِم فاسمه وأبوه وجدّه
+     * من السجل المدني نفسه، وملف الوفيات لا حقّ له في تعديلها.
+     *
+     * Lookup لكل هوية على حده لا join بين العمودين: identity_number نصّ و CI_ID_NUM رقم،
+     * والمقارنة بينهما تُبطل الفهرس الفريد فتُ scanned الجدول كلّه لكل صفّ.
+     *
+     * @return array{checked: int, changed: int, missing: int, samples: array, finished: bool}
+     */
+    public function resplit(?int $limit = null, bool $dryRun = false): array
+    {
+        $stats = ['checked' => 0, 'changed' => 0, 'missing' => 0, 'samples' => [], 'finished' => false];
+        $cursor = 0;
+        $seen = [];
+
+        while (true) {
+            $take = self::CHUNK;
+
+            if ($limit !== null) {
+                $remaining = $limit - $stats['checked'];
+
+                if ($remaining <= 0) {
+                    return $stats + ['finished' => false];
+                }
+
+                $take = min($take, $remaining);
+            }
+
+            $rows = DB::connection('civilregistry')->table('deaths_list')
+                ->select(['id', 'identity_number', 'name'])
+                ->where('civil_matched', self::MATCH_CREATED)
+                ->where('id', '>', $cursor)
+                ->orderBy('id')
+                ->limit($take)
+                ->get();
+
+            if ($rows->isEmpty()) {
+                $stats['finished'] = true;
+                break;
+            }
+
+            $cursor = (int) $rows->pluck('id')->max();
+
+            foreach ($rows as $row) {
+                $identity = trim((string) $row->identity_number);
+
+                if ($identity === '' || ! preg_match('/^\d{1,20}$/', $identity) || isset($seen[$identity])) {
+                    continue;
+                }
+
+                $seen[$identity] = true;
+                $stats['checked']++;
+
+                $person = DB::connection('civilregistry')->table('persons')
+                    ->select(['ID', 'CI_FIRST_ARB', 'CI_FATHER_ARB', 'CI_GRAND_FATHER_ARB', 'CI_FAMILY_ARB'])
+                    ->where('CI_ID_NUM', (int) $identity)
+                    ->first();
+
+                if (! $person) {
+                    $stats['missing']++;
+                    continue;
+                }
+
+                $parts = self::splitFullName((string) $row->name);
+                $current = [
+                    'CI_FIRST_ARB' => (string) $person->CI_FIRST_ARB,
+                    'CI_FATHER_ARB' => (string) $person->CI_FATHER_ARB,
+                    'CI_GRAND_FATHER_ARB' => $person->CI_GRAND_FATHER_ARB === null ? null : (string) $person->CI_GRAND_FATHER_ARB,
+                    'CI_FAMILY_ARB' => (string) $person->CI_FAMILY_ARB,
+                ];
+
+                if ($current === $parts) {
+                    continue;
+                }
+
+                if (count($stats['samples']) < self::SAMPLES) {
+                    $stats['samples'][] = ['identity' => $identity, 'name' => (string) $row->name, 'before' => $current, 'after' => $parts];
+                }
+
+                if ($dryRun) {
+                    $stats['changed']++;
+                    continue;
+                }
+
+                DB::connection('civilregistry')->table('persons')
+                    ->where('ID', (int) $person->ID)
+                    ->update($parts + ['updated_at' => now()]);
+
+                $stats['changed']++;
+            }
+        }
+
+        return $stats;
     }
 
     /**

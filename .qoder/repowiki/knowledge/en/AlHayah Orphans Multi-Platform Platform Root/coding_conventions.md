@@ -1,4 +1,6 @@
 - PHP namespaces follow PSR-4 under `App\` and `Database\Factories\`, `Database\Seeders\`, registered in root `composer.json`.
-- Frontend assets are authored in `resources/{css,js}` and emitted through the root Vite config rather than per-package builds.
-- Native client wrappers (`android_clients/*`, `desktop_app/*`) target the same Laravel API contract published under the single `composer.json` application.
-- Application-level configuration live in `config/*.php` and is surfaced to PHP code via `env()` defaults (e.g. `config/deaths_merge.php`), keeping thresholds central and overridable per environment.
+    Frontend assets are authored in `resources/{css,js}` and emitted through the root Vite config rather than per-package builds.
+    Native client wrappers (`android_clients/*`, `desktop_app/*`) target the same Laravel API contract published under the single `composer.json` application.
+    Application-level configuration lives in `config/*.php` and is surfaced to PHP code via `env()` defaults (e.g. `config/deaths_merge.php`), keeping thresholds central and overridable per environment.
+    Long-running cross-boundary work (document enhancement, death-list merge) is expressed as an `Illuminate\Queue` job plus a dedicated `app/Services/*Service` class exposed to both the HTTP controller and the Artisan command, keyed by Cache-based progress/cursor/lock constants.
+    Arabic name tokenization going into registry tables is centralized in `DeathRegistryMergeService::splitFullName` with a normalized `isParticle()` prefix helper and `normalizeArabicText` post-processing, so duplicate children share one canonical decomposition algorithm.

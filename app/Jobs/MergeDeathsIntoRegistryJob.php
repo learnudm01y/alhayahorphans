@@ -45,7 +45,8 @@ class MergeDeathsIntoRegistryJob implements ShouldQueue
             throw $exception;
         }
 
-        Log::info('دمج الوفيات: نهاية جولة', array_diff_key($stats, ['samples' => 1]));
+        // قناة خاصّة: الإنتاج يرفع LOG_LEVEL إلى warning فتختفي سطور العدّاد من laravel.log.
+        Log::channel('deaths_merge')->info('نهاية جولة', array_diff_key($stats, ['samples' => 1]));
 
         if (($stats['phase'] ?? '') !== 'yielded') {
             $service->releaseLock();

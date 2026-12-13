@@ -180,9 +180,28 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame('ساميه', $parts['CI_FIRST_ARB']);
         $this->assertSame('اررسف', $parts['CI_FATHER_ARB'], 'الحرف المفصول بقي خانة مستقلة');
         $this->assertSame('عبد اللطيف', $parts['CI_GRAND_FATHER_ARB']);
-        $this->assertSame('ال يقاوي', $parts['CI_FAMILY_ARB']);
+        $this->assertSame('اليقاوي', $parts['CI_FAMILY_ARB'], 'أداة التعريف تُكتب ملتصقة، لا «ال يقاوي»');
 
         $this->assertSame('محمد', DeathRegistryMergeService::splitFullName('علي م محمد الكعبي')['CI_FATHER_ARB']);
+    }
+
+    public function test_it_drops_the_child_marker_and_keeps_slash_as_a_separator(): void
+    {
+        // «طفل/رشا عاطف حسين جبر» في ملف الوفيات: رشا هي المتوفاة، والترويسة ليست اسماً
+        $this->assertSame([
+            'CI_FIRST_ARB' => 'رشا', 'CI_FATHER_ARB' => 'عاطف',
+            'CI_GRAND_FATHER_ARB' => 'حسين', 'CI_FAMILY_ARB' => 'جبر',
+        ], DeathRegistryMergeService::splitFullName('طفل/رشا عاطف حسين جبر'));
+
+        $this->assertSame('ميساء', DeathRegistryMergeService::splitFullName('طفلة / ميساء محمود محمد ابو الريش')['CI_FIRST_ARB']);
+        $this->assertSame('سها', DeathRegistryMergeService::splitFullName('طفلة/سها وائل فارس السموني')['CI_FIRST_ARB']);
+
+        // شرطة بين نسَبين: فاصل لا حرف من الكلمة
+        $this->assertSame('القدرة الاسطل',
+            DeathRegistryMergeService::splitFullName('اسماء احمد محمد القدرة /الاسطل')['CI_FAMILY_ARB']);
+
+        // الاسم الخالي من الشرطة لا يتغيّر بما يُضاف عليها
+        $this->assertSame('جبر', DeathRegistryMergeService::splitFullName('رشا عاطف حسين جبر')['CI_FAMILY_ARB']);
     }
 
     /* ===================== الدمج ===================== */
@@ -357,5 +376,81 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertStringContainsString('الدمج متوقّف', (string) $response->getSession()->get('error'));
         $this->assertSame(2, $this->service->pendingCount());
         $this->assertNull($this->person(5566778833));
+    }
+
+    /* ===================== إعادة التقسيم ===================== */
+
+    private function addDeathAsCreated(string $identity, string $name): void
+    {
+        $this->addDeath($identity, $name);
+        DB::connection('civilregistry')->table('deaths_list')
+            ->where('identity_number', $identity)->update(['civil_matched' => DeathRegistryMergeService::MATCH_CREATED]);
+    }
+
+    private function addPersonWithSlots(int $identity, array $slots): void
+    {
+        DB::connection('civilregistry')->table('persons')->insert($slots + [
+            'CI_ID_NUM' => $identity, 'CI_DEAD_DT' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_resplit_rewrites_only_the_names_of_created_records(): void
+    {
+        // صفٌّ أُنشئ بالقاعدة القديمة: حرف مفصول في خانة الأب
+        $this->addDeathAsCreated('6600112233', 'محمد ع يل محمد قاضي');
+        $this->addPersonWithSlots(6600112233, [
+            'CI_FIRST_ARB' => 'محمد', 'CI_FATHER_ARB' => 'ع',
+            'CI_GRAND_FATHER_ARB' => 'يل', 'CI_FAMILY_ARB' => 'محمد قاضي',
+        ]);
+
+        $preview = $this->service->resplit(null, true);
+        $this->assertSame(1, $preview['changed']);
+        $this->assertSame('ع', $this->person(6600112233)->CI_FATHER_ARB, 'المعاينة كتبت في السجل المدني');
+
+        $applied = $this->service->resplit();
+        $this->assertSame(1, $applied['checked']);
+        $this->assertSame(1, $applied['changed']);
+        $this->assertSame(0, $applied['missing']);
+        $this->assertTrue($applied['finished']);
+
+        $person = $this->person(6600112233);
+        $this->assertSame('محمد', $person->CI_FIRST_ARB);
+        $this->assertSame('عيل', $person->CI_FATHER_ARB);
+        $this->assertSame('محمد', $person->CI_GRAND_FATHER_ARB);
+        $this->assertSame('قاضي', $person->CI_FAMILY_ARB);
+        $this->assertSame(DeathRegistryMergeService::MATCH_CREATED, $this->stateOf(
+            (int) DB::connection('civilregistry')->table('deaths_list')->where('identity_number', '6600112233')->value('id')));
+
+        $this->assertSame(0, $this->service->resplit()['changed'], 'إعادة التقسيم ليست محفوظة: غيّرت مرة أخرى');
+    }
+
+    public function test_resplit_leaves_flagged_registry_names_untouched(): void
+    {
+        // من وُسِم فاسمه من السجل المدني نفسه: ملف الوفيات لا حقّ له في تعديله
+        $this->addPersonWithSlots(6600112244, [
+            'CI_FIRST_ARB' => 'سالم', 'CI_FATHER_ARB' => 'ناصر',
+            'CI_GRAND_FATHER_ARB' => null, 'CI_FAMILY_ARB' => 'العزاوي',
+        ]);
+        $death = $this->addDeath('6600112244', 'سالم ناصر العزاوي');
+        DB::connection('civilregistry')->table('deaths_list')->where('id', $death)
+            ->update(['civil_matched' => DeathRegistryMergeService::MATCH_FLAGGED]);
+
+        $stats = $this->service->resplit();
+
+        $this->assertSame(0, $stats['checked']);
+        $this->assertSame(0, $stats['changed']);
+        $this->assertSame('العزاوي', $this->person(6600112244)->CI_FAMILY_ARB);
+    }
+
+    public function test_resplit_reports_a_created_row_whose_person_row_vanished(): void
+    {
+        $this->addDeathAsCreated('6600112255', 'علي حسن الكعبي');
+
+        $stats = $this->service->resplit();
+
+        $this->assertSame(1, $stats['checked']);
+        $this->assertSame(1, $stats['missing']);
+        $this->assertSame(0, $stats['changed']);
+        $this->assertNull($this->person(6600112255));
     }
 }
