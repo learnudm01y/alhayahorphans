@@ -49,7 +49,7 @@ class DeathRegistryMergeService
 
     /**
      * شرطة بسندٍ من مسافة: فاصل نسَبين («القدرة /الاسطل»). والشرطة بلا مسافة تبقى كما
-     * هي لأنها جزء من القيمة: «مجهول21/11/23» تاريخ لا اسم، و«44066768» نحو ذلك.
+     * هي لأنها جزء من القيمة: «مجهول21/11/23» تاريخ لا اسم، و«0ابومحسن» رقم ضائع في الملف.
      */
     private const SPACED_SLASH = '/\s+\/\s*|\s*\/\s+/u';
 
@@ -196,11 +196,7 @@ class DeathRegistryMergeService
         // ثم الشرطة التي تقف بين مسافتين تُجعَل فاصلاً؛ وما عداها يبقى داخل الكلمة.
         $clean = preg_replace(self::SPACED_SLASH, ' ', (string) $clean);
 
-        // أرقام مفردة من أعمدة الملف («0»، «00») لا تدخل في اسم؛ تُحذف قبل التقسيم.
-        $tokens = array_values(array_filter(
-            preg_split('/\s+/u', trim((string) $clean), -1, PREG_SPLIT_NO_EMPTY) ?: [],
-            fn (string $token) => ! preg_match('/^\d+$/u', $token)
-        ));
+        $tokens = preg_split('/\s+/u', trim((string) $clean), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         $units = [];
         $last = count($tokens) - 1;

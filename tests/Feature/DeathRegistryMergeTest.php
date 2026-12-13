@@ -208,10 +208,10 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame('مجهول21/11/23',
             DeathRegistryMergeService::splitFullName('مجهول5 مجهول 00 مجهول21/11/23')['CI_FAMILY_ARB']);
 
-        // أرقام مفردة من أعمدة الملف لا تدخل في خانة الجدّ
+        // رقم مفرد في الملف يبقى داخل الكلمة: لا نحذف ما لم يأمر به أحد (خارج نطاق القاعدة)
         $parts = DeathRegistryMergeService::splitFullName('طفل/اخلاص محمد 0 ابومحسن');
         $this->assertSame('اخلاص', $parts['CI_FIRST_ARB']);
-        $this->assertSame('ابومحسن', $parts['CI_FAMILY_ARB']);
+        $this->assertSame('0ابومحسن', $parts['CI_FAMILY_ARB']);
 
         // الاسم الخالي من الشرطة لا يتغيّر بما يُضاف عليها
         $this->assertSame('جبر', DeathRegistryMergeService::splitFullName('رشا عاطف حسين جبر')['CI_FAMILY_ARB']);
