@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\DeadPepole;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\Log;
 
 class DeadPeopleStreamingExport
@@ -84,7 +86,8 @@ class DeadPeopleStreamingExport
             'تاريخ وفاة الأم',
             'سبب وفاة الأم',
             'تاريخ الإنشاء',
-            'تاريخ التحديث'
+            'تاريخ التحديث',
+            DeceasedExportStyles::STATUS_TITLE
         ];
 
         fputcsv($handle, $headers);
@@ -154,7 +157,12 @@ class DeadPeopleStreamingExport
             $row->mother_death_date,
             $row->motherDeathReason?->description ?? '',
             $row->created_at,
-            $row->updated_at
+            $row->updated_at,
+            // مصدر الوفاة نفسه هو ما يُعرَّف به المتوفى، فيُكتب الوسم نصًّا بدل اللون
+            DeceasedExportStyles::statusText(
+                [$row->father_id, $row->mother_id],
+                DeceasedIdentityIndex::fullLabels()
+            )
         ];
 
         fputcsv($this->handle, $data);

@@ -1,3 +1,9 @@
+@php
+    // الخريطة من create.blade.php؛ القيم من old() لأن إعادة العرض بعد الفشل تحمل ما كتبه الزائر
+    $deceasedLabels = $deceasedLabels ?? [];
+    $fatherIdLabel = App\Support\DeceasedIdentityIndex::label(old('father_id'), $deceasedLabels);
+    $deceasedMotherIdLabel = App\Support\DeceasedIdentityIndex::label(old('deceased_mother_id'), $deceasedLabels);
+@endphp
 <div class="tab-pane fade" id="deceased" role="tabpanel" aria-labelledby="deceased-tab">
       <style>
           #deceased input[type="file"],
@@ -17,10 +23,10 @@
                   <div class="card-body bg-light">
                       <div class="row g-3">
                           <input type="hidden" name="re_file_id" value="{{ $file_id_number ?? '' }}">
-                          <div class="col-md-4">
-                              <label class="form-label">رقم الهوية <span class="text-danger">*</span></label>
+                          <div class="col-md-4 {{ $fatherIdLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
+                              <label class="form-label">رقم الهوية <span class="text-danger">*</span> <span class="deceased-badge" data-deceased-badge @if($fatherIdLabel === null) hidden @endif>{{ $fatherIdLabel }}</span></label>
                               <div class="input-group">
-                                  <input type="text" name="father_id" class="form-control deceased-id-input" data-target="father" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('father_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
+                                  <input type="text" name="father_id" data-deceased-check class="form-control deceased-id-input" data-target="father" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('father_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
                                   <span class="input-group-text deceased-search-status" data-target="father" style="display:none;">
                                       <span class="spinner-border spinner-border-sm text-primary" role="status"></span>
                                   </span>
@@ -105,10 +111,10 @@
                   <div class="card-body bg-light">
                       <div class="row g-3">
                           <input type="hidden" name="re_file_id" value="{{ $file_id_number ?? '' }}">
-                          <div class="col-md-4">
-                              <label class="form-label">رقم الهوية <span class="text-danger">*</span></label>
+                          <div class="col-md-4 {{ $deceasedMotherIdLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
+                              <label class="form-label">رقم الهوية <span class="text-danger">*</span> <span class="deceased-badge" data-deceased-badge @if($deceasedMotherIdLabel === null) hidden @endif>{{ $deceasedMotherIdLabel }}</span></label>
                               <div class="input-group">
-                                   <input type="text" name="deceased_mother_id" class="form-control deceased-id-input" data-target="deceased_mother" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('deceased_mother_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
+                                   <input type="text" name="deceased_mother_id" data-deceased-check class="form-control deceased-id-input" data-target="deceased_mother" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('deceased_mother_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
                                    <span class="input-group-text deceased-search-status" data-target="deceased_mother" style="display:none;">
                                       <span class="spinner-border spinner-border-sm text-primary" role="status"></span>
                                   </span>
@@ -329,10 +335,10 @@
                       <div class="card-body bg-light">
                           <div class="row g-3">
                               <input type="hidden" name="additional_deceased[${index}][re_file_id]" value="${fileIdNumber}">
-                              <div class="col-md-4">
-                                  <label class="form-label">رقم الهوية <span class="text-danger">*</span></label>
+                              <div class="col-md-4" data-deceased-card>
+                                  <label class="form-label">رقم الهوية <span class="text-danger">*</span> <span class="deceased-badge" data-deceased-badge hidden></span></label>
                                   <div class="input-group">
-                                      <input type="text" name="additional_deceased[${index}][id_number]" class="form-control deceased-id-input" data-target="additional_deceased_${index}" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
+                                      <input type="text" name="additional_deceased[${index}][id_number]" data-deceased-check class="form-control deceased-id-input" data-target="additional_deceased_${index}" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
                                       <span class="input-group-text deceased-search-status" data-target="additional_deceased_${index}" style="display:none;">
                                           <span class="spinner-border spinner-border-sm text-primary" role="status"></span>
                                       </span>

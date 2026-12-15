@@ -12,9 +12,12 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Models\Data;
+use App\Models\DeathRecord;
 use App\Models\Sponsorship;
 use App\Models\Sponsor;
 use App\Services\ExportStatus;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 
 /**
  * Job لتصدير التقارير الشاملة (Family Reports) بشكل جماعي عبر Chromium.
@@ -425,12 +428,18 @@ class BulkExportFamilyReportsJob implements ShouldQueue
         // عدد المكفولين في الأسرة
         $sponsoredCount = $familyMembers->filter(fn($m) => !empty($m->sponsorship_status))->count();
 
+        // حالة الشخص من المصادر المعتمدة وحدها (deaths_list + dead_people + additional_deceased)
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $personStatus = DeceasedIdentityIndex::label($person->person_id ?? '', $labels) !== null
+            ? DeathRecord::STATUS_DEAD
+            : DeathRecord::STATUS_ALIVE;
+
         return [
             // ==========================================================
             // القسم الأول: بيانات فرد العائلة
             // ==========================================================
             'رقم_الملف'                     => $data->file_id_number,
-            'حالة_الشخص'                    => 'حي',
+            'حالة_الشخص'                    => $personStatus,
             'العلاقة'                       => $isGuardian ? 'معيل / ولي أمر' : 'فرد عائلة',
             'رقم_هوية_فرد_العائلة'          => $person->person_id          ?? '',
             'الاسم_الكامل_لفرد_العائلة'     => $fullName,
@@ -465,6 +474,12 @@ class BulkExportFamilyReportsJob implements ShouldQueue
             'حالات_مزمنة'                   => $data->data_number_of_individuals_with_chronic_diseases ?? 0,
             'ذوو_احتياجات_خاصة'             => $data->data_number_of_people_with_special_needs         ?? 0,
             'المكفولون_في_الأسرة'            => $sponsoredCount,
+            // أعمدة الهوية في هذا الصف: فرد الأسرة ثم المعيل. «حالة_الشخص» تخصّ فرد العائلة
+            // وحده، فهذا العمود يجمع وسوم الهويتين معًا.
+            DeceasedExportStyles::STATUS_TITLE  => DeceasedExportStyles::statusText(
+                [$person->person_id ?? '', $data->data_id_number],
+                $labels
+            ),
         ];
     }
 

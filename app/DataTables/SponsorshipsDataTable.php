@@ -3,6 +3,7 @@
 namespace App\DataTables;
 
 use App\Models\Sponsorship;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Log;
 use Yajra\DataTables\EloquentDataTable;
@@ -33,7 +34,7 @@ class SponsorshipsDataTable extends DataTable
                 return $row->external_file_number ?: '-';
             })
             ->editColumn('identity_number', function ($row) {
-                return $row->identity_number ?: '-';
+                return DeceasedIdentityIndex::cell($row->identity_number, DeceasedIdentityIndex::fullLabels());
             })
             ->editColumn('orphan_name', function ($row) {
                 return $row->orphan_name ?: '-';
@@ -42,7 +43,7 @@ class SponsorshipsDataTable extends DataTable
                 return $row->guardian_name ?: '-';
             })
             ->addColumn('guardian_identity', function ($row) {
-                return $row->guardian_identity_number ?: '-';
+                return DeceasedIdentityIndex::cell($row->guardian_identity_number, DeceasedIdentityIndex::fullLabels());
             })
             ->addColumn('sponsorship_duration', function ($row) {
                 if ($row->sponsorship_duration_months) {
@@ -262,7 +263,7 @@ class SponsorshipsDataTable extends DataTable
                         ->first();
 
                     if ($approvedAccount) {
-                        return $approvedAccount->person_owner_identity_number ?: '-';
+                        return DeceasedIdentityIndex::cell($approvedAccount->person_owner_identity_number, DeceasedIdentityIndex::fullLabels());
                     }
                 }
                 return '-';
@@ -349,7 +350,7 @@ class SponsorshipsDataTable extends DataTable
             ->addColumn('actions', function ($row) {
                 return view('admin.dashboard.sponsorships.partials.actions', compact('row'))->render();
             })
-            ->rawColumns(['sponsor_name', 'sponsorship_status', 'sponsorship_status_dropdown', 'remaining_days', 'bank_account_numbers', 'actions'])
+            ->rawColumns(['sponsor_name', 'sponsorship_status', 'sponsorship_status_dropdown', 'remaining_days', 'bank_account_numbers', 'actions', 'identity_number', 'guardian_identity', 'account_holder_id'])
             ->filter(function ($query) {
                 self::applyRequestFilters($query);
             });
@@ -549,6 +550,7 @@ class SponsorshipsDataTable extends DataTable
                         ['extend' => 'colvis', 'text' => '<i class="fa fa-columns"></i> التحكم بالأعمدة', 'className' => 'btn btn-secondary btn-sm'],
                     ])
                     ->parameters([
+                        'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                         'language' => [
                             'url' => asset('admin/assets/plugins/custom/datatables/i18n/ar.json')
                         ],

@@ -4,6 +4,7 @@ namespace App\DataTables;
 
 use App\Models\DeathRecord;
 use App\Services\DeathRegistryMergeService;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Yajra\DataTables\EloquentDataTable;
 use Yajra\DataTables\Services\DataTable;
@@ -31,6 +32,7 @@ class DeathsDataTable extends DataTable
                 return '<span class="badge ' . $badge . '">' . e($label) . '</span>';
             })
             ->addColumn('full_name', fn ($row) => $row->name ?: '—')
+            ->editColumn('identity_number', fn ($row) => DeceasedIdentityIndex::cell($row->identity_number, DeceasedIdentityIndex::fullLabels()))
             ->addColumn('action', function ($row) {
                 $deleteUrl = route('civil-registry.deaths.destroy', $row->id);
                 return '
@@ -41,7 +43,7 @@ class DeathsDataTable extends DataTable
                     </form>
                 ';
             })
-            ->rawColumns(['civil_matched', 'status', 'action'])
+            ->rawColumns(['civil_matched', 'status', 'identity_number', 'action'])
             ->setRowId('id');
     }
 
@@ -78,6 +80,7 @@ class DeathsDataTable extends DataTable
             ->responsive(true)
             ->autoWidth(false)
             ->parameters([
+                'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                 'searching'   => true,
                 'searchDelay' => 500,
                 'stateSave'   => true,

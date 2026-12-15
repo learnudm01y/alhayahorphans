@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Attachment;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\File;
@@ -1243,7 +1245,8 @@ class AttachmentAuditService
      */
     public function exportReport(array $data, string $type): string
     {
-        $csv = "ID,رقم الهوية,اسم الملف,المسار,نوع الوثيقة,الحجم,ملاحظات\n";
+        $csv = "ID,رقم الهوية,اسم الملف,المسار,نوع الوثيقة,الحجم,ملاحظات," . DeceasedExportStyles::STATUS_TITLE . "\n";
+        $labels = DeceasedIdentityIndex::fullLabels();
 
         foreach ($data as $item) {
             $csv .= implode(',', [
@@ -1254,6 +1257,8 @@ class AttachmentAuditService
                 $item['file_type'] ?? '',
                 $item['file_size'] ?? '',
                 $type === 'broken' ? 'رابط مكسور' : 'مكرر',
+                // CSV لا يحمل تنسيقًا، فحالة الوفاة تُكتب نصًّا
+                '"' . DeceasedExportStyles::statusText([$item['person_identity_number'] ?? ''], $labels) . '"',
             ]) . "\n";
         }
 

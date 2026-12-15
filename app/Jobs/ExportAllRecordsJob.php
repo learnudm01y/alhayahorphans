@@ -9,6 +9,8 @@ use App\Models\Attachment;
 use App\Models\GuardianBankAccount;
 use App\Models\PortalGeneralRegistrationFieldValue;
 use App\Services\ExportStatus;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -189,6 +191,11 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, '4472C4');
 
         $row = 2;
@@ -198,9 +205,9 @@ class ExportAllRecordsJob implements ShouldQueue
             'displacementStatus', 'city', 'province', 'healthStatus',
             'employmentStatusBreadwinner', 'housingStatus', 'currentHousingType',
             'userInserted', 'requestStatus',
-        ])->chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+        ])->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
             foreach ($records as $record) {
-                $sheet->fromArray([
+                $data = [
                     $record->id,
                     $record->file_id_number,
                     $record->section?->description ?? '-',
@@ -231,11 +238,15 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->requestStatus?->description ?? '-',
                     $record->created_at,
                     $record->updated_at,
-                ], NULL, 'A' . $row);
+                ];
+                $sheet->fromArray($data, NULL, 'A' . $row);
+                $tinter->decorate($data, $row, $labels);
                 $row++;
             }
             gc_collect_cycles();
         });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }
@@ -254,14 +265,19 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, 'E74C3C');
 
         $row = 2;
 
         DeadPepole::with(['fatherDeathReason', 'motherDeathReason'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
                 foreach ($records as $record) {
-                    $sheet->fromArray([
+                    $data = [
                         $record->id,
                         $record->re_file_id,
                         $record->father_first_name,
@@ -280,11 +296,15 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->motherDeathReason?->description ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ], NULL, 'A' . $row);
+                    ];
+                    $sheet->fromArray($data, NULL, 'A' . $row);
+                    $tinter->decorate($data, $row, $labels);
                     $row++;
                 }
                 gc_collect_cycles();
             });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }
@@ -301,14 +321,19 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, '2ECC71');
 
         $row = 2;
 
         RePeople::with(['sponsorshipStatus', 'healthStatus', 'guaranteeType'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
                 foreach ($records as $record) {
-                    $sheet->fromArray([
+                    $data = [
                         $record->id,
                         $record->registration_id,
                         $record->sponsorshipStatus?->description ?? '-',
@@ -324,11 +349,15 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->guaranteeType?->description ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ], NULL, 'A' . $row);
+                    ];
+                    $sheet->fromArray($data, NULL, 'A' . $row);
+                    $tinter->decorate($data, $row, $labels);
                     $row++;
                 }
                 gc_collect_cycles();
             });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }
@@ -344,13 +373,18 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, 'F39C12');
 
         $row = 2;
 
-        Attachment::chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+        Attachment::chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
             foreach ($records as $record) {
-                $sheet->fromArray([
+                $data = [
                     $record->id,
                     $record->person_identity_number,
                     $record->stored_file_name,
@@ -358,11 +392,15 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->file_type,
                     $record->created_at,
                     $record->updated_at,
-                ], NULL, 'A' . $row);
+                ];
+                $sheet->fromArray($data, NULL, 'A' . $row);
+                $tinter->decorate($data, $row, $labels);
                 $row++;
             }
             gc_collect_cycles();
         });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }
@@ -379,14 +417,19 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, '9B59B6');
 
         $row = 2;
 
         GuardianBankAccount::with(['bank', 'guardian'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
                 foreach ($records as $record) {
-                    $sheet->fromArray([
+                    $data = [
                         $record->id,
                         $record->guardian_registration,
                         $record->bank?->description ?? '-',
@@ -399,11 +442,15 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->re_phone_number ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ], NULL, 'A' . $row);
+                    ];
+                    $sheet->fromArray($data, NULL, 'A' . $row);
+                    $tinter->decorate($data, $row, $labels);
                     $row++;
                 }
                 gc_collect_cycles();
             });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }
@@ -419,13 +466,18 @@ class ExportAllRecordsJob implements ShouldQueue
         ];
 
         $sheet->fromArray($headers, NULL, 'A1');
+
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
+
         $this->styleHeader($sheet, '16A085');
 
         $row = 2;
 
-        PortalGeneralRegistrationFieldValue::chunk($this->chunkSize, function ($records) use ($sheet, &$row) {
+        PortalGeneralRegistrationFieldValue::chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
             foreach ($records as $record) {
-                $sheet->fromArray([
+                $data = [
                     $record->id,
                     $record->sponsorship_id ?? '-',
                     $record->file_id_number ?? '-',
@@ -435,11 +487,15 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->updated_by_user_id ?? '-',
                     $record->created_at,
                     $record->updated_at,
-                ], NULL, 'A' . $row);
+                ];
+                $sheet->fromArray($data, NULL, 'A' . $row);
+                $tinter->decorate($data, $row, $labels);
                 $row++;
             }
             gc_collect_cycles();
         });
+
+        $tinter->flush();
 
         $this->autoSize($sheet);
     }

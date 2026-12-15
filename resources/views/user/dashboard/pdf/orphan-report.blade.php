@@ -154,7 +154,33 @@
 
         return is_scalar($value) ? (string) $value : '';
     };
-    $makeRows = function (array $fields, int $columns) use ($valueToText) {
+
+    // خريطة المتوفين لصور هذا التقرير فقط: ملف الـ PDF يُسلَّم للراعي، فلا تُرسل هويات الموقع.
+    // الحقول التي لا عنوان «هوية» في قيمها لا تُستعلم عنها أصلًا.
+    $reportIdentities = [];
+    foreach ($sections as $sectionFields) {
+        foreach ($sectionFields as $field) {
+            if (str_contains((string) ($field['label'] ?? ''), 'هوية')) {
+                $reportIdentities[] = $valueToText($field['value'] ?? null);
+            }
+        }
+    }
+    foreach (($family_members ?? []) as $member) {
+        $reportIdentities[] = $member['person_id'] ?? '';
+    }
+    $deceasedLabels = App\Support\DeceasedIdentityIndex::index($reportIdentities);
+    // الـ PDF (mPDF وdompdf معًا) لا يقرأ css/deceased-highlight.css، فاللون يُكتب inline
+    $deceasedCellStyle = function (string $label, string $text) use ($deceasedLabels): string {
+        if (!str_contains($label, 'هوية')) {
+            return '';
+        }
+
+        return App\Support\DeceasedIdentityIndex::label($text, $deceasedLabels) === null
+            ? ''
+            : 'background-color:#FDE8E8;';
+    };
+
+    $makeRows = function (array $fields, int $columns) use ($valueToText, $deceasedCellStyle) {
         $rows = [];
         $shortFields = [];
 
@@ -186,8 +212,14 @@
             $baseSpan = intdiv($spanTotal, $fieldCount);
             $extraSpans = $spanTotal % $fieldCount;
             $row['spans'] = [];
+            $row['styles'] = [];
             for ($index = 0; $index < $fieldCount; $index++) {
                 $row['spans'][] = $row['long'] ? $spanTotal : $baseSpan + ($index < $extraSpans ? 1 : 0);
+                $field = $row['fields'][$index];
+                $row['styles'][] = $deceasedCellStyle(
+                    (string) ($field['label'] ?? ''),
+                    $valueToText($field['value'] ?? null)
+                );
             }
         }
         unset($row);
@@ -497,7 +529,7 @@
                     <tr>
                         @foreach($row['fields'] as $fieldIndex => $field)
                             @php $text = $valueToText($field['value'] ?? null); @endphp
-                            <td colspan="{{ $row['spans'][$fieldIndex] }}">
+                            <td colspan="{{ $row['spans'][$fieldIndex] }}" style="{{ $row['styles'][$fieldIndex] }}">
                                 <span class="field-label">{{ $field['label'] ?? '' }}</span>
                                 <span class="field-value {{ trim($text) === '' || trim($text) === 'لا يوجد' ? 'muted' : '' }} {{ $isLtrLabel($field['label'] ?? '') ? 'ltr' : '' }}">{{ $text }}</span>
                             </td>
@@ -528,7 +560,7 @@
                                         <tr>
                                             @foreach($row['fields'] as $fieldIndex => $field)
                                                 @php $text = $valueToText($field['value'] ?? null); @endphp
-                                                <td colspan="{{ $row['spans'][$fieldIndex] }}">
+                                                <td colspan="{{ $row['spans'][$fieldIndex] }}" style="{{ $row['styles'][$fieldIndex] }}">
                                                     <span class="field-label">{{ $field['label'] ?? '' }}</span>
                                                     <span class="field-value {{ trim($text) === '' || trim($text) === 'لا يوجد' ? 'muted' : '' }} {{ $isLtrLabel($field['label'] ?? '') ? 'ltr' : '' }}">{{ $text }}</span>
                                                 </td>
@@ -563,7 +595,7 @@
                         <tr>
                             @foreach($row['fields'] as $fieldIndex => $field)
                                 @php $text = $valueToText($field['value'] ?? null); @endphp
-                                <td colspan="{{ $row['spans'][$fieldIndex] }}">
+                                <td colspan="{{ $row['spans'][$fieldIndex] }}" style="{{ $row['styles'][$fieldIndex] }}">
                                     <span class="field-label">{{ $field['label'] ?? '' }}</span>
                                     <span class="field-value {{ trim($text) === '' || trim($text) === 'لا يوجد' ? 'muted' : '' }} {{ $isLtrLabel($field['label'] ?? '') ? 'ltr' : '' }}">{{ $text }}</span>
                                 </td>
@@ -600,13 +632,18 @@
                 </thead>
                 <tbody>
                     @foreach($family_members as $member)
+                        @php
+                            // اللون وحده لا يكفي في طباعة أحادية، فالكلمة تُكتب مع التلوين
+                            $memberDeceasedLabel = App\Support\DeceasedIdentityIndex::label($member['person_id'] ?? '', $deceasedLabels);
+                            $memberDeceasedStyle = $memberDeceasedLabel === null ? '' : 'background-color:#FDE8E8;';
+                        @endphp
                         <tr>
-                            <td>{{ $member['index'] ?? '' }}</td>
-                            <td class="member-name">{{ $member['full_name'] ?? '' }}</td>
-                            <td class="member-identity"><span class="ltr">{{ $member['person_id'] ?? '' }}</span></td>
-                            <td class="member-date"><span class="ltr">{{ $member['birth_date'] ?? '' }}</span></td>
-                            <td>{{ $member['academic_degree'] ?? '' }}</td>
-                            <td>{{ $member['health_status'] ?? '' }}</td>
+                            <td style="{{ $memberDeceasedStyle }}">{{ $member['index'] ?? '' }}</td>
+                            <td class="member-name" style="{{ $memberDeceasedStyle }}">{{ $member['full_name'] ?? '' }}</td>
+                            <td class="member-identity" style="{{ $memberDeceasedStyle }}"><span class="ltr">{{ $member['person_id'] ?? '' }}</span>@if($memberDeceasedLabel !== null) <span style="color:#842029;font-weight:bold;">متوفى</span>@endif</td>
+                            <td class="member-date" style="{{ $memberDeceasedStyle }}"><span class="ltr">{{ $member['birth_date'] ?? '' }}</span></td>
+                            <td style="{{ $memberDeceasedStyle }}">{{ $member['academic_degree'] ?? '' }}</td>
+                            <td style="{{ $memberDeceasedStyle }}">{{ $member['health_status'] ?? '' }}</td>
                         </tr>
                     @endforeach
                 </tbody>

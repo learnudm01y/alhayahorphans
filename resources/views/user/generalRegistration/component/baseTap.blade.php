@@ -1,4 +1,11 @@
-    <div class="row g-3">
+    @php
+    // الخريطة من create.blade.php (هويات هذه الصفحة فقط). الكلاسات تُلوّن الحاوية،
+    // وwindow.DECEASED_LABELS + data-deceased-check يتكفّلان بالكتابة المباشرة.
+    $deceasedLabels = $deceasedLabels ?? [];
+    $guardianIdLabel = App\Support\DeceasedIdentityIndex::label(old('data_id_number'), $deceasedLabels);
+    $livingMotherIdLabel = App\Support\DeceasedIdentityIndex::label(old('mother_id'), $deceasedLabels);
+@endphp
+<div class="row g-3">
         <div class="col-md-4">
             <label class="form-label">القسم الوصي (المعيل) <span class="text-danger">*</span></label>
             <select name="data_section_id" class="form-select" readonly disabled>
@@ -13,9 +20,9 @@
             </select>
             <input type="hidden" name="data_section_id" value="{{ $activeSection->id ?? '' }}">
         </div>
-        <div class="col-md-4">
-            <label class="form-label">رقم الهوية الوصي (المعيل) <span class="text-danger">*</span></label>
-            <input type="text" name="data_id_number" id="data_id_number" class="form-control" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('data_id_number') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');">
+        <div class="col-md-4 {{ $guardianIdLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
+            <label class="form-label">رقم الهوية الوصي (المعيل) <span class="text-danger">*</span> <span class="deceased-badge" data-deceased-badge @if($guardianIdLabel === null) hidden @endif>{{ $guardianIdLabel }}</span></label>
+            <input type="text" name="data_id_number" id="data_id_number" data-deceased-check class="form-control" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" value="{{ old('data_id_number') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');">
         </div>
 
         <div class="col-12">
@@ -185,10 +192,10 @@
             <div id="motherSection" class="mt-4 {{ $oldGuardianRelationship === '' || $oldGuardianRelationship === '1' ? 'd-none' : '' }}" style="border: 2px solid #6f42c1; border-radius: 10px; padding: 15px; background: #f8f0ff;">
                 <h6 class="text-purple fw-bold mb-3"><i class="fas fa-female me-2"></i>بيانات الأم</h6>
                 <div class="row g-3">
-                    <div class="col-md-4">
-                        <label class="form-label">رقم هوية الأم <span class="text-danger">*</span></label>
+                    <div class="col-md-4 {{ $livingMotherIdLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
+                        <label class="form-label">رقم هوية الأم <span class="text-danger">*</span> <span class="deceased-badge" data-deceased-badge @if($livingMotherIdLabel === null) hidden @endif>{{ $livingMotherIdLabel }}</span></label>
                         <div class="input-group">
-                            <input type="text" name="mother_id" id="mother_id" class="form-control" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" value="{{ old('mother_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');">
+                            <input type="text" name="mother_id" id="mother_id" data-deceased-check class="form-control" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" value="{{ old('mother_id') }}" oninput="this.value = this.value.replace(/[^0-9]/g, '');">
                             <span class="input-group-text" id="motherLookupStatus" style="display:none;">
                                 <span class="spinner-border spinner-border-sm text-primary" role="status"></span>
                             </span>

@@ -1325,7 +1325,7 @@
                         <div class="card-body bg-white">
                             <div class="row g-4">
                                 <div class="col-md-6">
-                                    <div class="border rounded p-3 mb-2" style="background:#fff3f3;">
+                                    <div class="border rounded p-3 mb-2" style="background:var(--deceased-tint, #fff3f3);border-color:var(--deceased-border, #f1aeb5);">
                                         <span class="fw-bold text-danger"><i class="fas fa-male me-1"></i>الأب المتوفى</span>
                                         <div class="mt-2">
                                             <span class="fw-bold"><i class="fas fa-user me-1"></i>الاسم:</span> ${getVal('father_first_name')} ${getVal('father_last_name')}<br>
@@ -1336,7 +1336,7 @@
                                     </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <div class="border rounded p-3 mb-2" style="background:#fff3f3;">
+                                    <div class="border rounded p-3 mb-2" style="background:var(--deceased-tint, #fff3f3);border-color:var(--deceased-border, #f1aeb5);">
                                         <span class="fw-bold text-danger"><i class="fas fa-female me-1"></i>الأم المتوفية</span>
                                         <div class="mt-2">
                                             <span class="fw-bold"><i class="fas fa-user me-1"></i>الاسم:</span> ${getVal('mother_first_name')} ${getVal('mother_last_name')}<br>
@@ -1874,7 +1874,7 @@
         return `
         <div class="additional-deceased-form border rounded p-3 mb-3 position-relative"
              data-index="${index}"
-             style="border: 2px dashed #dc3545 !important; background:#fff8f8;">
+             style="border: 2px dashed var(--deceased-border, #dc3545) !important; background:var(--deceased-tint, #fff8f8);">
             <button type="button"
                 class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-2 remove-additional-deceased-create"
                 title="حذف"><i class="fas fa-times"></i></button>

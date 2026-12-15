@@ -8,10 +8,10 @@
 </div>
 
 <!-- رقم هوية اليتيم -->
-<div class="col-md-6">
-    <label class="form-label">رقم هوية اليتيم</label>
+<div class="col-md-6" data-deceased-card>
+    <label class="form-label">رقم هوية اليتيم <span class="deceased-badge" data-deceased-badge hidden></span></label>
     <div class="input-group">
-        <input type="text" name="family_members[{{ $idx }}][person_id]" class="form-control family-member-id-input" data-member-index="{{ $idx }}" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
+        <input type="text" name="family_members[{{ $idx }}][person_id]" data-deceased-check class="form-control family-member-id-input" data-member-index="{{ $idx }}" inputmode="numeric" minlength="9" maxlength="10" pattern="[0-9]{9,10}" oninput="this.value = this.value.replace(/[^0-9]/g, '');" placeholder="أدخل رقم الهوية لجلب البيانات">
         <span class="input-group-text family-member-search-status" data-member-index="{{ $idx }}" style="display:none;">
             <span class="spinner-border spinner-border-sm text-primary" role="status"></span>
         </span>

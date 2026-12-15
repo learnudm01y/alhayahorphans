@@ -196,7 +196,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var memberId = btn.getAttribute('data-member-id');
             Swal.fire({
                 title: 'هل أنت متأكد؟',
-                text: "سيتم حذف بيانات هذا الفرد!",
+                text: "سيُحذف صفّ الفرد من الأسرة. تُحفظ مرفقاته إذا كانت هويته ما زالت معيل هذا الملف أو متوفّاه أو مرتبطة بملف آخر.",
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: 'نعم، احذف',
@@ -217,7 +217,23 @@ document.addEventListener('DOMContentLoaded', function() {
                         .then(data => {
                             if (data.success) {
                                 if (card) fadeOutAndRemove(card, 500);
-                                Swal.fire('تم الحذف!', 'تم حذف فرد الأسرة بنجاح.', 'success');
+                                var kept = Number(data.attachments_kept || 0);
+                                if (kept > 0) {
+                                    var list = document.createElement('ul');
+                                    (data.reasons || []).forEach(function (line) {
+                                        var item = document.createElement('li');
+                                        item.textContent = line;
+                                        list.appendChild(item);
+                                    });
+                                    Swal.fire({
+                                        title: 'تم حذف فرد الأسرة',
+                                        html: '<p>حُفِظت <strong>' + kept + '</strong> مرفقات لأن هويته ما زالت مرتبطة:</p>' + list.outerHTML,
+                                        icon: 'info',
+                                        confirmButtonText: 'تمام'
+                                    });
+                                } else {
+                                    Swal.fire('تم الحذف!', data.message || 'تم حذف فرد الأسرة بنجاح.', 'success');
+                                }
                             } else {
                                 Swal.fire('خطأ!', data.message || 'حدث خطأ أثناء الحذف.', 'error');
                             }

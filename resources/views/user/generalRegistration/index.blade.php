@@ -46,6 +46,9 @@
     <link href="{{ asset('admin/assets/plugins/global/plugins.bundle.rtl.css') }}" rel="stylesheet" type="text/css" />
     <link href="{{ asset('admin/assets/css/style.bundle.rtl.css') }}" rel="stylesheet" type="text/css" />
     <!--end::Global Stylesheets Bundle-->
+    <!--أصول تمييز هويات المتوفين — مشتركة مع بوابة الإدارة-->
+    <link href="{{ asset('css/deceased-highlight.css') }}?v={{ filemtime(public_path('css/deceased-highlight.css')) }}" rel="stylesheet" type="text/css" />
+    <script src="{{ asset('js/deceased-highlight.js') }}?v={{ filemtime(public_path('js/deceased-highlight.js')) }}"></script>
     <link href="{{ asset('admin/assets/plugins/custom/cropper/cropper.bundle.css') }}" rel="stylesheet"
         type="text/css" />
     <script>

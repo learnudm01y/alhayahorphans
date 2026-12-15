@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\Attachment;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -28,7 +30,8 @@ class AttachmentsStreamingExport
             'مسار الملف',
             'نوع الملف',
             'تاريخ الإضافة',
-            'تاريخ التحديث'
+            'تاريخ التحديث',
+            DeceasedExportStyles::STATUS_TITLE
         ];
 
         fputcsv($fileHandle, $headers);
@@ -101,7 +104,9 @@ class AttachmentsStreamingExport
             $attachment->file_path,
             $attachment->file_type,
             $attachment->created_at ? $attachment->created_at->format('Y-m-d H:i:s') : '',
-            $attachment->updated_at ? $attachment->updated_at->format('Y-m-d H:i:s') : ''
+            $attachment->updated_at ? $attachment->updated_at->format('Y-m-d H:i:s') : '',
+            // مرفقات المتوفى تُوسم نصًّا، لأن CSV لا يحمل لونًا
+            DeceasedExportStyles::statusText([$attachment->person_identity_number], DeceasedIdentityIndex::fullLabels())
         ];
 
         fputcsv($this->handle, $row);

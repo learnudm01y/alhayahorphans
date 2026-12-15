@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\Data;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -137,7 +139,8 @@ class DataStreamingExport
             'اسم ولي الأمر',
             'رقم هاتف ولي الأمر',
             'تاريخ الإنشاء',
-            'تاريخ التحديث'
+            'تاريخ التحديث',
+            DeceasedExportStyles::STATUS_TITLE
         ];
 
         fputcsv($handle, $headers);
@@ -264,7 +267,12 @@ class DataStreamingExport
             $bankAccount?->re_guardian_name ?? '',
             $bankAccount?->re_phone_number ?? '',
             $row->created_at,
-            $row->updated_at
+            $row->updated_at,
+            // هوية المعيل وهوية صاحب الحساب — CSV لا يحمل تنسيقًا، فالوسم نصًّا
+            DeceasedExportStyles::statusText(
+                [$row->data_id_number, $bankAccount?->person_owner_identity_number],
+                DeceasedIdentityIndex::fullLabels()
+            )
         ];
 
         fputcsv($this->handle, $data);

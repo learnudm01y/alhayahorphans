@@ -17,6 +17,8 @@ use App\Models\Sponsorship;
 use App\Models\Sponsor;
 use App\Models\Attachment;
 use App\Services\ExportStatus;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -824,6 +826,9 @@ class BulkExportSponsorshipForms implements ShouldQueue
 
         // المرور الثاني: كتابة الصفوف، خلية لكل نوع (عدد الملفات، وتبقى فارغة إن لم يوجد)
         $rowNumber = 2;
+        // هوية الصف في العمود B دائمًا (الرؤوس تُبنى يدويًا هنا، لا من إعدادات الأعمدة)
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = new DeceasedExportStyles($sheet, ['B'], $lastColumn);
         foreach ($rowFiles as $rowsFile) {
             $handle = fopen($rowsFile, 'r');
             if ($handle === false) {
@@ -851,10 +856,13 @@ class BulkExportSponsorshipForms implements ShouldQueue
                     $sheet->fromArray($cells, null, 'C' . $rowNumber);
                 }
                 $sheet->setCellValue($lastColumn . $rowNumber, $totalFiles);
+                $tinter->decorate(['', $row[1] ?? ''], $rowNumber, $labels);
                 $rowNumber++;
             }
             fclose($handle);
         }
+
+        $tinter->flush();
 
         $sheet->getStyle('A1:' . $lastColumn . '1')->getFont()->setBold(true);
         $sheet->freezePane('C2');

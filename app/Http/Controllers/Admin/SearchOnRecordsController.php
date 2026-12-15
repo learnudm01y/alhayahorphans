@@ -12,6 +12,7 @@ use App\Models\GeneralCategory;
 use App\Models\HealthStatus;
 use App\Models\RequestStatus;
 use App\Services\SearchService;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -59,6 +60,7 @@ class SearchOnRecordsController extends Controller
         $filters = $this->validatedFilters($request);
         try {
             $result = $this->searchService->smartSearch($filters, (int) ($filters['per_page'] ?? 25));
+            $result['data'] = $this->markDeceasedRows($result['data']);
             return response()->json([
                 'success' => true,
                 'data' => $result,
@@ -169,6 +171,20 @@ class SearchOnRecordsController extends Controller
             }
         });
         return $validator->validate();
+    }
+
+    /**
+     * تُوسَم صفحة النتائج الواحدة (≤100 صف) لا الموقع كله: البحث يُرجع هويات الصفحات
+     * فلا معنى لقراءة فهرس الوفيات الكامل لكل طلب بحث.
+     */
+    private function markDeceasedRows(array $rows): array
+    {
+        $labels = DeceasedIdentityIndex::index(array_column($rows, 'identity_number'));
+        foreach ($rows as $index => $row) {
+            $rows[$index]['deceased_label'] = DeceasedIdentityIndex::label($row['identity_number'] ?? null, $labels);
+        }
+
+        return $rows;
     }
 
     private function logFailure(string $operation, \Throwable $error): void

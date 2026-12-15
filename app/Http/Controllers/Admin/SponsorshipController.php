@@ -2401,6 +2401,12 @@ class SponsorshipController extends Controller
                         return 'غير محدد';
                     }],
                     'created_at' => ['title' => 'تاريخ الإضافة', 'callback' => function($s) { return $s->created_at->format('Y-m-d H:i:s'); }],
+                    'health_status' => ['title' => 'الحالة الصحية', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->healthStatusFor($s) ?: '-';
+                    }],
+                    'health_description' => ['title' => 'وصف الحالة الصحية', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->healthDescriptionFor($s) ?: '-';
+                    }],
                 ];
 
                 // ✅ تحديد الأعمدة المراد تصديرها بناءً على الأعمدة المرئية
@@ -2420,6 +2426,12 @@ class SponsorshipController extends Controller
                     // إذا لم يتم إرسال أعمدة، استخدم جميع الأعمدة
                     Log::info('⚠️ لم يتم إرسال أعمدة مرئية، سيتم استخدام جميع الأعمدة');
                     $columnsToExport = $allColumns;
+                }
+
+                // الحقلان الصحيان ليسا عمودين في جدول الكفالات، فيُلحقان دائماً في النهاية.
+                foreach (['health_status', 'health_description'] as $healthColumn) {
+                    unset($columnsToExport[$healthColumn]);
+                    $columnsToExport[$healthColumn] = $allColumns[$healthColumn];
                 }
 
                 Log::info('📊 عدد الأعمدة للتصدير', ['count' => count($columnsToExport)]);

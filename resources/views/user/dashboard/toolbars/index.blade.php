@@ -13,6 +13,8 @@
     <link href="{{ asset('admin/assets/css/style.bundle.rtl.css') }}" rel="stylesheet" type="text/css" />
     <link href="{{ asset('admin/assets/plugins/custom/cropper/cropper.bundle.css') }}" rel="stylesheet" type="text/css" />
     <!--end::Global Stylesheets Bundle-->
+    <link href="{{ asset('css/deceased-highlight.css') }}?v={{ filemtime(public_path('css/deceased-highlight.css')) }}" rel="stylesheet" type="text/css" />
+    <script src="{{ asset('js/deceased-highlight.js') }}?v={{ filemtime(public_path('js/deceased-highlight.js')) }}"></script>
 
     <style>
         .select2-container--bootstrap-5 .select2-selection--single {

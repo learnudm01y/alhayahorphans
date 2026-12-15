@@ -39,6 +39,23 @@
         </i>
     </a>
 
+    {{-- الأرقام فقط يقبلها مسار الإضافة الفردية، فيبقى الزر معطّلاً برأيه لا غائباً بلا سبب --}}
+    @can('إضافة مواطن')
+        @php
+            $deathsIdentity = preg_match('/^\d{1,20}$/', trim((string) $row->identity_number))
+                ? trim((string) $row->identity_number)
+                : null;
+        @endphp
+        <button class="btn btn-icon btn-sm {{ $deathsIdentity ? 'btn-light-danger' : 'btn-light-secondary' }} add-death-sponsorship"
+                title="{{ $deathsIdentity ? 'إضافة المكفول إلى قائمة الوفيات' : 'لا رقم هوية صالح لهذا المكفول' }}"
+                @if ($deathsIdentity) data-identity="{{ $deathsIdentity }}" data-name="{{ $row->orphan_name }}" @else disabled @endif>
+            <i class="ki-duotone ki-cross-circle fs-4">
+                <span class="path1"></span>
+                <span class="path2"></span>
+            </i>
+        </button>
+    @endcan
+
     <button class="btn btn-icon btn-light-danger btn-sm delete-sponsorship"
             data-id="{{ $row->id }}"
             title="حذف">

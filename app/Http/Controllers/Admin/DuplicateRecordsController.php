@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -199,10 +201,15 @@ class DuplicateRecordsController extends Controller
             $sheet = $spreadsheet->getActiveSheet();
             $sheet->setCellValue('A1', 'id_number');
             $rowNum = 2;
+            // العمود كله أرقام هويات (مكرّرة)، فصفوف المتوفين منها تخرج بدرجة الشاشات
+            $labels = DeceasedIdentityIndex::fullLabels();
+            $tinter = new DeceasedExportStyles($sheet, ['A'], 'A');
             foreach ($ids as $id) {
                 $sheet->setCellValue('A' . $rowNum, $id);
+                $tinter->decorate([$id], $rowNum, $labels);
                 $rowNum++;
             }
+            $tinter->flush();
 
             $filename = 'duplicate_ids_' . date('Ymd_His') . '.xlsx';
             $path = 'exports/duplicates/' . $filename;

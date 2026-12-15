@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\DeceasedIdentityIndex;
+use App\Support\PersonReferenceGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -303,7 +305,38 @@ class RecordsManagementEditController extends Controller
 
         $recordTimestamps = $this->buildRecordTimestamps($data);
 
-        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'documentKind', 'recordTimestamps'));
+        $deceasedLabels = $this->deceasedLabelsFor(
+            $data,
+            $additionalDeceased->pluck('person_id')
+                ->push($livingMotherFields->get('field_living_mother_id')?->field_value)
+        );
+
+        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'documentKind', 'recordTimestamps', 'deceasedLabels'));
+    }
+
+    /**
+     * وسوم هويات المتوفين لكل بطاقات صفحة العرض: المعيل، الأب، الأم، أفراد الأسرة،
+     * والمتوفَّون الإضافيون والأم الحيّة — فالتناقض بين «حيّة» و«قائمة الوفيات»
+     * هو المقصود بالكشف.
+     *
+     * `rePeople` و`deadPepole` محمّلتان سلفًا في show()، فلا استعلام إضافي هنا.
+     *
+     * @param iterable<mixed> $extraIdentities
+     * @return array<string, string>
+     */
+    public function deceasedLabelsFor(Data $data, iterable $extraIdentities = []): array
+    {
+        $identities = collect([$data->data_id_number])
+            ->push($data->deadPepole?->father_id)
+            ->push($data->deadPepole?->mother_id)
+            ->merge($data->rePeople?->pluck('person_id') ?? [])
+            ->merge($extraIdentities)
+            ->filter(fn ($identity) => trim((string) $identity) !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        return DeceasedIdentityIndex::index($identities);
     }
 
     /**
@@ -1394,87 +1427,110 @@ class RecordsManagementEditController extends Controller
                 'registration_id' => $member->registration_id
             ]);
 
-            // البحث عن المرفقات المرتبطة بهذا الفرد وحذفها
-            if ($member->person_id && preg_match('/^\d+$/', $member->person_id)) {
-                $attachments = Attachment::where('person_identity_number', $member->person_id)->get();
-                Log::info("📎 Found attachments for family member", ['count' => $attachments->count()]);
+            // المرفقات ملك الهوية لا صفّ الفرد: تبقى ما دامت الهوية تلعب دوراً في هذا الملف أو في غيره
+            $identity = $this->normalizeIdentity($member->person_id);
+            $memberFile = trim((string) $member->registration_id);
+            $attachments = $identity !== ''
+                ? Attachment::where('person_identity_number', $member->person_id)->get()
+                : collect();
+            $reasons = $identity !== ''
+                ? PersonReferenceGuard::protectReasons($identity, $memberFile, true, (int) $member->id)
+                : [];
+            $keepAttachments = $attachments->isNotEmpty() && $reasons !== [];
+            $keptPaths = [];
+            $deletedFiles = 0;
 
-                $deletedFiles = 0;
-                $failedFiles = 0;
+            if ($attachments->isNotEmpty() && !$keepAttachments) {
+                $candidates = $attachments
+                    ->flatMap(fn ($attachment) => PersonReferenceGuard::candidatePaths($attachment))
+                    ->unique()
+                    ->values()
+                    ->all();
+                $keptPaths = PersonReferenceGuard::keptPaths($attachments->pluck('id')->all(), $candidates);
+            }
 
+            Log::info('Family member deletion attachment protection', [
+                'member_id' => $member->id,
+                'identity' => $identity,
+                'file' => $memberFile,
+                'attachments' => $attachments->count(),
+                'kept' => $keepAttachments ? $attachments->count() : 0,
+                'shared_paths_kept' => count($keptPaths),
+                'reasons' => array_column($reasons, 'reason'),
+            ]);
+
+            DB::beginTransaction();
+
+            if (!$keepAttachments && $attachments->isNotEmpty()) {
+                Attachment::whereIn('id', $attachments->pluck('id')->all())->delete();
+            }
+
+            $member->delete();
+            DB::commit();
+
+            // الملفات بعد نجاح الكتابة في القاعدة، ولا يُزال مسارٌ يشير إليه صفٌّ باقٍ
+            if (!$keepAttachments) {
                 foreach ($attachments as $attachment) {
                     try {
-                        // محاولة حذف الملف الفيزيائي
-                        $possiblePaths = [
-                            str_replace('storage/', '', $attachment->file_path ?? ''),
-                            'uploads/' . $attachment->person_identity_number . '/' . $attachment->stored_file_name,
-                            ltrim($attachment->file_path ?? '', '/'),
-                        ];
-
-                        $fileDeleted = false;
-                        foreach ($possiblePaths as $path) {
-                            if ($path && Storage::disk('public')->exists($path)) {
+                        foreach (PersonReferenceGuard::candidatePaths($attachment) as $path) {
+                            if (in_array($path, $keptPaths, true)) {
+                                continue;
+                            }
+                            if (Storage::disk('public')->exists($path)) {
                                 Storage::disk('public')->delete($path);
-                                Log::info("✅ Deleted attachment file", [
-                                    'path' => $path,
-                                    'attachment_id' => $attachment->id
-                                ]);
                                 $deletedFiles++;
-                                $fileDeleted = true;
                                 break;
                             }
                         }
-
-                        if (!$fileDeleted) {
-                            Log::warning("⚠️ Attachment file not found", [
-                                'attachment_id' => $attachment->id,
-                                'tried_paths' => $possiblePaths
-                            ]);
-                            $failedFiles++;
-                        }
-
-                        // حذف المرفق من قاعدة البيانات
-                        $attachment->delete();
-
                     } catch (\Exception $e) {
-                        Log::error("❌ Error deleting attachment: " . $e->getMessage());
-                        $failedFiles++;
+                        Log::warning('Could not delete family member attachment file', [
+                            'attachment_id' => $attachment->id,
+                            'error' => $e->getMessage(),
+                        ]);
                     }
                 }
 
-                // محاولة حذف مجلد الفرد إذا كان فارغاً
-                $memberFolderPath = 'uploads/' . $member->person_id;
-                if (Storage::disk('public')->exists($memberFolderPath)) {
-                    try {
-                        $files = Storage::disk('public')->files($memberFolderPath);
-                        if (empty($files)) {
-                            Storage::disk('public')->deleteDirectory($memberFolderPath);
-                            Log::info("📁 Deleted empty member folder", ['folder' => $memberFolderPath]);
-                        }
-                    } catch (\Exception $e) {
-                        Log::warning("⚠️ Could not delete member folder: " . $e->getMessage());
+                $memberFolderPath = 'uploads/' . $identity;
+                try {
+                    if ($identity !== '' && Storage::disk('public')->exists($memberFolderPath)
+                        && empty(Storage::disk('public')->allFiles($memberFolderPath))) {
+                        Storage::disk('public')->deleteDirectory($memberFolderPath);
                     }
+                } catch (\Exception $e) {
+                    Log::warning('Could not remove the emptied member folder', [
+                        'folder' => $memberFolderPath,
+                        'error' => $e->getMessage(),
+                    ]);
                 }
-
-                Log::info("📊 Family member attachments deletion summary", [
-                    'deleted_files' => $deletedFiles,
-                    'failed_files' => $failedFiles,
-                    'total_attachments' => $attachments->count()
-                ]);
             }
 
-            // حذف العضو من قاعدة البيانات
-            $member->delete();
-            Log::info("✅ Family member deleted successfully");
+            $keptCount = $keepAttachments ? $attachments->count() : 0;
+            $summary = 'تم حذف فرد الأسرة.';
+            if ($keptCount > 0) {
+                $summary .= ' حُفِظت '.$keptCount.' مرفقات لأن هويته '.PersonReferenceGuard::reasonSummary($reasons).'.';
+            } elseif ($attachments->isNotEmpty()) {
+                $summary .= ' حُذفت مرفقاته ('.$attachments->count().') لعدم ارتباط هويته بأي ملف آخر.';
+            }
 
             // الرد بنجاح
             if ($request->ajax() || $request->wantsJson()) {
-                return response()->json(['success' => true]);
+                return response()->json([
+                    'success' => true,
+                    'message' => $summary,
+                    'attachments_kept' => $keptCount,
+                    'attachments_deleted' => $keepAttachments ? 0 : $attachments->count(),
+                    'deleted_files' => $deletedFiles,
+                    'reasons' => array_column($reasons, 'reason'),
+                    'files' => PersonReferenceGuard::referencedFiles($reasons),
+                ]);
             }
             return redirect()->back()
-                ->with('success', 'تم حذف فرد الأسرة وجميع مرفقاته بنجاح');
+                ->with('success', $summary);
 
         } catch (\Exception $e) {
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
             Log::error("❌ Error deleting family member: " . $e->getMessage());
             Log::error("📍 Error trace: " . $e->getTraceAsString());
 
@@ -1907,27 +1963,9 @@ class RecordsManagementEditController extends Controller
                 ->unique()
                 ->values();
 
+            // نفس القرار المستعمل في حذف فرد الأسرة، بلا حساب أدوار الملف المحذوف نفسه
             $protectedIdentities = $personIdentityNumbers->filter(function ($identity) use ($fileIdNumber) {
-                if (\App\Models\Data::where('data_id_number', $identity)
-                    ->where('file_id_number', '!=', $fileIdNumber)->exists()) {
-                    return true;
-                }
-
-                if (\App\Models\RePeople::where('person_id', $identity)
-                    ->where('registration_id', '!=', $fileIdNumber)->exists()) {
-                    return true;
-                }
-
-                if (\App\Models\DeadPepole::where('re_file_id', '!=', $fileIdNumber)
-                    ->where(function ($query) use ($identity) {
-                        $query->where('father_id', $identity)->orWhere('mother_id', $identity);
-                    })->exists()) {
-                    return true;
-                }
-
-                return \Illuminate\Support\Facades\Schema::hasTable('additional_deceased')
-                    && \App\Models\AdditionalDeceased::where('person_id', $identity)
-                        ->where('re_file_id', '!=', $fileIdNumber)->exists();
+                return PersonReferenceGuard::protectReasons((string) $identity, $fileIdNumber, false) !== [];
             })->values()->all();
 
             $attachmentIdentities = $personIdentityNumbers
@@ -1964,47 +2002,40 @@ class RecordsManagementEditController extends Controller
                 'deletable_attachments' => $attachmentsToDelete->count(),
             ]);
 
+            // حساب المسارات المحفوظة قبل الكتابة، والحذف الفعلي للنسخ بعد نجاحها
+            $attachmentIdsToDelete = $attachmentsToDelete->pluck('id')->all();
+            $candidatePaths = $attachmentsToDelete
+                ->flatMap(fn ($attachment) => PersonReferenceGuard::candidatePaths($attachment, ['uploads/' . $fileIdNumber]))
+                ->unique()
+                ->values()
+                ->all();
+            $keptPaths = PersonReferenceGuard::keptPaths($attachmentIdsToDelete, $candidatePaths);
             $deletedFiles = 0;
             $failedFiles = 0;
-            $attachmentIdsToDelete = $attachmentsToDelete->pluck('id')->all();
-            $normalizePath = fn ($path) => ltrim(str_replace(['storage/', '\\'], ['', '/'], (string) $path), '/');
-            $remainingNamedAttachments = collect();
-            $storedFileNames = $attachmentsToDelete->pluck('stored_file_name')->filter()->unique()->values()->all();
-            $pathsToCheck = $attachmentsToDelete->flatMap(fn ($attachment) => [
-                'uploads/' . $fileIdNumber . '/' . $attachment->stored_file_name,
-                $attachment->file_path,
-                'uploads/' . $attachment->person_identity_number . '/' . $attachment->stored_file_name,
-            ])->map($normalizePath)->filter()->unique()->values();
-            $databasePaths = $pathsToCheck->flatMap(fn ($path) => [$path, 'storage/' . $path, '/' . $path])
-                ->unique()->values()->all();
-            if (!empty($storedFileNames) || !empty($databasePaths)) {
-                $remainingNamedAttachments = Attachment::whereNotIn('id', $attachmentIdsToDelete ?: [0])
-                    ->where(function ($query) use ($storedFileNames, $databasePaths) {
-                        if (!empty($storedFileNames)) {
-                            $query->whereIn('stored_file_name', $storedFileNames);
-                        }
-                        if (!empty($databasePaths)) {
-                            $query->orWhereIn('file_path', $databasePaths);
-                        }
-                    })
-                    ->get(['id', 'file_path', 'stored_file_name']);
+
+            DB::beginTransaction();
+
+            if (!empty($attachmentIdsToDelete)) {
+                Attachment::whereIn('id', $attachmentIdsToDelete)->delete();
             }
+
+            \App\Models\RePeople::where('registration_id', $fileIdNumber)->delete();
+            \App\Models\DeadPepole::where('re_file_id', $fileIdNumber)->delete();
+            if (\Illuminate\Support\Facades\Schema::hasTable('additional_deceased')) {
+                \App\Models\AdditionalDeceased::where('re_file_id', $fileIdNumber)->delete();
+            }
+            DB::table('portal_general_registration_field_values')
+                ->where('file_id_number', $fileIdNumber)
+                ->delete();
+            $record->delete();
+
+            DB::commit();
 
             foreach ($attachmentsToDelete as $attachment) {
                 try {
-                    $possiblePaths = collect([
-                        'uploads/' . $fileIdNumber . '/' . $attachment->stored_file_name,
-                        str_replace('storage/', '', $attachment->file_path ?? ''),
-                        'uploads/' . $attachment->person_identity_number . '/' . $attachment->stored_file_name,
-                        ltrim($attachment->file_path ?? '', '/'),
-                    ])->map($normalizePath)->filter()->unique()->values();
-
                     $fileDeleted = false;
-                    foreach ($possiblePaths as $path) {
-                        $referencedByRemainingAttachment = $remainingNamedAttachments->contains(
-                            fn ($remaining) => $normalizePath($remaining->file_path) === $path
-                        );
-                        if ($referencedByRemainingAttachment) {
+                    foreach (PersonReferenceGuard::candidatePaths($attachment, ['uploads/' . $fileIdNumber]) as $path) {
+                        if (in_array($path, $keptPaths, true)) {
                             Log::info('Preserving shared attachment file during record deletion', [
                                 'attachment_id' => $attachment->id,
                                 'path' => $path,
@@ -2037,24 +2068,6 @@ class RecordsManagementEditController extends Controller
                 && empty(Storage::disk('public')->allFiles($mainFolderPath))) {
                 Storage::disk('public')->deleteDirectory($mainFolderPath);
             }
-
-            DB::beginTransaction();
-
-            if (!empty($attachmentIdsToDelete)) {
-                Attachment::whereIn('id', $attachmentIdsToDelete)->delete();
-            }
-
-            \App\Models\RePeople::where('registration_id', $fileIdNumber)->delete();
-            \App\Models\DeadPepole::where('re_file_id', $fileIdNumber)->delete();
-            if (\Illuminate\Support\Facades\Schema::hasTable('additional_deceased')) {
-                \App\Models\AdditionalDeceased::where('re_file_id', $fileIdNumber)->delete();
-            }
-            DB::table('portal_general_registration_field_values')
-                ->where('file_id_number', $fileIdNumber)
-                ->delete();
-            $record->delete();
-
-            DB::commit();
 
             $message = "تم حذف السجل والبيانات المرتبطة به. تم حذف {$deletedFiles} ملف من التخزين.";
             if ($protectedAttachments->isNotEmpty()) {

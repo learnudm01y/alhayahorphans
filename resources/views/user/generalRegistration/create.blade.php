@@ -1,5 +1,17 @@
 @extends('user.generalRegistration.index')
 @section('contentGeneralRegistration')
+    @php
+        // هويات الصفحة فقط (ما كتبه الزائر) — لا خريطة الموقع كاملة لأن الصفحة عامة.
+        // تُعاد البناء بعد فشل التحقق فتُلوّن البطاقات التي تحمل هوية متوفى.
+        $oldPublicFamilyMembers = array_values(array_filter((array) old('family_members', []), 'is_array'));
+        $oldPublicDeceased = array_values(array_filter((array) old('additional_deceased', []), 'is_array'));
+        $deceasedLabels = App\Support\DeceasedIdentityIndex::index(array_filter(array_merge(
+            [old('data_id_number'), old('father_id'), old('deceased_mother_id'), old('mother_id')],
+            array_column($oldPublicFamilyMembers, 'person_id'),
+            array_column($oldPublicDeceased, 'id_number'),
+        )));
+    @endphp
+    <script>window.DECEASED_LABELS = @json($deceasedLabels);</script>
     <div class="container-fluid py-4" style="max-width:100vw;">
         <div class="row justify-content-center">
             <div class="col-12">

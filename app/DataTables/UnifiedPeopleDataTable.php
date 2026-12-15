@@ -5,6 +5,7 @@ namespace App\DataTables;
 use App\Models\Data;
 use App\Models\RePeople;
 use App\Models\DeadPepole;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Collection;
 use Yajra\DataTables\Html\Builder as HtmlBuilder;
 use Yajra\DataTables\Html\Button;
@@ -85,7 +86,8 @@ class UnifiedPeopleDataTable extends DataTable
                 }
                 return '<span class="text-muted">-</span>';
             })
-            ->rawColumns(['action', 'person_type_badge', 'guardian_info'])
+            ->editColumn('identity_number', fn ($row) => DeceasedIdentityIndex::cell($row['identity_number'] ?? null, DeceasedIdentityIndex::fullLabels()))
+            ->rawColumns(['action', 'person_type_badge', 'guardian_info', 'identity_number'])
             ->setRowId('id');
     }
 
@@ -253,6 +255,7 @@ class UnifiedPeopleDataTable extends DataTable
                         Button::make('print')->text('طباعة'),
                     ])
                     ->parameters([
+                        'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                         'language' => [
                             'emptyTable' => 'لا توجد بيانات متاحة في الجدول',
                             'zeroRecords' => 'لم يتم العثور على سجلات مطابقة',

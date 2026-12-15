@@ -166,7 +166,7 @@
                         @foreach($additionalDeceased as $adIndex => $adDeceased)
                             <div class="additional-deceased-form border rounded p-3 mb-3 position-relative"
                                  data-index="{{ $adIndex }}"
-                                 style="border: 2px dashed #dc3545 !important; background:#fff8f8;">
+                                 style="border: 2px dashed var(--deceased-border, #dc3545) !important; background:var(--deceased-tint, #fff8f8);">
                                 <input type="hidden" name="additional_deceased[{{ $adIndex }}][existing_id]" value="{{ $adDeceased->id }}">
                                 <button type="button"
                                     class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-2 remove-additional-deceased"
@@ -322,7 +322,7 @@
         return `
         <div class="additional-deceased-form border rounded p-3 mb-3 position-relative"
              data-index="${index}"
-             style="border: 2px dashed #dc3545 !important; background:#fff8f8;">
+             style="border: 2px dashed var(--deceased-border, #dc3545) !important; background:var(--deceased-tint, #fff8f8);">
             <button type="button"
                 class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-2 remove-additional-deceased"
                 title="حذف">

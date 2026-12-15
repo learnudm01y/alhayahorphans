@@ -2,6 +2,7 @@
 
 namespace App\DataTables;
 
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Yajra\DataTables\QueryDataTable;
@@ -41,6 +42,7 @@ class PersonsDataTable extends DataTable
             ->editColumn('MOTHER_NAME1', fn($row) =>
                 empty($row->MOTHER_NAME1) ? 'غير موجود' : $row->MOTHER_NAME1
             )
+            ->editColumn('CI_ID_NUM', fn ($row) => DeceasedIdentityIndex::cell($row->CI_ID_NUM, DeceasedIdentityIndex::fullLabels()))
             ->addColumn('action', function($row) {
                 $editUrl = route('civil-registry.edit', $row->ID);
                 $deleteUrl = route('civil-registry.destroy', $row->ID);
@@ -53,6 +55,7 @@ class PersonsDataTable extends DataTable
                     </form>
                 ';
             })
+            ->rawColumns(['CI_ID_NUM', 'action'])
             ->setRowId('ID');
     }
 
@@ -93,6 +96,7 @@ class PersonsDataTable extends DataTable
             ->responsive(true)
             ->autoWidth(false)
             ->parameters([
+                'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                 'searching'   => true,
                 'searchDelay' => 500,
                 'stateSave'   => true,

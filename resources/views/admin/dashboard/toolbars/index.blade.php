@@ -46,6 +46,10 @@
     <!-- Profile Search Suggestions CSS -->
     <link href="{{ asset('css/profile-search-suggestions.css') }}?v={{ filemtime(public_path('css/profile-search-suggestions.css')) }}" rel="stylesheet" type="text/css" />
 
+    <!-- Deceased Identity Highlight CSS/JS -->
+    <link href="{{ asset('css/deceased-highlight.css') }}?v={{ filemtime(public_path('css/deceased-highlight.css')) }}" rel="stylesheet" type="text/css" />
+    <script src="{{ asset('js/deceased-highlight.js') }}?v={{ filemtime(public_path('js/deceased-highlight.js')) }}"></script>
+
     <script>
         // Frame-busting to prevent site from being loaded within a frame without permission (click-jacking)
         if (window.top != window.self) {

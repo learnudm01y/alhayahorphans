@@ -20,6 +20,8 @@ use App\Models\Data;
 use App\Models\DeadPepole;
 use App\Models\CategoryOfRelation;
 use App\Services\ExportStatus;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -995,10 +997,15 @@ class BulkExportUpdateDataExcel implements ShouldQueue
             ->setVertical(Alignment::VERTICAL_CENTER);
 
         $rowNumber = 2;
+        // التلوين لكل صف هويته تخصّ متوفى (أعمدة الهوية تُقرأ من العناوين، وترتيبها يتغيّر بالإعدادات)
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
         foreach ($rows as $row) {
             $sheet->fromArray($row, null, 'A' . $rowNumber);
+            $tinter->decorate($row, $rowNumber, $labels);
             $rowNumber++;
         }
+        $tinter->flush();
 
         foreach ($birthDateColumnIndexes as $columnIndex) {
             $column = Coordinate::stringFromColumnIndex($columnIndex);

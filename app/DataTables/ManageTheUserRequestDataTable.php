@@ -5,6 +5,7 @@ namespace App\DataTables;
 use App\Models\Data;
 use App\Models\ManageTheUserRequest;
 use App\Models\MemberTransferRequest;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Yajra\DataTables\EloquentDataTable;
 use Yajra\DataTables\Html\Builder as HtmlBuilder;
@@ -40,7 +41,7 @@ class ManageTheUserRequestDataTable extends DataTable
             })
             // Guardian ID
             ->addColumn('guardian_id', function($row) {
-                return $row->data_id_number ? $row->data_id_number : '-';
+                return DeceasedIdentityIndex::cell($row->data_id_number, DeceasedIdentityIndex::fullLabels());
             })
             // Request status badge (dynamic from الجدول RequestStatus)
             ->addColumn('request_status_badge', function($row) {
@@ -103,7 +104,7 @@ class ManageTheUserRequestDataTable extends DataTable
                     ' . $autoAccept . '
                 ';
             })
-            ->rawColumns(['action', 'request_status_badge', 'pending_members_badge'])
+            ->rawColumns(['action', 'request_status_badge', 'pending_members_badge', 'guardian_id'])
             ->setRowId('id');
     }
 
@@ -178,6 +179,7 @@ class ManageTheUserRequestDataTable extends DataTable
                 // Button::make('reload')
             ])
             ->parameters([
+                'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                 'select' => false, // منع التحديد/التفاعل
                 // اجعل رؤوس الأعمدة (header) تظهر على اليمين
                 'language' => [

@@ -222,7 +222,7 @@
     <h2 class="mb-4 text-center" style="font-family: 'Cairo', Arial, Tahoma, sans-serif;">عرض تفاصيل السجل</h2>
 
     {{-- بيانات الملف --}}
-    <div class="card card-custom p-3 mb-4">
+    <div class="{{ \App\Support\DeceasedIdentityIndex::classes($data->data_id_number, $deceasedLabels, 'card card-custom p-3 mb-4') }}">
         <div class="d-flex flex-wrap align-items-center justify-content-between mb-2 main-header-row"
              style="background: rgba(180,180,180,0.18); border-radius: 16px 16px 0 0; padding: 14px 24px; font-weight: bold; font-size: 1.3rem; font-family: 'Cairo', Arial, Tahoma, sans-serif; width: 100%;">
             <div class="d-flex align-items-center flex-wrap" style="gap: 16px;">
@@ -239,6 +239,10 @@
                         <i class="bi bi-chat-dots"></i> رسالة نصية
                     </button>
                 @endcan
+                @include('admin.dashboard.records_management.partials.add_to_deaths', [
+                    'personIdentity' => $data->data_id_number,
+                    'personName' => trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? '')),
+                ])
                 <form action="{{ route('admin.records.management.delete', $data->id) }}" method="POST" style="display:inline;" onsubmit="return confirm('هل أنت متأكد من حذف السجل؟');">
                     @csrf
                     @method('DELETE')
@@ -256,7 +260,7 @@
                 <div class="d-flex flex-column align-items-start" style="direction: rtl;">
                     <div>
                         <span class="info-label" style="font-size:1.1rem;"> رقم الهوية :</span>
-                        <span class="info-value" style="display:inline-block; font-size:1.25rem;">{{ $data->data_id_number }}</span>
+                        <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($data->data_id_number, $deceasedLabels, 'info-value') }}" style="display:inline-block; font-size:1.25rem;">{{ $data->data_id_number }}{!! \App\Support\DeceasedIdentityIndex::badge($data->data_id_number, $deceasedLabels) !!}</span>
                     </div>
                     <div>
                         <span class="info-label" style="font-size:1.1rem;">الاسم الكامل :</span>
@@ -357,8 +361,9 @@
 
         {{-- معلومات الأم على قيد الحياة --}}
         @if(isset($liveMother))
+        @php $liveMotherIdentity = $livingMotherFields->get('field_living_mother_id')?->field_value; @endphp
         <div class="mt-4 w-100">
-            <div class="card" style="border-right: 4px solid #17a2b8; background: #f8f9fa;">
+            <div class="{{ \App\Support\DeceasedIdentityIndex::classes($liveMotherIdentity, $deceasedLabels, 'card') }}" style="border-right: 4px solid #17a2b8; background: #f8f9fa;">
                 <div class="card-body" style="direction: rtl;">
                     <h6 class="mb-3" style="font-weight: bold; color: #17a2b8;">
                         معلومات الأم <small style="font-size:0.75rem; color:#17a2b8;">(انقر على القيمة لتعديلها)</small>
@@ -386,7 +391,11 @@
                                          style="font-weight:bold; cursor:pointer; display:flex; align-items:center; gap:5px;"
                                          onclick="editServerField({{ $mf->id }}, this)"
                                          title="انقر للتعديل">
+                                        @if($fKey === 'field_living_mother_id')
+                                        <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($liveMotherIdentity, $deceasedLabels, 'field-display-value') }}">{{ $mf->field_value ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($liveMotherIdentity, $deceasedLabels) !!}</span>
+                                        @else
                                         <span class="field-display-value">{{ $mf->field_value ?? '-' }}</span>
+                                        @endif
                                         <i class="fas fa-pencil-alt" style="font-size:0.7rem; color:#17a2b8; opacity:0.55; flex-shrink:0;"></i>
                                     </div>
                                 </div>
@@ -611,12 +620,12 @@
             <div class="row family-scroll-row">
                 @foreach($data->rePeople as $member)
                     <div class="col-md-6 col-lg-4 col-12 mb-4 family-member-card">
-                        <div class="card h-100 shadow-sm border-0">
+                        <div class="{{ \App\Support\DeceasedIdentityIndex::classes($member->person_id, $deceasedLabels, 'card h-100 shadow-sm border-0') }}">
                             <div class="card-body d-flex flex-column align-items-start" style="direction: rtl;">
                                 <div class="info-value mb-2" style="font-size: 1.15rem; color: #2c3e50;">
                                     {{ $member->first_name ?? '' }} {{ $member->second_name ?? '' }} {{ $member->third_name ?? '' }} {{ $member->last_name ?? '' }}
                                 </div>
-                                <div class="info-label mb-1">رقم الهوية: <span class="info-value">{{ $member->person_id ?? '-' }}</span></div>
+                                <div class="info-label mb-1">رقم الهوية: <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($member->person_id, $deceasedLabels) }}">{{ $member->person_id ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($member->person_id, $deceasedLabels) !!}</span></div>
                                 <div class="info-label mb-1">العمر: <span class="info-value">{{ $member->person_age ?? '-' }}</span></div>
                                 <div class="info-label mb-1">الجنس: <span class="info-value">
                                     @if($member->person_gender == 1) ذكر @elseif($member->person_gender == 2) أنثى @else - @endif
@@ -707,6 +716,10 @@
                                                 data-params='@json($memberExportParams)'>
                                             <i class="bi bi-file-earmark-pdf"></i> <span class="export-report-label">تصدير التقرير</span>
                                         </button>
+                                        @include('admin.dashboard.records_management.partials.add_to_deaths', [
+                                            'personIdentity' => $member->person_id,
+                                            'personName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
+                                        ])
                                     </div>
                                 </div>
                             </div>
@@ -730,11 +743,11 @@
                         $fatherAttachments = $data->deadPepole->fatherAttachments ?? collect();
                     @endphp
                     <div class="col-md-6 col-12 mb-3">
-                        <div class="card h-100 shadow-sm border-0">
+                        <div class="{{ \App\Support\DeceasedIdentityIndex::classes($data->deadPepole->father_id, $deceasedLabels, 'card h-100 shadow-sm border-0') }}">
                             <div class="card-body d-flex flex-column align-items-start" style="direction: rtl;">
                                 {{-- تم حذف صورة الأب --}}
                                 <div class="info-value mb-1">الأب: {{ $data->deadPepole->father_first_name ?? '' }} {{ $data->deadPepole->father_second_name ?? '' }} {{ $data->deadPepole->father_third_name ?? '' }} {{ $data->deadPepole->father_last_name ?? '' }}</div>
-                                <div class="info-label mb-1">رقم الهوية: <span class="info-value">{{ $data->deadPepole->father_id ?? '-' }}</span></div>
+                                <div class="info-label mb-1">رقم الهوية: <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($data->deadPepole->father_id, $deceasedLabels) }}">{{ $data->deadPepole->father_id ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($data->deadPepole->father_id, $deceasedLabels) !!}</span></div>
                                 <div class="info-label mb-1">تاريخ الوفاة: <span class="info-value">{{ $data->deadPepole->father_death_date ?? '-' }}</span></div>
                                 <div class="info-label mb-1">سبب الوفاة: <span class="info-value">{{ optional($data->deadPepole->fatherDeathReason)->description ?? '-' }}</span></div>
                                 {{-- مرفقات الأب --}}
@@ -788,11 +801,11 @@
                         $motherAttachments = $data->deadPepole->motherAttachments ?? collect();
                     @endphp
                     <div class="col-md-6 col-12 mb-3">
-                        <div class="card h-100 shadow-sm border-0">
+                        <div class="{{ \App\Support\DeceasedIdentityIndex::classes($data->deadPepole->mother_id, $deceasedLabels, 'card h-100 shadow-sm border-0') }}">
                             <div class="card-body d-flex flex-column align-items-start" style="direction: rtl;">
                                 {{-- تم حذف صورة الأم --}}
                                 <div class="info-value mb-1">الأم: {{ $data->deadPepole->mother_first_name ?? '' }} {{ $data->deadPepole->mother_second_name ?? '' }} {{ $data->deadPepole->mother_third_name ?? '' }} {{ $data->deadPepole->mother_last_name ?? '' }}</div>
-                                <div class="info-label mb-1">رقم الهوية: <span class="info-value">{{ $data->deadPepole->mother_id ?? '-' }}</span></div>
+                                <div class="info-label mb-1">رقم الهوية: <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($data->deadPepole->mother_id, $deceasedLabels) }}">{{ $data->deadPepole->mother_id ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($data->deadPepole->mother_id, $deceasedLabels) !!}</span></div>
                                 <div class="info-label mb-1">تاريخ الوفاة: <span class="info-value">{{ $data->deadPepole->mother_death_date ?? '-' }}</span></div>
                                 <div class="info-label mb-1">سبب الوفاة: <span class="info-value">{{ optional($data->deadPepole->motherDeathReason)->description ?? '-' }}</span></div>
                                 {{-- مرفقات الأم --}}
@@ -852,7 +865,7 @@
                     <div class="row">
                         @foreach($additionalDeceased as $adDeceased)
                             <div class="col-md-4 col-12 mb-3">
-                                <div class="card h-100 shadow-sm border border-danger-subtle">
+                                <div class="{{ \App\Support\DeceasedIdentityIndex::classes($adDeceased->person_id, $deceasedLabels, 'card h-100 shadow-sm border border-danger-subtle') }}">
                                     <div class="card-body" style="direction: rtl;">
                                         <div class="fw-bold mb-2">
                                             {{ trim(($adDeceased->first_name ?? '') . ' ' . ($adDeceased->second_name ?? '') . ' ' . ($adDeceased->third_name ?? '') . ' ' . ($adDeceased->last_name ?? '')) ?: '-' }}
@@ -862,7 +875,7 @@
                                         </div>
                                         @if($adDeceased->person_id)
                                             <div class="info-label mb-1">رقم الهوية:
-                                                <span class="info-value">{{ $adDeceased->person_id }}</span>
+                                                <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($adDeceased->person_id, $deceasedLabels) }}">{{ $adDeceased->person_id }}{!! \App\Support\DeceasedIdentityIndex::badge($adDeceased->person_id, $deceasedLabels) !!}</span>
                                             </div>
                                         @endif
                                         @if($adDeceased->death_date)
@@ -1187,6 +1200,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // سياق المودال الأصلي
     window._portalModalCtx = { data: null, personName: null, type: null };
+    const DECEASED_LABELS = @json($deceasedLabels);
+    // الطباعة مطابقة لـ window.deceasedNormalize في deceased-highlight.js (الملف يُحمَّل في الـ layout)
+    const deceasedLabelFor = (identity) => DECEASED_LABELS[window.deceasedNormalize(identity)] || '';
 
     window.showAdditionalInfoModal = function(data, personName, type) {
         // حفظ السياق
@@ -1225,9 +1241,10 @@ document.addEventListener('DOMContentLoaded', function() {
             data.sponsorships.forEach((sponsorship, index) => {
                 const roleColor = sponsorship.role === 'معيل' ? '#28a745' : '#007bff';
                 const roleBadge = sponsorship.role === 'معيل' ? 'bg-success' : 'bg-primary';
+                const deceasedLabel = deceasedLabelFor(sponsorship.identity_number);
 
                 htmlContent += `
-                    <div class="card mb-3" style="border: 2px solid ${roleColor}; border-radius: 10px; background: #f8f9fa;">
+                    <div class="card mb-3${deceasedLabel ? ' is-deceased' : ''}" style="border: 2px solid ${roleColor}; border-radius: 10px;${deceasedLabel ? '' : ' background: #f8f9fa;'}">
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-center mb-3">
                                 <h6 class="mb-0" style="color: ${roleColor}; font-weight: bold;">
@@ -1235,6 +1252,7 @@ document.addEventListener('DOMContentLoaded', function() {
                                     معلومات الكفالة ${index + 1}
                                 </h6>
                                 <span class="badge ${roleBadge}" style="font-size: 0.9rem;">الدور: ${sponsorship.role}</span>
+                                ${deceasedLabel ? `<span class="deceased-badge">${deceasedLabel}</span>` : ''}
                             </div>
                             <div class="row">
                                 ${sponsorship.internal_file_number ? `<div class="col-md-6 col-sm-6 col-12 mb-2"><div class="info-label">رقم الملف الداخلي</div><div class="info-value">${sponsorship.internal_file_number}</div></div>` : ''}
@@ -1784,6 +1802,97 @@ document.addEventListener('DOMContentLoaded', function() {
         ev.preventDefault();
         if (btn.disabled) { return; }
         start(btn);
+    });
+})();
+</script>
+<script>
+// أزرار «إضافة إلى قائمة الوفيات»: مفوَّض على document فلا يتعلّق بترتيب تحميل البطاقات
+(function () {
+    const CSRF = @json(csrf_token());
+    const STORE_URL = @json(route('civil-registry.deaths.store'));
+    const DEATHS_URL = @json(route('civil-registry.deaths.index'));
+    const IDLE_HTML = '<i class="bi bi-plus-circle"></i> إضافة إلى قائمة الوفيات';
+    const DONE_HTML = '<i class="bi bi-check2-circle"></i> في قائمة الوفيات';
+
+    function paint(btn, html, busy) {
+        btn.innerHTML = html;
+        btn.disabled = Boolean(busy);
+    }
+
+    async function asJson(url, options) {
+        let res;
+        try {
+            res = await fetch(url, options);
+        } catch (e) {
+            throw new Error('تعذّر التواصل مع الخادم');
+        }
+        if (res.redirected) {
+            throw new Error('انتهت الجلسة، أعد تسجيل الدخول ثم حاول مجدداً');
+        }
+        let data;
+        try {
+            data = await res.json();
+        } catch (e) {
+            throw new Error('استجابة غير متوقعة من الخادم');
+        }
+        if (!data || typeof data !== 'object') {
+            throw new Error('استجابة غير متوقعة من الخادم');
+        }
+        return data;
+    }
+
+    async function save(btn) {
+        const identity = btn.getAttribute('data-identity');
+        const name = (btn.getAttribute('data-name') || '').trim();
+        const label = name || identity;
+
+        const question = 'سيُضاف «' + label + '» (الهوية ' + identity + ') إلى قائمة الوفيات،'
+            + ' وسيُوسم في السجل المدني فوراً كمتوفى أو يُنشأ له سجل متوفى إن لم يكن مسجّلاً. متابعة؟';
+        if (!window.confirm(question)) { return; }
+
+        paint(btn, 'جارٍ الحفظ…', true);
+
+        let out;
+        try {
+            out = await asJson(STORE_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+                body: JSON.stringify({ identity_number: identity, name: name, status: 'متوفى' })
+            });
+        } catch (e) {
+            paint(btn, IDLE_HTML, false);
+            Swal.fire({ icon: 'error', title: 'لم تُضف الوفاة', text: e.message });
+            return;
+        }
+
+        // 403 من صلاحية أو تحقّق مرفوض: لا مفتاح success، فخطأ الخادم يُعرض كما جاء
+        if (out.success !== true) {
+            paint(btn, IDLE_HTML, false);
+            const detail = out.errors ? Object.values(out.errors).flat().join('، ') : '';
+            Swal.fire({
+                icon: 'error',
+                title: 'لم تُضف الوفاة',
+                text: [out.message, detail].filter(Boolean).join(' — ')
+            });
+            return;
+        }
+
+        // Duplicate يعني الصف موجود فعلاً، فالزر يبقى «في قائمة الوفيات» بلا رجوع
+        paint(btn, DONE_HTML, true);
+        Swal.fire({
+            icon: 'success',
+            title: label,
+            text: out.message,
+            footer: '<a href="' + DEATHS_URL + '" target="_blank" rel="noopener">فتح قائمة الوفيات</a>'
+        });
+    }
+
+    document.addEventListener('click', function(ev) {
+        const btn = ev.target.closest ? ev.target.closest('button.add-to-deaths-btn') : null;
+        if (!btn) { return; }
+        ev.preventDefault();
+        if (btn.disabled) { return; }
+        save(btn);
     });
 })();
 </script>

@@ -610,6 +610,26 @@ table.compact-live-mother-table thead th:nth-child(6) {
 </head>
 
 <body>
+    @php
+        // استمارة طباعة مستقلة (لا تحمّل أصول الإدارة)، فاللون يُكتب inline كما في تقرير PDF،
+        // والقائمة مبنية من هويات هذا السجل فقط لا من فهرس الموقع.
+        $reportDeceasedLabels = App\Support\DeceasedIdentityIndex::index(array_filter(array_merge(
+            [
+                $selectedMember->person_id ?? null,
+                $guardian->data_id_number ?? null,
+                optional($deadPeople)->father_id,
+                optional($deadPeople)->mother_id,
+                $liveMother->person_id ?? null,
+            ],
+            collect($siblingMembers ?? [])->pluck('person_id')->all(),
+            collect($additionalDeceased ?? [])->pluck('person_id')->all(),
+        )));
+        $deceasedCellStyle = function ($identity) use ($reportDeceasedLabels): string {
+            return App\Support\DeceasedIdentityIndex::label($identity, $reportDeceasedLabels) === null
+                ? ''
+                : 'background:#FDE8E8;color:#842029;font-weight:700;';
+        };
+    @endphp
     @if($backgroundType === 'single' && !empty($singleBg))
     <div class="fixed-bg-layer" style="background-image: url('{{ $singleBg }}');"></div>
     @endif
@@ -655,7 +675,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                                         </tr>
                                         <tr>
                                             <td class="label">رقم الهوية</td>
-                                            <td class="value">{{ $selectedMember->person_id }}</td>
+                                            <td class="value" style="{{ $deceasedCellStyle($selectedMember->person_id) }}">{{ $selectedMember->person_id }}</td>
                                             <td class="photo-cell orphan-photo-cell" rowspan="6">
                                                 @php
                                                     // البحث عن الصورة الشخصية للمكفول المحدد
@@ -771,7 +791,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                                         </tr>
                                         <tr>
                                             <td class="label">رقم الهوية</td>
-                                            <td class="value number">{{ $guardian->data_id_number }}</td>
+                                            <td class="value number" style="{{ $deceasedCellStyle($guardian->data_id_number) }}">{{ $guardian->data_id_number }}</td>
                                             <td class="photo-cell" rowspan="4">
                                                 @php
                                                     // البحث عن الصورة الشخصية للمعيل
@@ -880,7 +900,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                         @foreach($siblingMembers as $index => $member)
                             <tr>
                                 <td>{{ $member->first_name }} {{ $member->second_name }} {{ $member->third_name }} {{ $member->last_name }}</td>
-                                <td>{{ $member->person_id }}</td>
+                                <td style="{{ $deceasedCellStyle($member->person_id) }}">{{ $member->person_id }}</td>
                                 <td>{{ $member->person_gender == 1 ? 'ذكر' : ($member->person_gender == 2 ? 'أنثى' : 'غير متوفر') }}</td>
                                 <td>{{ $member->person_birth_date ? \Carbon\Carbon::parse($member->person_birth_date)->format('d/m/Y') : 'غير متوفر' }}</td>
                                 <td>{{ $member->acadimic_degree ?? 'غير متوفر' }}</td>
@@ -938,7 +958,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                             <td class="value name-value">
                                 {{ $fatherFullName ?: 'غير متوفر' }}
                             </td>
-                            <td class="value">{{ optional($deadPeople)->father_id ?? 'غير متوفر' }}</td>
+                            <td class="value" style="{{ $deceasedCellStyle(optional($deadPeople)->father_id) }}">{{ optional($deadPeople)->father_id ?? 'غير متوفر' }}</td>
                             <td class="value">
                                 {{ !empty($deadPeople?->father_death_date) ? \Carbon\Carbon::parse($deadPeople->father_death_date)->format('d/m/Y') : 'غير متوفر' }}
                             </td>
@@ -952,7 +972,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                             <td class="value name-value">
                                 {{ $motherFullName ?: 'غير متوفر' }}
                             </td>
-                            <td class="value">{{ optional($deadPeople)->mother_id ?? 'غير متوفر' }}</td>
+                            <td class="value" style="{{ $deceasedCellStyle(optional($deadPeople)->mother_id) }}">{{ optional($deadPeople)->mother_id ?? 'غير متوفر' }}</td>
                             <td class="value">
                                 {{ !empty($deadPeople?->mother_death_date) ? \Carbon\Carbon::parse($deadPeople->mother_death_date)->format('d/m/Y') : 'غير متوفر' }}
                             </td>
@@ -967,7 +987,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                                 <td class="value name-value">
                                     {{ trim(($ad->first_name ?? '') . ' ' . ($ad->second_name ?? '') . ' ' . ($ad->third_name ?? '') . ' ' . ($ad->last_name ?? '')) ?: 'غير متوفر' }}
                                 </td>
-                                <td class="value">{{ $ad->person_id ?? '-' }}</td>
+                                <td class="value" style="{{ $deceasedCellStyle($ad->person_id) }}">{{ $ad->person_id ?? '-' }}</td>
                                 <td class="value">
                                     {{ !empty($ad->death_date) ? \Carbon\Carbon::parse($ad->death_date)->format('d/m/Y') : '-' }}
                                 </td>
@@ -1007,7 +1027,7 @@ table.compact-live-mother-table thead th:nth-child(6) {
                                 @endphp
                                 {{ $liveMotherFullName ?: 'غير متوفر' }}
                             </td>
-                            <td class="value">{{ $liveMother->person_id ?? 'غير متوفر' }}</td>
+                            <td class="value" style="{{ $deceasedCellStyle($liveMother->person_id) }}">{{ $liveMother->person_id ?? 'غير متوفر' }}</td>
                             <td class="value">
                                 {{ !empty($liveMother->person_birth_date) ? \Carbon\Carbon::parse($liveMother->person_birth_date)->format('d/m/Y') : 'غير متوفر' }}
                             </td>

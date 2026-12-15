@@ -4,6 +4,7 @@ namespace App\DataTables;
 
 use App\Models\Data;
 use App\Models\RecordsManagemente;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Yajra\DataTables\EloquentDataTable;
 use Yajra\DataTables\Html\Builder as HtmlBuilder;
@@ -104,7 +105,8 @@ class RecordsManagementeDataTable extends DataTable
             ->addColumn('employment_status_name', function($row) {
                 return optional($row->employmentStatusBreadwinner)->description; // حالة عمل العائل من العلاقة
             })
-            ->rawColumns(['action'])
+            ->editColumn('data_id_number', fn ($row) => DeceasedIdentityIndex::cell($row->data_id_number, DeceasedIdentityIndex::fullLabels()))
+            ->rawColumns(['action', 'data_id_number'])
             ->setRowId('id');
     }
 
@@ -150,6 +152,7 @@ class RecordsManagementeDataTable extends DataTable
                         Button::make('print'),
                     ])
                     ->parameters([
+                        'createdRow' => DeceasedIdentityIndex::createdRowOption(),
                         'language' => [
                             'emptyTable' => 'لا توجد بيانات متاحة في الجدول',
                             'zeroRecords' => 'لم يتم العثور على سجلات مطابقة',
@@ -202,7 +205,3 @@ class RecordsManagementeDataTable extends DataTable
         return 'RecordsManagemente_' . date('YmdHis');
     }
 }
-    {
-        return 'RecordsManagemente_' . date('YmdHis');
-    }
-

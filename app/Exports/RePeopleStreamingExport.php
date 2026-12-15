@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\RePeople;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\Log;
 
 class RePeopleStreamingExport
@@ -81,7 +83,8 @@ class RePeopleStreamingExport
             'الحالة الصحية',
             'نوع الكفالة',
             'تاريخ الإنشاء',
-            'تاريخ التحديث'
+            'تاريخ التحديث',
+            DeceasedExportStyles::STATUS_TITLE
         ];
 
         fputcsv($handle, $headers);
@@ -149,7 +152,9 @@ class RePeopleStreamingExport
             $row->healthStatus?->description ?? '',
             $row->guaranteeType?->description ?? '',
             $row->created_at,
-            $row->updated_at
+            $row->updated_at,
+            // فرد الأسرة قد يكون في قائمة الوفيات رغم بقاء سجله
+            DeceasedExportStyles::statusText([$row->person_id], DeceasedIdentityIndex::fullLabels())
         ];
 
         fputcsv($this->handle, $data);

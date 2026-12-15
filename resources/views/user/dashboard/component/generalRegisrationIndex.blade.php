@@ -2,6 +2,10 @@
 @extends('user.dashboard.toolbars.index')
 
 @section('contentUser')
+    @php
+        // مساران للخطأ في index() يمرّران sponsorship=null بلا بقية الوسائط
+        $deceasedLabels = $deceasedLabels ?? [];
+    @endphp
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@700&display=swap" rel="stylesheet">
 <style>
     .card-custom {
@@ -452,15 +456,20 @@
                                         } elseif ($prefix == 'guardian') {
                                             $currentFullName = $sponsorshipGuardianName;
                                         }
+
+                                        // $fieldValues مدموجة بـ old('fields') فلا تفوت قيمة كتبها الراعي
+                                        $deceasedIdentity = $fieldValues['field_' . $prefix . '_id'] ?? null;
+                                        $deceasedIdentityLabel = \App\Support\DeceasedIdentityIndex::label($deceasedIdentity, $deceasedLabels);
                                     @endphp
 
                                     @if($isDeceasedField)
                                         {{-- حقول المتوفين - عرض عادي مع إمكانية البحث في قاعدة البيانات المركزية --}}
                                         <div class="col-12">
-                                            <div class="border rounded p-3 bg-light mb-2">
+                                            <div class="border rounded p-3 bg-light mb-2 {{ $deceasedIdentityLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
                                                 <label class="info-label fw-bold mb-2">
                                                     <i class="bi bi-person-badge me-1"></i>
                                                     {{ $field['display_name'] }}
+                                                    <span class="deceased-badge" data-deceased-badge @if($deceasedIdentityLabel === null) hidden @endif>{{ $deceasedIdentityLabel }}</span>
                                                 </label>
 
                                                 {{-- حقل رقم الهوية مع البحث التلقائي --}}
@@ -470,6 +479,7 @@
                                                         <input
                                                             type="text"
                                                             id="deceased_{{ $prefix }}_id"
+                                                            data-deceased-check
                                                             name="fields[field_{{ $prefix }}_id]"
                                                             class="form-control"
                                                             value="{{ $fieldValues['field_' . $prefix . '_id'] ?? '' }}"
@@ -599,10 +609,15 @@
                                         $nameWrapperClass = ($prefix == 'mother') ? 'mother-deceased-field' : '';
                                     @endphp
                                     <div class="col-12 {{ $nameWrapperClass }}" @if($nameWrapperStyle) style="{{ $nameWrapperStyle }}" @endif>
-                                        <div class="border rounded p-3 bg-light mb-2">
+                                        @php
+                                            $parentIdentityValue = old('fields.field_' . $prefix . '_id', $fieldValues['field_' . $prefix . '_id'] ?? '');
+                                            $parentIdentityLabel = \App\Support\DeceasedIdentityIndex::label($parentIdentityValue, $deceasedLabels);
+                                        @endphp
+                                        <div class="border rounded p-3 bg-light mb-2 {{ $parentIdentityLabel === null ? '' : 'is-deceased' }}" data-deceased-card>
                                             <label class="info-label fw-bold mb-2">
                                                 <i class="bi bi-person-badge me-1"></i>
                                                 {{ $field['display_name'] }}
+                                                <span class="deceased-badge" data-deceased-badge @if($parentIdentityLabel === null) hidden @endif>{{ $parentIdentityLabel }}</span>
                                                 @if($field['required'] ?? false)
                                                     <span class="text-danger">*</span>
                                                 @endif
@@ -617,6 +632,7 @@
                                                     </label>
                                                     <input
                                                         type="text"
+                                                        data-deceased-check
                                                         name="fields[field_{{ $prefix }}_id]"
                                                         class="form-control"
                                                         value="{{ old('fields.field_' . $prefix . '_id', $fieldValues['field_' . $prefix . '_id'] ?? '') }}"
@@ -678,11 +694,20 @@
                                         // حقول الأم مخفية افتراضياً
                                         $conditionalWrapperStyle = 'display: none;';
                                     }
+
+                                    // حقول الهويات التي تُلوَّن عند وجودها في سجل المتوفين. old() أولًا
+                                    // لأن التحقق الفاشل يعيد الصفحة بالقيمة المكتوبة لا المخزّنة.
+                                    $identityFieldColumns = ['field_data_id_number', 'field_guardian_id_owner', 'field_living_mother_id'];
+                                    $identityForField = in_array($field['db_column'], $identityFieldColumns, true)
+                                        ? old('fields.' . $field['db_column'], $value)
+                                        : null;
+                                    $identityForFieldLabel = \App\Support\DeceasedIdentityIndex::label($identityForField, $deceasedLabels);
                                 @endphp
-                                <div class="col-md-6 col-12" @if($isConditionalField) id="{{ $conditionalWrapperId }}" @endif @if($conditionalWrapperStyle) style="{{ $conditionalWrapperStyle }}" @endif>
+                                <div class="col-md-6 col-12 {{ $identityForFieldLabel === null ? '' : 'is-deceased' }}" data-deceased-card @if($isConditionalField) id="{{ $conditionalWrapperId }}" @endif @if($conditionalWrapperStyle) style="{{ $conditionalWrapperStyle }}" @endif>
                                     <label class="info-label">
                                         <i class="bi bi-dot me-1"></i>
                                         {{ $field['display_name'] }}
+                                        <span class="deceased-badge" data-deceased-badge @if($identityForFieldLabel === null) hidden @endif>{{ $identityForFieldLabel }}</span>
                                         @if($field['required'] ?? false)
                                             <span class="text-danger">*</span>
                                         @endif
@@ -695,6 +720,7 @@
                                                 type="text"
                                                 name="fields[{{ $field['db_column'] }}]"
                                                 id="guardian_identity_search"
+                                                data-deceased-check
                                                 class="form-control"
                                                 value="{{ old('fields.' . $field['db_column'], $value) }}"
                                                 placeholder="أدخل رقم الهوية (9 أرقام)"
@@ -1183,6 +1209,7 @@
                                                 type="text"
                                                 name="fields[{{ $field['db_column'] }}]"
                                                 id="bank_owner_identity"
+                                                data-deceased-check
                                                 class="form-control"
                                                 value="{{ old('fields.' . $field['db_column'], $value) }}"
                                                 placeholder="أدخل رقم الهوية (9 أرقام) للبحث في البيانات المركزية"
@@ -1218,6 +1245,7 @@
                                                 type="text"
                                                 name="fields[{{ $field['db_column'] }}]"
                                                 id="living_mother_identity"
+                                                data-deceased-check
                                                 class="form-control"
                                                 value="{{ old('fields.' . $field['db_column'], $value) }}"
                                                 placeholder="أدخل رقم الهوية (9 أرقام)"
@@ -1319,9 +1347,13 @@
                     <div id="family-members-container">
                         @if(isset($familyMembers) && $familyMembers->count() > 0)
                             @foreach($familyMembers as $index => $member)
-                                <div class="family-member-card card mb-3 p-3" data-member-id="{{ $member->id }}">
+                                @php
+                                    $memberIdentityValue = old("family_members.$index.identity_number", $member->person_id ?? '');
+                                    $memberIdentityLabel = \App\Support\DeceasedIdentityIndex::label($memberIdentityValue, $deceasedLabels);
+                                @endphp
+                                <div class="family-member-card card mb-3 p-3 {{ $memberIdentityLabel === null ? '' : 'is-deceased' }}" data-deceased-card data-member-id="{{ $member->id }}">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <h5 class="mb-0">فرد رقم {{ $index + 1 }}</h5>
+                                        <h5 class="mb-0">فرد رقم {{ $index + 1 }} <span class="deceased-badge" data-deceased-badge @if($memberIdentityLabel === null) hidden @endif>{{ $memberIdentityLabel }}</span></h5>
                                         <button type="button" class="btn btn-sm btn-danger" onclick="removeFamilyMember(this)">
                                             <i class="bi bi-trash"></i>
                                         </button>
@@ -1341,6 +1373,7 @@
                                                 <input type="text"
                                                        name="family_members[{{ $index }}][identity_number]"
                                                        id="family_member_identity_{{ $index }}"
+                                                       data-deceased-check
                                                        class="form-control"
                                                        value="{{ old("family_members.$index.identity_number", $member->person_id ?? '') }}"
                                                        placeholder="أدخل رقم الهوية (9 أرقام) "
@@ -1521,6 +1554,9 @@
 
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
         <script>
+        // خريطة هويات المتوفين لهذه الصفحة فقط (من DeceasedIdentityIndex::index)
+        window.DECEASED_LABELS = @json($deceasedLabels);
+
         // التحكم الديناميكي الكامل في حقول الأم
         function updateMotherFieldsVisibility() {
             const guardianRelationship = document.querySelector('[name="fields[field_guardian_relationship]"]') ||
@@ -2233,6 +2269,10 @@
 
             input.value = value;
             input.classList.add('field-updated');
+            // التعبئة من السجل المدني لا تُطلق input، فلا بدّ من تحديث التلوين يدويًا
+            if (input.hasAttribute('data-deceased-check') && window.deceasedLiveMark) {
+                window.deceasedLiveMark(input);
+            }
             setTimeout(function() {
                 input.classList.remove('field-updated');
             }, 1000);
@@ -3610,9 +3650,9 @@
             }
 
             const newMemberHtml = `
-                <div class="family-member-card card mb-3 p-3" data-member-id="new-${familyMemberIndex}">
+                <div class="family-member-card card mb-3 p-3" data-deceased-card data-member-id="new-${familyMemberIndex}">
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <h5 class="mb-0">فرد رقم ${familyMemberIndex + 1}</h5>
+                        <h5 class="mb-0">فرد رقم ${familyMemberIndex + 1} <span class="deceased-badge" data-deceased-badge hidden></span></h5>
                         <button type="button" class="btn btn-sm btn-danger" onclick="removeFamilyMember(this)">
                             <i class="bi bi-trash"></i>
                         </button>
@@ -3631,6 +3671,7 @@
                                 <input type="text"
                                        name="family_members[${familyMemberIndex}][identity_number]"
                                        id="family_member_identity_${familyMemberIndex}"
+                                       data-deceased-check
                                        class="form-control"
                                        placeholder="أدخل رقم الهوية (9 أرقام) "
                                        pattern="[0-9]{9,10}"

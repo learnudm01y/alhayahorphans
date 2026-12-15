@@ -250,7 +250,7 @@
                         <div class="card-body bg-white">
                             <div class="row g-4">
                                 <div class="col-md-6">
-                                    <div class="border rounded p-3 mb-2" style="background:#fff3f3;">
+                                    <div class="border rounded p-3 mb-2" style="background:var(--deceased-tint, #fff3f3);border-color:var(--deceased-border, #f1aeb5);">
                                         <span class="fw-bold text-danger"><i class="fas fa-male me-1"></i>الأب المتوفى</span>
                                         <div class="mt-2">
                                             <span class="fw-bold"><i class="fas fa-user me-1"></i>الاسم:</span> ${getVal('father_first_name')} ${getVal('father_last_name')}<br>
@@ -261,7 +261,7 @@
                                     </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <div class="border rounded p-3 mb-2" style="background:#fff3f3;">
+                                    <div class="border rounded p-3 mb-2" style="background:var(--deceased-tint, #fff3f3);border-color:var(--deceased-border, #f1aeb5);">
                                         <span class="fw-bold text-danger"><i class="fas fa-female me-1"></i>الأم المتوفية</span>
                                         <div class="mt-2">
                                             <span class="fw-bold"><i class="fas fa-user me-1"></i>الاسم:</span> ${getVal('mother_first_name')} ${getVal('mother_last_name')}<br>

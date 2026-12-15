@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Services\PersonSearchService;
 use App\Models\City;
 use App\Models\CI_PERSONAL_CD;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Yajra\DataTables\Facades\DataTables;
@@ -259,9 +261,11 @@ class PersonSearchController extends Controller
                 'تاريخ الميلاد',
                 'الجنس',
                 'المدينة',
-                'الحالة الاجتماعية'
+                'الحالة الاجتماعية',
+                DeceasedExportStyles::STATUS_TITLE
             ]);
 
+            $labels = DeceasedIdentityIndex::fullLabels();
             foreach ($persons as $person) {
                 fputcsv($file, [
                     $person->CI_ID_NUM,
@@ -269,7 +273,9 @@ class PersonSearchController extends Controller
                     $person->CI_BIRTH_DT,
                     $person->CI_SEX_CD == 1 ? 'ذكر' : 'أنثى',
                     $person->city->name ?? 'غير محدد',
-                    $person->socialStatus->name ?? 'غير محدد'
+                    $person->socialStatus->name ?? 'غير محدد',
+                    // السجل المدني لا يحدّث حالة الوفاة دائمًا، فالهوية هي الدليل
+                    DeceasedExportStyles::statusText([$person->CI_ID_NUM], $labels)
                 ]);
             }
 

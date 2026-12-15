@@ -2344,6 +2344,71 @@
                 });
             });
 
+            // إضافة المكفول إلى قائمة الوفيات: الصف يُرسل هويته للمساس في شاشة الوفيات نفسه
+            $(document).on('click', '.add-death-sponsorship', function() {
+                const btn = $(this);
+                const identity = String(btn.data('identity') || '').trim();
+                const name = String(btn.data('name') || '').trim();
+
+                if (!identity) {
+                    return;
+                }
+
+                const safeName = $('<div>').text(name || identity).html();
+
+                Swal.fire({
+                    title: 'إضافة إلى قائمة الوفيات؟',
+                    html: '<strong>' + safeName + '</strong><br>يُسجَّل «متوفى» في قائمة الوفيات، ثم تُوسم هويته في السجل المدني أو يُنشأ لها سجل متوفى إن لم يكن لها سجل.',
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonColor: '#d33',
+                    cancelButtonColor: '#3085d6',
+                    confirmButtonText: 'نعم، سجّل الوفاة',
+                    cancelButtonText: 'إلغاء'
+                }).then((result) => {
+                    if (!result.isConfirmed) {
+                        return;
+                    }
+
+                    btn.prop('disabled', true);
+
+                    $.ajax({
+                        url: '{{ route("civil-registry.deaths.store") }}',
+                        type: 'POST',
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        },
+                        data: {
+                            _token: '{{ csrf_token() }}',
+                            identity_number: identity,
+                            name: name,
+                            status: @json(\App\Models\DeathRecord::STATUS_DEAD)
+                        },
+                        success: function(response) {
+                            Swal.fire(
+                                response.success ? 'تم' : 'لم تُنفَّذ الكتابة',
+                                response.message,
+                                response.success ? 'success' : 'warning'
+                            );
+                            $('#sponsorships-table').DataTable().ajax.reload(null, false);
+                        },
+                        error: function(xhr) {
+                            let message = 'تعذّر الحفظ، أعد المحاولة.';
+                            if (xhr.responseJSON && xhr.responseJSON.message) {
+                                message = xhr.responseJSON.message;
+                            } else if (xhr.status === 403) {
+                                message = 'لا صلاحية «إضافة مواطن» لهذا الحساب.';
+                            }
+                            Swal.fire('خطأ', message, 'error');
+                        },
+                        complete: function() {
+                            btn.prop('disabled', false);
+                        }
+                    });
+                });
+            });
+
             // Regenerate File Number
             $(document).on('click', '.regenerate-file-number', function() {
                 const btn = $(this);

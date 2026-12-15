@@ -21,6 +21,7 @@ use App\Models\Attachment;
 use App\Models\GoogleDriveUpload;
 use App\Jobs\ProcessRcloneUploadJob;
 use App\Services\AttachmentFilenameGenerator;
+use App\Support\DeceasedIdentityIndex;
 use App\Models\PortalGeneralRegistrationFieldValue;
 use App\Services\GoogleDriveService;
 use App\Services\RcloneGoogleDriveService;
@@ -1185,6 +1186,8 @@ $groupedFields = $sorted;
             'deceased_doc_types' => count($attachmentDocTypes['deceased'] ?? []),
         ]);
 
+        $deceasedLabels = $this->deceasedLabelsFor($sponsorship, $fieldValues, $familyMembers, $approvedBankAccount);
+
         return view('user.dashboard.component.generalRegisrationIndex', compact(
             'sponsorship',
             'enabledFields',
@@ -1192,6 +1195,7 @@ $groupedFields = $sorted;
             'approvedBankAccount',
             'fieldsConfig',
             'fieldValues',
+            'deceasedLabels',
             'housingStatuses',
             'housingTypes',
             'healthStatuses',
@@ -1218,6 +1222,31 @@ $groupedFields = $sorted;
             'showFamilyAttachmentsSection',
             'compressAttachments'
         ));
+    }
+
+    /**
+     * وُسم هويات هذه الصفحة وحدها: البوابة صفحة مسجّلة الدخول، وإرسال فهرس الوفيات
+     * الكامل إلى المتصفح كشفٌ لبيانات بقية الأسر. القيم من $fieldValues بعد
+     * mergeOldInputFields، أي ما يراه الراعي معروضًا فعلًا.
+     */
+    private function deceasedLabelsFor($sponsorship, array $fieldValues, $familyMembers, $approvedBankAccount): array
+    {
+        $identities = collect(array_merge(
+            [
+                $sponsorship?->identity_number,
+                $sponsorship?->guardian_identity_number,
+                $fieldValues['field_data_id_number'] ?? null,
+                $fieldValues['field_father_id'] ?? null,
+                $fieldValues['field_mother_id'] ?? null,
+                $fieldValues['field_living_mother_id'] ?? null,
+                $fieldValues['field_guardian_id_owner'] ?? null,
+                $approvedBankAccount?->person_owner_identity_number,
+            ],
+            collect($familyMembers ?? [])->pluck('person_id')->all(),
+            collect(old('family_members', []))->pluck('identity_number')->all(),
+        ))->filter(fn ($identity) => trim((string) $identity) !== '')->unique()->values()->all();
+
+        return DeceasedIdentityIndex::index($identities);
     }
 
     /**

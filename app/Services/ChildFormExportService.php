@@ -6,6 +6,8 @@ use App\Models\Data;
 use App\Models\DeadPepole;
 use App\Models\GuardianBankAccount;
 use App\Models\RePeople;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,6 +40,7 @@ class ChildFormExportService
         'field_mother_last_name',
         'field_mother_id',
         'field_data_phone_number',
+        'field_health_status',
     ];
 
     private const MOTHER_STATUS_ALIVE = 'alive';
@@ -55,6 +58,7 @@ class ChildFormExportService
     private array $portalByIdentity = [];
     private array $relations = [];
     private array $bankNames = [];
+    private array $healthStatuses = [];
 
     /**
      * بناء ملف Excel بصيغة استمارة الطفل (القالب A–Y) مع أعمدة إضافية بعد Y.
@@ -89,6 +93,15 @@ class ChildFormExportService
 
         $this->writeExtraHeaders($sheet, $extraColumns);
 
+        // كل صف مكفول واحد، فحالة الوفاة تُقرأ من هويته في عمود B فقط؛
+        // تلوين بأم أو معيل أو صاحب حساب متوفى يجعل حيّاً يبدو متوفى.
+        $labels = DeceasedIdentityIndex::fullLabels();
+        $tinter = new DeceasedExportStyles(
+            $sheet,
+            ['B'],
+            Coordinate::stringFromColumnIndex(25 + count($extraColumns))
+        );
+
         $rowNumber = self::DATA_START_ROW;
         $index = 1;
         foreach ($rows as $sponsorship) {
@@ -98,9 +111,12 @@ class ChildFormExportService
                 $this->extraValues($sponsorship, $extraColumns)
             );
             $sheet->fromArray($values, null, 'A' . $rowNumber, true);
+            $tinter->decorate($values, $rowNumber, $labels);
             $rowNumber++;
             $index++;
         }
+
+        $tinter->flush();
 
         $this->forceTextCells($sheet, $lastDataRow, $extraColumns);
 
@@ -134,6 +150,48 @@ class ChildFormExportService
         }
 
         return (string) $bankName;
+    }
+
+    /**
+     * الحالة الصحية للمكفول: re_people أولاً ثم قيمة النموذج المحفوظة في portal.
+     */
+    public function healthStatusFor($sponsorship): ?string
+    {
+        $record = $this->orphanRecord($sponsorship);
+
+        return $this->healthStatusText($record->person_health_status ?? null)
+            ?? $this->healthStatusText($this->portalValue($sponsorship, 'field_health_status'));
+    }
+
+    /**
+     * وصف الحالة الصحية للمكفول، وملاحظات الفرد بديلاً عنه عند فراغه.
+     */
+    public function healthDescriptionFor($sponsorship): ?string
+    {
+        $record = $this->orphanRecord($sponsorship);
+        if (!$record) {
+            return null;
+        }
+
+        return $this->stringOrNull($record->person_health_note)
+            ?? $this->stringOrNull($record->person_note);
+    }
+
+    /**
+     * معرّف الكتالوج يُترجم إلى وصفه، أما النص الحر فيُترك كما هو.
+     */
+    private function healthStatusText($value): ?string
+    {
+        $value = $this->stringOrNull($value);
+        if ($value === null) {
+            return null;
+        }
+
+        if (!is_numeric($value)) {
+            return $value;
+        }
+
+        return $this->stringOrNull($this->healthStatuses[(int) $value] ?? null);
     }
 
     /**
@@ -220,6 +278,7 @@ class ChildFormExportService
         $this->portalByIdentity = [];
         $this->relations = [];
         $this->bankNames = [];
+        $this->healthStatuses = [];
 
         foreach ($rows->chunk(500) as $chunk) {
             $identities = $chunk->pluck('identity_number')->filter()->unique()->values()->all();
@@ -304,6 +363,12 @@ class ChildFormExportService
             if (Schema::hasTable('bank_names')) {
                 DB::table('bank_names')->get()->each(function ($record) {
                     $this->bankNames[(int) $record->id] = $record->description;
+                });
+            }
+
+            if (Schema::hasTable('health_statuses')) {
+                DB::table('health_statuses')->get()->each(function ($record) {
+                    $this->healthStatuses[(int) $record->id] = $record->description;
                 });
             }
         }
@@ -732,13 +797,14 @@ class ChildFormExportService
             return $status;
         }
 
+        // كون المعيل هو الأم دليل على حياتها يسبق استنتاج سجل الوفيات، ما لم تكن الكفالة مسجّلة بأم متوفاة.
+        if ($this->guardianIsMother($sponsorship) && !$this->isDeceasedMotherSponsorship($sponsorship)) {
+            return self::MOTHER_STATUS_ALIVE;
+        }
+
         $dead = $this->deadPeopleFor($sponsorship, $portal);
         if ($dead && $this->deadRecordHasMotherData($dead)) {
             return self::MOTHER_STATUS_DECEASED;
-        }
-
-        if ($this->guardianIsMother($sponsorship)) {
-            return self::MOTHER_STATUS_ALIVE;
         }
 
         if ($this->hasPortalValue($portal, [
@@ -809,8 +875,16 @@ class ChildFormExportService
             'second' => $record->mother_second_name ?? null,
             'third' => $record->mother_third_name ?? null,
             'last' => $record->mother_last_name ?? null,
-            'id' => $record->mother_id ?? null,
+            // صفر هو القيمة الافتراضية للعمود في القاعدة، وليس هوية حقيقية.
+            'id' => $this->nonZeroIdentityOrNull($record->mother_id ?? null),
         ], ['first', 'second', 'third', 'last', 'id']);
+    }
+
+    private function nonZeroIdentityOrNull($value): ?string
+    {
+        $value = $this->stringOrNull($value);
+
+        return $value === null || (bool) preg_match('/^0+$/u', $value) ? null : $value;
     }
 
     private function guardianIsMother($sponsorship): bool

@@ -138,6 +138,15 @@
             });
         }
 
+        function identityCell(record) {
+            const td = element('td', record.identity_number ?? '—');
+            if (!record.deceased_label) return td;
+            td.classList.add('deceased-id');
+            td.title = record.deceased_label;
+            td.append(element('span', record.deceased_label, 'deceased-badge'));
+            return td;
+        }
+
         function phoneCell(record) {
             const td = element('td');
             [record.phone, record.alt_phone].forEach((phone, index) => {
@@ -181,7 +190,8 @@
             body.replaceChildren();
             result.data.forEach(record => {
                 const row = element('tr');
-                row.append(element('td', record.full_name || 'غير محدد'), element('td', record.identity_number ?? '—'), element('td', record.file_id_number ?? '—'), phoneCell(record));
+                if (record.deceased_label) row.classList.add('is-deceased');
+                row.append(element('td', record.full_name || 'غير محدد'), identityCell(record), element('td', record.file_id_number ?? '—'), phoneCell(record));
                 row.append(element('td', record.age ?? '—'), element('td', record.gender || '—'), element('td', record.city_name || '—'));
                 row.append(element('td', record.address || '—', 'search-address'), element('td', record.request_status_name || '—'), element('td', record.record_type));
                 const actions = element('td');

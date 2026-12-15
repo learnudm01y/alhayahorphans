@@ -7,6 +7,8 @@ use App\Models\Sponsorship;
 use App\Services\AttachmentAuditService;
 use App\Services\GuardianDuplicateMergeService;
 use App\Services\GuardianFileService;
+use App\Support\DeceasedExportStyles;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -369,6 +371,7 @@ class AttachmentAuditController extends Controller
             // Data rows
             $row = 2;
             $index = 1;
+            $labels = DeceasedIdentityIndex::fullLabels();
             foreach ($data as $person) {
                 $sheet->setCellValue('A' . $row, $index);
                 $sheet->setCellValue('B' . $row, $person['person_id'] ?? '');
@@ -378,11 +381,10 @@ class AttachmentAuditController extends Controller
                 $sheet->setCellValue('F' . $row, $person['attachment_count'] ?? 0);
                 $sheet->setCellValue('G' . $row, ($person['attachment_count'] ?? 0) == 0 ? 'بدون مرفقات' : '');
 
-                // Highlight row red if no attachments
-                if (($person['attachment_count'] ?? 0) == 0) {
-                    $sheet->getStyle('A' . $row . ':G' . $row)->getFill()
-                        ->setFillType(Fill::FILL_SOLID)
-                        ->getStartColor()->setRGB('FDE8E8');
+                // «بدون مرفقات» و«هوية متوفى» درجة واحدة، فلا يُطبَّق تنسيقان على الصف نفسه
+                if (($person['attachment_count'] ?? 0) == 0
+                    || DeceasedIdentityIndex::label($person['person_id'] ?? '', $labels) !== null) {
+                    DeceasedExportStyles::fillRow($sheet, $row, 'G');
                 }
 
                 $row++;
