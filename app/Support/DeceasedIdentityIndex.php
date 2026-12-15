@@ -210,16 +210,18 @@ final class DeceasedIdentityIndex
                 continue;
             }
             // كل صيغ الكتابة: النيء والمطبّع والعربي، لأن الخزن قد يكون بأي منها
-            $candidates[$raw] = true;
+            $candidates[] = $raw;
             $key = self::normalize($raw);
             if ($key !== '') {
-                $candidates[$key] = true;
-                $candidates[self::toArabicDigits($key)] = true;
+                $candidates[] = $key;
+                $candidates[] = self::toArabicDigits($key);
             }
-            $candidates[self::toArabicDigits($raw)] = true;
+            $candidates[] = self::toArabicDigits($raw);
         }
 
-        $ids = array_keys($candidates);
+        // قائمة لا مفاتيح: مفتاح المصفوفة يحوّل الرقم النصي إلى int، فيقارن MySQL
+        // عدديًا ويتجاهل الفهرس (ثانية كاملة على deaths_list)، وتضيع الأصفار السابقة.
+        $ids = array_values(array_unique($candidates));
         sort($ids);
         if ($ids === []) {
             return [];

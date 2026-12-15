@@ -509,6 +509,38 @@ class DeceasedCardHighlightTest extends TestCase
         $this->assertSame(0, $exitCode, 'Blade ترجم إلى PHP غير صالح: ' . implode("\n", $output));
     }
 
+    /** الفهرس يرسل نصوصًا لا أعدادًا: المقارنة العددية تُهمل فهرس VARCHAR على الإنتاج. */
+    public function test_identity_candidates_reach_the_query_as_strings(): void
+    {
+        $this->schema();
+        DB::table('dead_people')->insert(['re_file_id' => '027699', 'father_id' => '4048001', 'mother_id' => null]);
+
+        $bindings = [];
+        DB::listen(function ($query) use (&$bindings): void {
+            if (str_contains($query->sql, 'father_id')) {
+                $bindings = array_merge($bindings, $query->bindings);
+            }
+        });
+
+        DeceasedIdentityIndex::index(['4048001', '٤٠٤٨٠٠١']);
+
+        $this->assertNotSame([], $bindings, 'لم تُلتقط استعلامات الهوية');
+        foreach ($bindings as $value) {
+            $this->assertIsString($value, 'مرشّح الهوية يصل نصًّا ليطابق عمود VARCHAR بفهرسه');
+        }
+    }
+
+    /** الأصفار السابقة كانت تسقط لأن قيمة الهوية كانت تُخزن في مفتاح مصفوفة. */
+    public function test_leading_zero_identity_still_matches_the_stored_spelling(): void
+    {
+        $this->schema();
+        DB::table('additional_deceased')->insert(['re_file_id' => '027698', 'person_id' => '0012345']);
+
+        $labels = DeceasedIdentityIndex::index(['0012345']);
+
+        $this->assertArrayHasKey('0012345', $labels, 'هوية نصية بأصفار سابقة تظل مقيّمة');
+    }
+
     protected function tearDown(): void
     {
         (new Filesystem)->deleteDirectory($this->isolatedStorage, true);
