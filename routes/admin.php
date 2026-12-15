@@ -733,6 +733,9 @@ Route::prefix('admin')->group(function () {
         Route::get('deaths', [DeathsController::class, 'index'])
             ->middleware('permission:عرض قسم إدارة السجل المدني|السجل المدني الجديد')
             ->name('civil-registry.deaths.index');
+        Route::post('deaths', [DeathsController::class, 'store'])
+            ->middleware('permission:عرض قسم إدارة السجل المدني|إضافة مواطن')
+            ->name('civil-registry.deaths.store');
         Route::get('deaths/template', [DeathsController::class, 'importTemplate'])
             ->middleware('permission:عرض قسم إدارة السجل المدني|إضافة مواطن')
             ->name('civil-registry.deaths.template');

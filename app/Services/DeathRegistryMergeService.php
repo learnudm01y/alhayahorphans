@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DeathRecord;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -110,6 +111,35 @@ class DeathRegistryMergeService
     }
 
     /**
+     * تطبيق صف واحد بلا طابور: للإدخال الفردي من الشاشة، فلا ينتظر المشرف عاملاً
+     * ولا يوقفه حدّ السلامة — الدفعة القادمة من ملف هي ما يحتاج تأكيداً.
+     *
+     * الكتابة نفسها مشروطة كما في الدفعة (CI_DEAD_DT فارغ/0، وcivil_matched = 0)،
+     * فإعادة الطلب على الهوية نفسها لا تُنشئ سجلاً ثانياً في persons.
+     *
+     * @return array{state:int,action:string,placeholder:int,invalid:int}
+     */
+    public function applyOne(DeathRecord $record): array
+    {
+        $stats = $this->counters(0) + ['samples' => []];
+
+        $this->applyBatch(collect([$record]), $stats, false);
+
+        $state = (int) ($record->fresh()->civil_matched ?? 0);
+
+        return [
+            'state'  => $state,
+            'action' => match ($state) {
+                self::MATCH_FLAGGED => 'flagged',
+                self::MATCH_CREATED => 'created',
+                default             => 'pending',
+            },
+            'placeholder' => (int) $stats['placeholder'],
+            'invalid'     => (int) $stats['invalid'],
+        ];
+    }
+
+    /**
      * @param  int|null  $limit       أقصى عدد صفوف تُعالَج في هذه الجولة (مرحلة التجربة)
      * @param  bool      $dryRun      حساب وتقرير بلا أي كتابة
      * @param  int       $maxSeconds  صفر = بلا حد (سطر الأوامر)، وغير ذلك يترك العمل للاستئناف
@@ -176,6 +206,7 @@ class DeathRegistryMergeService
             if ($stats['finished']) {
                 Cache::forget(self::CURSOR_KEY);
             }
+            DeceasedIdentityIndex::invalidate();
         }
 
         return $stats;

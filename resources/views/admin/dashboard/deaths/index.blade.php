@@ -18,6 +18,10 @@
 
                         <div class="d-flex flex-wrap justify-content-start gap-2">
                             <button type="button" class="btn btn-light btn-sm d-flex align-items-center"
+                                    data-bs-toggle="modal" data-bs-target="#deathsAddModal">
+                                <i class="bi bi-person-plus me-1"></i> إضافة وفاة فردية
+                            </button>
+                            <button type="button" class="btn btn-light btn-sm d-flex align-items-center"
                                     data-bs-toggle="modal" data-bs-target="#deathsImportModal">
                                 <i class="bi bi-upload me-1"></i> رفع قائمة الوفيات
                             </button>
@@ -160,6 +164,60 @@
         </div>
     </div>
 
+    <!-- Modal إضافة وفاة فردية -->
+    <div class="modal fade" id="deathsAddModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title"><i class="bi bi-person-plus me-2"></i> إضافة وفاة فردية</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="deathsAddForm">
+                    @csrf
+                    <div class="modal-body">
+                        <div id="deathsAddAlert" class="alert d-none small py-2"></div>
+
+                        <div class="mb-3">
+                            <label for="deaths_add_identity" class="form-label">رقم الهوية <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="deaths_add_identity" name="identity_number"
+                                   dir="ltr" inputmode="numeric" autocomplete="off" maxlength="20" required>
+                            <div class="text-danger small mt-1" id="deaths_add_identity_error"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="deaths_add_name" class="form-label">الاسم</label>
+                            <input type="text" class="form-control" id="deaths_add_name" name="name" maxlength="255">
+                            <div class="form-text">
+                                إن لم يكن للهوية سجل في السجل المدني يُنشأ لها سجل بهذا الاسم بعد تقسيمه على
+                                (الاسم، الأب، الجدّ، العائلة). وأما الموجودة في السجل المدني فاسمها لا يتغيّر.
+                            </div>
+                        </div>
+
+                        <div class="mb-1">
+                            <label for="deaths_add_status" class="form-label">الحالة <span class="text-danger">*</span></label>
+                            <select class="form-select" id="deaths_add_status" name="status">
+                                <option value="متوفى" selected>متوفى</option>
+                                <option value="حي">حي</option>
+                                <option value="غير محدد">غير محدد</option>
+                            </select>
+                            <div class="form-text">
+                                «متوفى» تُوسِم صاحبها في السجل المدني فوراً، أو تُنشئ له سجلاً متوفى إن لم يكن مسجّلاً.
+                                أما «حي» و«غير محدد» فتُضافان إلى القائمة بلا أثر على السجل المدني.
+                                وإذا كانت الهوية مسجّلة بحالة أرفع من المختارة فلا تُخفَّض، وتظهر رسالة بالتعارض.
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إغلاق</button>
+                        <button type="submit" class="btn btn-danger" id="deathsAddSubmitBtn">
+                            <i class="bi bi-check-lg"></i> حفظ
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal تقرير أخطاء الرفع -->
     <div class="modal fade" id="deathsImportErrorsModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -215,6 +273,67 @@
                 a.click();
                 document.body.removeChild(a);
                 URL.revokeObjectURL(a.href);
+            });
+
+            /* ===== الإضافة الفردية: صف واحد يُطبَّق فوراً ثم تُفرَّغ الحقول للتالية ===== */
+            $('#deathsAddForm').on('submit', function (e) {
+                e.preventDefault();
+
+                var $btn = $('#deathsAddSubmitBtn').prop('disabled', true);
+                var $alert = $('#deathsAddAlert')
+                    .removeClass('d-none alert-success alert-danger alert-warning')
+                    .addClass('alert-secondary')
+                    .text('جارٍ الحفظ…');
+                $('#deaths_add_identity_error').text('');
+
+                function renderAdd(resp) {
+                    $btn.prop('disabled', false);
+                    var ok = !!(resp && resp.success);
+                    $alert.removeClass('alert-secondary alert-success alert-danger')
+                        .addClass(ok ? 'alert-success' : 'alert-danger')
+                        .text((resp && resp.message) ? resp.message : 'تعذّر حفظ السجل');
+
+                    if (resp && resp.errors && resp.errors.identity_number) {
+                        $('#deaths_add_identity_error').text(resp.errors.identity_number);
+                    }
+                    if (!ok) return;
+
+                    if (resp.chips) {
+                        $('#deathsChipMatched').text(resp.chips.matched);
+                        $('#deathsChipCreated').text(resp.chips.created);
+                        $('#deathsChipPending').text(resp.chips.pending);
+                    }
+                    if (typeof $.fn.DataTable !== 'undefined' && $.fn.DataTable.isDataTable('#deaths-table')) {
+                        $('#deaths-table').DataTable().ajax.reload(null, false);
+                    }
+
+                    $('#deaths_add_name').val('');
+                    $('#deaths_add_identity').val('').focus();
+                }
+
+                $.ajax({
+                    url: @json(route('civil-registry.deaths.store')),
+                    type: 'POST',
+                    dataType: 'json',
+                    headers: {
+                        'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content'),
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    data: {
+                        identity_number: String($('#deaths_add_identity').val() || '').trim(),
+                        name: String($('#deaths_add_name').val() || '').trim(),
+                        status: $('#deaths_add_status').val()
+                    }
+                })
+                    .done(renderAdd)
+                    .fail(function (jq) { renderAdd(jq.responseJSON); });
+            });
+
+            $('#deathsAddModal').on('hidden.bs.modal', function () {
+                $('#deathsAddAlert').addClass('d-none').text('');
+                $('#deaths_add_identity_error').text('');
+                $('#deathsAddSubmitBtn').prop('disabled', false);
             });
 
             // تأكيد الدمج: صار مهمة طابور، فلا تعليق للطلب ولا 524 في المنتصف

@@ -7,9 +7,11 @@ use App\Http\Controllers\Controller;
 use App\Jobs\MergeDeathsIntoRegistryJob;
 use App\Models\DeathRecord;
 use App\Services\DeathRegistryMergeService;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class DeathsController extends Controller
 {
@@ -43,6 +45,164 @@ class DeathsController extends Controller
             'mergeRunning' => $this->merger->isRunning(),
             'mergeProgress' => $this->merger->progress(),
         ]);
+    }
+
+    /**
+     * إضافة وفاة فردية من الشاشة: تُحفظ في deaths_list، وإن كانت «متوفى» تُطبَّق على
+     * persons في نفس الطلب. الصف الواحد لا يمرّ بالطابور ولا بحدّ السلامة لأنه قرار
+     * يدوي على هوية واحدة مكتوبة أمام المشرف، لا دفعة وردت من ملف.
+     */
+    public function store(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'identity_number' => ['required', 'string', 'regex:/^\d{1,20}$/'],
+            'name'            => 'nullable|string|max:255',
+            'status'          => ['required', Rule::in([
+                DeathRecord::STATUS_DEAD, DeathRecord::STATUS_ALIVE, DeathRecord::STATUS_UNKNOWN,
+            ])],
+        ], [
+            'identity_number.required' => 'رقم الهوية مطلوب',
+            'identity_number.regex'    => 'رقم الهوية يجب أن يكون أرقاماً فقط بلا مسافات ولا رموز',
+            'status.required'          => 'الحالة مطلوبة',
+        ]);
+
+        if ($validator->fails()) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'outcome' => 'invalid',
+                    'message' => 'تحقّق من المدخلات',
+                    'errors'  => $validator->errors(),
+                ], 422);
+            }
+
+            return back()->withErrors($validator)->withInput();
+        }
+
+        $identity = trim((string) $request->input('identity_number'));
+        $name = trim((string) $request->input('name'));
+        $status = (string) $request->input('status');
+
+        // الرتبة الأعلى هي المعتمدة عند تكرار الهوية، كما في تصعيد الحالة أثناء الرفع
+        $record = DeathRecord::query()
+            ->where('identity_number', $identity)
+            ->get()
+            ->sortByDesc(fn (DeathRecord $row) => DeathRecord::rank($row->status))
+            ->first();
+
+        $outcome = 'created';
+        $wrote = false;
+
+        if ($record === null) {
+            $record = DeathRecord::query()->create([
+                'identity_number' => $identity,
+                'name'            => $name,
+                'status'          => $status,
+                'civil_matched'   => 0,
+                'source_file'     => 'إدخال يدوي',
+                'imported_by'     => auth()->id(),
+            ]);
+            $wrote = true;
+            $message = "أُضيف سجل {$identity} بحالة «{$status}»";
+        } else {
+            $comparison = DeathRecord::rank($status) <=> DeathRecord::rank((string) $record->status);
+
+            if ($comparison < 0) {
+                return $this->individualResult($request, [
+                    'success' => false,
+                    'outcome' => 'conflict',
+                    'message' => "الهوية {$identity} مسجّلة «{$record->status}» و«{$status}» أخفض رتبة منها، فلم تُغيَّر ولم تُوسم.",
+                ], 422);
+            }
+
+            $message = "الهوية {$identity} مسجّلة «{$status}» مسبقاً";
+            $outcome = 'duplicate';
+
+            if ($comparison > 0) {
+                $record->status = $status;
+                $record->source_file = 'إدخال يدوي';
+                $record->civil_matched = 0;
+
+                // اسم فارغ في الصف القديم يمتلئ، أما اسم مُدخل فلا يُستبدل بآخر مكتوب الآن
+                if ($name !== '' && trim((string) $record->name) === '') {
+                    $record->name = $name;
+                }
+
+                $record->save();
+                $wrote = true;
+                $outcome = 'updated';
+                $message = "حُدِّثت حالة {$identity} إلى «{$status}»";
+            }
+        }
+
+        $applyNote = '';
+
+        if ($status === DeathRecord::STATUS_DEAD && (int) $record->civil_matched === 0) {
+            try {
+                $applied = $this->merger->applyOne($record);
+                $wrote = true;
+
+                // الدمج كتب civil_matched باستعلام، فالموديل في الذاكرة يبقى 0 بلا هذه المزامنة
+                $record->civil_matched = $applied['state'];
+
+                $applyNote = match ($applied['action']) {
+                    'flagged' => 'ووُسِمت في السجل المدني كمتوفاة',
+                    'created' => 'وأُنشئ لها سجل متوفى في السجل المدني'
+                        . ($applied['placeholder'] > 0 ? ' (بعض خانات الاسم «غير معروف»)' : ''),
+                    'pending' => 'وبقيت بانتظار الدمج',
+                    default => 'وتعذّر تطبيقها على السجل المدني',
+                };
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('deaths individual apply failed', [
+                    'identity' => $identity,
+                    'reason'   => $e->getMessage(),
+                ]);
+                $applyNote = 'وفشل تطبيقها على السجل المدني: ' . $e->getMessage();
+            }
+        } elseif ($status !== DeathRecord::STATUS_DEAD) {
+            $applyNote = '، ولا أثر لها على السجل المدني';
+        }
+
+        if ($applyNote !== '') {
+            $message .= str_starts_with($applyNote, '،') ? $applyNote : '، ' . $applyNote;
+        }
+
+        if ($wrote) {
+            DeceasedIdentityIndex::invalidate();
+        }
+
+        return $this->individualResult($request, [
+            'success' => true,
+            'outcome' => $outcome,
+            'message' => $message,
+            'record'  => [
+                'id'              => $record->id,
+                'identity_number' => $record->identity_number,
+                'name'            => $record->name,
+                'status'          => $record->status,
+                'civil_matched'   => (int) $record->civil_matched,
+            ],
+            'chips' => [
+                'matched' => $this->merger->flaggedCount(),
+                'created' => $this->merger->createdCount(),
+                'pending' => $this->merger->pendingCount(),
+            ],
+        ]);
+    }
+
+    /**
+     * ردّ الإضافة الفردية: JSON للنموذج الذي يُرسل بالمزايا، وتحويل مع رسالة بلا جافاسكربت.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function individualResult(Request $request, array $payload, int $status = 200)
+    {
+        if ($request->expectsJson()) {
+            return response()->json($payload, $status);
+        }
+
+        return redirect()->route('civil-registry.deaths.index')
+            ->with($payload['success'] ? 'success' : 'error', $payload['message']);
     }
 
     /**
@@ -324,6 +484,8 @@ class DeathsController extends Controller
                 . '، مكرر ' . $stat['duplicates'] . '، أخطاء ' . $stat['errors'];
         }
 
+        DeceasedIdentityIndex::invalidate();
+
         $result = [
             'success' => $imported > 0 || $updated > 0 || $mergeStarted,
             'imported' => $imported,
@@ -411,6 +573,7 @@ class DeathsController extends Controller
     public function destroy(DeathRecord $death)
     {
         $death->delete();
+        DeceasedIdentityIndex::invalidate();
 
         return redirect()->route('civil-registry.deaths.index')->with('success', 'تم حذف السجل');
     }
