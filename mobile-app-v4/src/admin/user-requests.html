@@ -55,7 +55,7 @@
         var columns = [
             { key: 'id', label: '#' },
             { key: 'data_first_name', label: 'الاسم' },
-            { key: 'data_id_number', label: 'الهوية' },
+            { key: 'data_id_number', label: 'الهوية', render: function (v, row) { return CrudHelper.deceasedCell(v, row); } },
             { key: 'file_id_number', label: 'رقم الملف' },
             {
                 key: 'data_request_status', label: 'الحالة', render: function (v) {
@@ -79,6 +79,7 @@
                     res && res.offline ? 'وضع Offline.' : '';
 
                 CrudHelper.renderTable(document.getElementById('table-wrap'), columns, rows, {
+                    rowClass: CrudHelper.deceasedRowClass,
                     emptyText: 'لا طلبات.',
                     actions: {
                         view: function (row) {

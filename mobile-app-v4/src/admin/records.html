@@ -54,7 +54,7 @@
             { key: 'data_first_name', label: 'الاسم الأول' },
             { key: 'data_father_name', label: 'اسم الأب' },
             { key: 'data_family_name', label: 'اسم العائلة' },
-            { key: 'data_id_number', label: 'رقم الهوية' },
+            { key: 'data_id_number', label: 'رقم الهوية', render: function (v, row) { return CrudHelper.deceasedCell(v, row); } },
             { key: 'data_gender', label: 'الجنس' },
             { key: 'data_birth_date', label: 'تاريخ الميلاد' },
             {
@@ -82,6 +82,7 @@
                         (res && res.generated_at ? 'آخر تحديث: ' + res.generated_at : '');
 
                 CrudHelper.renderTable(document.getElementById('table-wrap'), columns, rows, {
+                    rowClass: CrudHelper.deceasedRowClass,
                     emptyText: 'لا سجلات — أول مزامنة ستجلبها أو ابدأ بإدخال جديد.',
                     actions: {
                         view: function (row) {

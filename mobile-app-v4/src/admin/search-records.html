@@ -213,9 +213,10 @@
                     var extra = r.match_reason
                         ? '<span class="badge badge-info">' + r.match_reason + '</span>'
                         : (r.table || r.source || '');
-                    html += '<div class="search-result">' +
+                    html += '<div class="search-result ' + CrudHelper.deceasedRowClass(r) + '">' +
                         '<h4>' + name + '</h4>' +
-                        '<div class="meta">رقم الملف: ' + fid + ' · الهوية: ' + idn +
+                        '<div class="meta">رقم الملف: ' + fid + ' · الهوية: ' +
+                        CrudHelper.deceasedCell(idn, r) +
                         (extra ? ' · ' + extra : '') + '</div>' +
                         (r._snippet ? '<div class="meta">' + r._snippet + '</div>' : '') +
                         '<div class="row-actions" style="margin-top:8px">' +

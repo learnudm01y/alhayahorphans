@@ -75,10 +75,10 @@
                     '<th>الملف</th><th>رقم الهوية</th><th>المكرر</th><th>الحجم</th><th>إجراءات</th>' +
                     '</tr></thead><tbody>';
                 rows.forEach(function (r, i) {
-                    html += '<tr><td><input type="checkbox" class="row-chk" data-i="' + i + '"></td>' +
+                    html += '<tr class="' + CrudHelper.deceasedRowClass(r) + '"><td><input type="checkbox" class="row-chk" data-i="' + i + '"></td>' +
                         '<td><span class="material-icons file-icon">description</span> ' +
                         (r.stored_file_name || r.file_path || '—') + '</td>' +
-                        '<td>' + (r.identity_number || r.person_identity_number || '—') + '</td>' +
+                        '<td>' + CrudHelper.deceasedCell(r.identity_number || r.person_identity_number || '', r) + '</td>' +
                         '<td><span class="badge badge-err">' + (r.dup_count || r.occurrences || 2) + '×</span></td>' +
                         '<td>' + (r.file_size != null ? r.file_size : '—') + '</td>' +
                         '<td class="row-actions">' +

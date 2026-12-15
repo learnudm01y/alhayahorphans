@@ -53,7 +53,7 @@
             dupes: {
                 cols: [
                     { key: 'stored_file_name', label: 'الملف' },
-                    { key: 'identity_number', label: 'الهوية' },
+                    { key: 'identity_number', label: 'الهوية', render: function (v, row) { return CrudHelper.deceasedCell(v, row); } },
                     { key: 'dup_count', label: 'التكرار' },
                     { key: 'file_size', label: 'الحجم' }
                 ],
@@ -62,7 +62,7 @@
             broken: {
                 cols: [
                     { key: 'file_path', label: 'المسار' },
-                    { key: 'identity_number', label: 'الهوية' },
+                    { key: 'identity_number', label: 'الهوية', render: function (v, row) { return CrudHelper.deceasedCell(v, row); } },
                     { key: 'reason', label: 'السبب' }
                 ],
                 label: 'روابط مكسورة'
@@ -79,7 +79,7 @@
                 cols: [
                     { key: 'file_id_number', label: 'رقم الملف' },
                     { key: 'data_first_name', label: 'الاسم' },
-                    { key: 'data_id_number', label: 'الهوية' }
+                    { key: 'data_id_number', label: 'الهوية', render: function (v, row) { return CrudHelper.deceasedCell(v, row); } }
                 ],
                 label: 'سجلات بدون مرفقات'
             }
@@ -100,6 +100,7 @@
                     res && res.offline ? 'وضع Offline.' : 'فحص مباشر.';
 
                 CrudHelper.renderTable(document.getElementById('results'), v.cols, rows, {
+                    rowClass: CrudHelper.deceasedRowClass,
                     emptyText: view === 'dupes' ? 'لا مكررات محتوى ✓'
                         : view === 'broken' ? 'لا روابط مكسورة ✓'
                             : view === 'orphans' ? 'لا ملفات يتيمة ✓'

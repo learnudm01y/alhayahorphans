@@ -54,6 +54,68 @@
             }).catch(function () {});
         }
 
+        // فهرس الجهاز جدولٌ محلي لا عمود deceased_label فيه (يُبنى في شيفرة الأندرويد)،
+        // فتُطلب الصلة من السيرفر عند الاتصال فقط؛ offline تبقى البطاقات بلا تلوين.
+        function withDeceasedLabels(rows) {
+            if (!window.AdminAPI || !navigator.onLine) return Promise.resolve(rows);
+            var ids = [];
+            rows.forEach(function (r) {
+                if (r.deceased_label || !r.identity_number) return;
+                ids.push(String(r.identity_number));
+            });
+            if (!ids.length) return Promise.resolve(rows);
+
+            return AdminAPI.getDeceasedLabels(ids).then(function (res) {
+                var labels = (res && res.labels) || {};
+                rows.forEach(function (r) {
+                    if (!r.deceased_label) r.deceased_label = labels[String(r.identity_number)] || '';
+                });
+                return rows;
+            }).catch(function () { return rows; });
+        }
+
+        function renderRows(rows) {
+            var esc = CrudHelper.esc;
+            var html = '<table class="data"><thead><tr>' +
+                '<th>#</th><th>الاسم</th><th>رقم الهوية</th><th>النوع</th>' +
+                '<th>الملف</th><th>إجراءات</th></tr></thead><tbody>';
+            rows.forEach(function (r, i) {
+                html += '<tr class="' + CrudHelper.deceasedRowClass(r) + '"><td>' + (i + 1) + '</td>' +
+                    '<td>' + esc(r.person_name || '—') + '</td>' +
+                    '<td>' + CrudHelper.deceasedCell(r.identity_number || '', r) + '</td>' +
+                    '<td>' + esc(r.file_type || r.table_name || '—') + '</td>' +
+                    '<td>' + esc(r.stored_file_name || r.file_id || '—') + '</td>' +
+                    '<td class="row-actions">' +
+                    '<button class="btn btn-sm btn-danger" data-op="delete" data-uuid="' +
+                    esc(r.client_uuid || '') + '" data-fid="' + esc(r.file_id || '') +
+                    '" data-name="' + esc(r.stored_file_name || '') +
+                    '" data-idn="' + esc(r.identity_number || '') + '">حذف مؤجّل</button>' +
+                    '</td></tr>';
+            });
+            html += '</tbody></table>';
+            document.getElementById('table-wrap').innerHTML = html;
+            document.getElementById('wm').textContent =
+                'عمليات الحذف/النقل تُسجَّل في طابور sync_outbox_v4 وتُنفَّذ عند عودة الاتصال (Optimistic UI).';
+
+            document.querySelectorAll('button[data-op="delete"]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    SyncClientV4.queueFileDelete({
+                        file_index_uuid: btn.dataset.uuid,
+                        file_id: btn.dataset.fid,
+                        stored_file_name: btn.dataset.name,
+                        identity_number: btn.dataset.idn
+                    }).then(function (r) {
+                        if (r && r.success) {
+                            toast('تمت الجدولة — قيد المزامنة (' + r.pending + ')');
+                            refreshPending();
+                        } else {
+                            toast('فشل الجدولة');
+                        }
+                    }).catch(function () { toast('Bridge غير متاح'); });
+                });
+            });
+        }
+
         function load(search) {
             if (!window.SyncClientV4) {
                 document.getElementById('msg').textContent = 'Bridge غير متاح.';
@@ -68,44 +130,8 @@
                         '<div class="empty">لا ملفات في الفهرس — أول مزامنة ستبنيه.</div>';
                     return;
                 }
-                var html = '<table class="data"><thead><tr>' +
-                    '<th>#</th><th>الاسم</th><th>رقم الهوية</th><th>النوع</th>' +
-                    '<th>الملف</th><th>إجراءات</th></tr></thead><tbody>';
-                rows.forEach(function (r, i) {
-                    html += '<tr><td>' + (i + 1) + '</td>' +
-                        '<td>' + (r.person_name || '—') + '</td>' +
-                        '<td>' + (r.identity_number || '—') + '</td>' +
-                        '<td>' + (r.file_type || r.table_name || '—') + '</td>' +
-                        '<td>' + (r.stored_file_name || r.file_id || '—') + '</td>' +
-                        '<td class="row-actions">' +
-                        '<button class="btn btn-sm btn-danger" data-op="delete" data-uuid="' +
-                        (r.client_uuid || '') + '" data-fid="' + (r.file_id || '') +
-                        '" data-name="' + (r.stored_file_name || '') +
-                        '" data-idn="' + (r.identity_number || '') + '">حذف مؤجّل</button>' +
-                        '</td></tr>';
-                });
-                html += '</tbody></table>';
-                document.getElementById('table-wrap').innerHTML = html;
-                document.getElementById('wm').textContent =
-                    'عمليات الحذف/النقل تُسجَّل في طابور sync_outbox_v4 وتُنفَّذ عند عودة الاتصال (Optimistic UI).';
 
-                document.querySelectorAll('button[data-op="delete"]').forEach(function (btn) {
-                    btn.addEventListener('click', function () {
-                        SyncClientV4.queueFileDelete({
-                            file_index_uuid: btn.dataset.uuid,
-                            file_id: btn.dataset.fid,
-                            stored_file_name: btn.dataset.name,
-                            identity_number: btn.dataset.idn
-                        }).then(function (r) {
-                            if (r && r.success) {
-                                toast('تمت الجدولة — قيد المزامنة (' + r.pending + ')');
-                                refreshPending();
-                            } else {
-                                toast('فشل الجدولة');
-                            }
-                        }).catch(function () { toast('Bridge غير متاح'); });
-                    });
-                });
+                return withDeceasedLabels(rows).then(renderRows);
             }).catch(function (e) {
                 document.getElementById('table-wrap').innerHTML =
                     '<div class="empty">خطأ: ' + e.message + '</div>';

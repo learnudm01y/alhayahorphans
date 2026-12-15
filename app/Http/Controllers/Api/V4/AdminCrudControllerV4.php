@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V4;
 
 use App\Http\Controllers\Controller;
 use App\Services\V4\AuditLoggerV4;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,7 +88,10 @@ class AdminCrudControllerV4 extends Controller
             $query->where('data_section_id', (int) $section);
         }
 
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['data_id_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function recordsShow(string $id): JsonResponse
@@ -113,6 +117,10 @@ class AdminCrudControllerV4 extends Controller
         $record->attachments = DB::table('attachments')
             ->where('record_number', $record->file_id_number)
             ->get();
+
+        // المعيل من هوية السجل، وكل فرد من person_id الخاص به
+        DeceasedIdentityIndex::tagRows([$record], ['data_id_number']);
+        DeceasedIdentityIndex::tagRows($record->family_members, ['person_id']);
 
         return response()->json(['success' => true, 'data' => $record]);
     }
@@ -428,6 +436,8 @@ class AdminCrudControllerV4 extends Controller
 
         $total = $results->count();
         $paged = $results->slice(($page - 1) * $perPage, $perPage)->values();
+        // مصادر مختلفة في نتيجة واحدة: أول عمود هوية موجود في الصف هو المُوسَم
+        DeceasedIdentityIndex::tagRows($paged, ['data_id_number', 'person_id', 'identity_number']);
 
         return response()->json([
             'success' => true,
@@ -470,7 +480,10 @@ class AdminCrudControllerV4 extends Controller
                     ->orWhere('identity_number', 'like', "%{$q}%");
             });
         }
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['identity_number', 'guardian_identity_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function sponsoredIndex(Request $request): JsonResponse
@@ -486,7 +499,10 @@ class AdminCrudControllerV4 extends Controller
                     ->orWhere('guardian_name', 'like', "%{$q}%");
             });
         }
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['identity_number', 'guardian_identity_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function unsponsoredIndex(Request $request): JsonResponse
@@ -502,7 +518,10 @@ class AdminCrudControllerV4 extends Controller
                     ->orWhere('guardian_name', 'like', "%{$q}%");
             });
         }
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['identity_number', 'guardian_identity_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function sponsorshipsStore(Request $request): JsonResponse
@@ -747,7 +766,10 @@ class AdminCrudControllerV4 extends Controller
                     ->orWhere('identity_number', 'like', "%{$q}%");
             });
         }
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['identity_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function foldersIndex(Request $request): JsonResponse
@@ -781,6 +803,7 @@ class AdminCrudControllerV4 extends Controller
         }
 
         $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['identity_number']);
         $meta['total_files'] = DB::table('attachments')->count();
         $meta['total_groups'] = $meta['total'];
         return response()->json(['success' => true] + $meta);
@@ -819,6 +842,8 @@ class AdminCrudControllerV4 extends Controller
 
         $total = (clone $query)->count();
         $rows = $query->skip(($page - 1) * $perPage)->take($perPage)->get();
+        // views مختلفة: «identity_number» أو «data_id_number» بحسب المصدر
+        DeceasedIdentityIndex::tagRows($rows, ['identity_number', 'data_id_number']);
 
         return response()->json([
             'success' => true,
@@ -967,7 +992,10 @@ class AdminCrudControllerV4 extends Controller
         if ($status !== null && $status !== '') {
             $query->where('data_request_status', (int) $status);
         }
-        return response()->json(['success' => true] + $this->pageMeta($request, $query));
+        $meta = $this->pageMeta($request, $query);
+        DeceasedIdentityIndex::tagRows($meta['data'], ['data_id_number']);
+
+        return response()->json(['success' => true] + $meta);
     }
 
     public function userRequestsChangeStatus(Request $request): JsonResponse

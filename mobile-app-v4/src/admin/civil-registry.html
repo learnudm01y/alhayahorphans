@@ -85,8 +85,8 @@
                     var idn = r.identity_number || r.data_id_number || '—';
                     var extra = r.data_province ? ('محافظة: ' + r.data_province) :
                         (r.sponsorship_status_id ? ('حالة: ' + r.sponsorship_status_id) : '—');
-                    html += '<tr><td>' + (i + 1) + '</td>' +
-                        '<td>' + name + '</td><td>' + idn + '</td>' +
+                    html += '<tr class="' + CrudHelper.deceasedRowClass(r) + '"><td>' + (i + 1) + '</td>' +
+                        '<td>' + name + '</td><td>' + CrudHelper.deceasedCell(idn, r) + '</td>' +
                         '<td>' + extra + '</td></tr>';
                 });
                 html += '</tbody></table>';

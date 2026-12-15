@@ -243,6 +243,10 @@
                 return http('GET', '/mobile/v4/files/index', { search: search });
             });
         },
+        // فهرس الجهاز المحلي لا يحمل deceased_label (عمود في sqlite الأصلية)، فيُطلب عند الاتصال
+        getDeceasedLabels: function (ids) {
+            return http('POST', '/mobile/v4/admin/deceased-labels', { ids: ids || [] });
+        },
 
         // ---- Civil Registry ----
         getCivilPersons: function (params) {

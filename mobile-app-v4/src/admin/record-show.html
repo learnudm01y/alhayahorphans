@@ -72,13 +72,16 @@
         };
 
         function detailList(obj, labels) {
-            var html = '<div class="detail-list">';
+            // البطاقة تُلوَّن من deceased_label، ورقم الهوية يُوسم بجانبه
+            var wrap = 'detail-list' + (obj && obj.deceased_label ? ' is-deceased' : '');
+            var html = '<div class="' + wrap + '">';
             Object.keys(obj || {}).forEach(function (k) {
                 if (k === 'family_members' || k === 'deceased' || k === 'bank_accounts' || k === 'attachments') return;
                 if (obj[k] == null || typeof obj[k] === 'object') return;
+                var value = k === 'data_id_number' ? CrudHelper.deceasedCell(obj[k], obj) : CrudHelper.esc(obj[k]);
                 html += '<div class="detail-row"><span class="k">' +
                     (labels[k] || k) + '</span><span class="v">' +
-                    String(obj[k]) + '</span></div>';
+                    value + '</span></div>';
             });
             return html + '</div>';
         }
@@ -112,8 +115,10 @@
                 document.getElementById('pane-family').innerHTML = fam.length
                     ? '<table class="data"><thead><tr><th>الاسم</th><th>الجنس</th><th>العمر</th><th>الصحة</th></tr></thead><tbody>' +
                     fam.map(function (m) {
-                        return '<tr><td>' + (m.person_name || '—') + '</td><td>' + (m.person_gender || '—') +
-                            '</td><td>' + (m.person_age || '—') + '</td><td>' + (m.person_health_status || '—') + '</td></tr>';
+                        return '<tr class="' + CrudHelper.deceasedRowClass(m) + '"><td>' +
+                            CrudHelper.esc(m.person_name || '—') + CrudHelper.deceasedBadge(m) +
+                            '</td><td>' + CrudHelper.esc(m.person_gender || '—') +
+                            '</td><td>' + CrudHelper.esc(m.person_age || '—') + '</td><td>' + CrudHelper.esc(m.person_health_status || '—') + '</td></tr>';
                     }).join('') + '</tbody></table>'
                     : '<div class="empty">لا أفراد مسجلين.</div>';
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V4;
 
 use App\Http\Controllers\Controller;
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +88,8 @@ class AdminOfflineExportControllerV4 extends Controller
                     $query->where('updated_at', '>', $since);
                 }
                 $reports['sponsorships'] = $query->limit(1000)->get();
+                // الوسم يُخزَّن مع الصف، فتبقى البطاقة ملوّنة في وضع Offline
+                DeceasedIdentityIndex::tagRows($reports['sponsorships'], ['identity_number', 'guardian_identity_number']);
             }
 
             if ($reportType === 'all' || $reportType === 'files') {
@@ -97,6 +100,7 @@ class AdminOfflineExportControllerV4 extends Controller
                     $query->where('updated_at', '>', $since);
                 }
                 $reports['files'] = $query->limit(1000)->get();
+                DeceasedIdentityIndex::tagRows($reports['files'], ['data_id_number']);
             }
 
             if ($reportType === 'all' || $reportType === 'bank_accounts') {
@@ -139,6 +143,40 @@ class AdminOfflineExportControllerV4 extends Controller
                 'message' => 'Failed to export reports source',
             ], 500);
         }
+    }
+
+    /**
+     * POST /api/mobile/v4/admin/deceased-labels
+     * وسوم لهويات يطلبها الجهاز فقط (حتى 1000). شاشة الملفات تقرأ فهرس sqlite المحلي
+     * الذي تبنيه الشيفرة الأصلية — لا يمكن إضافة عمود `deceased_label` إليه بلا إعادة
+     * بناء الأندرويد، فتُطلب الصلة عند الاتصال وتُطبَّق في طبقة العرض.
+     */
+    public function deceasedLabels(Request $request): JsonResponse
+    {
+        $ids = $request->input('ids', []);
+        if (is_string($ids)) {
+            $ids = explode(',', $ids);
+        }
+        $ids = array_values(array_unique(array_filter(array_map(
+            fn ($id) => trim((string) $id),
+            is_array($ids) ? $ids : []
+        ), fn (string $id) => $id !== '')));
+        $ids = array_slice($ids, 0, 1000);
+
+        $labels = DeceasedIdentityIndex::index($ids);
+        $matched = [];
+        foreach ($ids as $id) {
+            $label = DeceasedIdentityIndex::label($id, $labels);
+            if ($label !== null) {
+                $matched[$id] = $label;
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'labels' => (object) $matched,
+            'asked' => count($ids),
+        ]);
     }
 
     /**

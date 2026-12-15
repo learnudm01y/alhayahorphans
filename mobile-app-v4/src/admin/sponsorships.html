@@ -104,10 +104,11 @@
                         var st = r.sponsorship_status || r.sponsorship_status_id;
                         var stBadge = st
                             ? '<span class="badge badge-info">' + st + '</span>' : '—';
-                        html += '<tr><td>' + (i + 1) + '</td>' +
+                        // deceased_label من السيرفر؛ الصف الملوّن هويته أو هوية وصيّه لمتوفى
+                        html += '<tr class="' + CrudHelper.deceasedRowClass(r) + '"><td>' + (i + 1) + '</td>' +
                             '<td>' + (r.orphan_name || '—') + '</td>' +
                             '<td>' + (r.guardian_name || '—') + '</td>' +
-                            '<td>' + (r.identity_number || r.guardian_identity_number || '—') + '</td>' +
+                            '<td>' + CrudHelper.deceasedCell(r.identity_number || r.guardian_identity_number || '', r) + '</td>' +
                             '<td>' + stBadge + '</td>' +
                             '<td>' + (r.sponsorship_start_date || '—') + '</td>' +
                             '<td>' + (r.sponsorship_end_date || '—') + '</td></tr>';

@@ -41,6 +41,33 @@
         return window.confirm('هل أنت متأكد من حذف "' + (name || 'هذا العنصر') + '"؟ لا يمكن التراجع.');
     }
 
+    function esc(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    /**
+     * وسم الوفاة: يجيء من deceased_label في استجابة /api/mobile/v4/* (يُحسب في
+     * AdminCrudControllerV4 من deaths_list + dead_people + additional_deceased).
+     * النص مطلوب لأن اللون وحده لا يكفي على شاشة الجهاز تحت الشمس.
+     */
+    function deceasedCell(value, row) {
+        var label = row && row.deceased_label;
+        if (!label) return esc(value == null || value === '' ? '—' : value);
+
+        return '<span class="deceased-id">' + esc(value) + '</span>' + deceasedBadge(row);
+    }
+
+    function deceasedBadge(row) {
+        var label = row && row.deceased_label;
+        return label ? '<span class="deceased-badge">' + esc(label) + '</span>' : '';
+    }
+
+    function deceasedRowClass(row) {
+        return row && row.deceased_label ? 'is-deceased' : '';
+    }
+
     // ---- Table renderer ----
     function renderTable(container, columns, rows, options) {
         options = options || {};
@@ -65,6 +92,10 @@
         var tbody = el('tbody');
         rows.forEach(function (row, idx) {
             var tr = el('tr');
+            if (options.rowClass) {
+                var rowClass = options.rowClass(row);
+                if (rowClass) tr.className = rowClass;
+            }
             columns.forEach(function (c) {
                 var td = el('td');
                 var val = row[c.key];
@@ -228,6 +259,10 @@
     window.CrudHelper = {
         $: $, $$: $$, el: el,
         toast: toast,
+        esc: esc,
+        deceasedCell: deceasedCell,
+        deceasedBadge: deceasedBadge,
+        deceasedRowClass: deceasedRowClass,
         confirmDelete: confirmDelete,
         renderTable: renderTable,
         renderForm: renderForm,

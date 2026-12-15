@@ -18,6 +18,7 @@
     --sh-1: 0 1px 2px rgba(15,23,42,.05), 0 1px 3px rgba(15,23,42,.06);
     --sh-2: 0 4px 14px rgba(15,23,42,.08);
     --primary-color: #0f766e;
+    --deceased-tint: #FDE8E8; --deceased-border: #f1aeb5; --deceased-ink: #842029;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
@@ -337,4 +338,39 @@ table.data tr:hover td { background: var(--brand-050); }
 @media (max-width: 360px) {
     .cards { grid-template-columns: 1fr; }
     .card .num { font-size: 20px; }
+}
+
+/* ==== تمييز هوية المتوفى ====
+   الدرجة والنص من deceased_label في استجابات /api/mobile/v4/* (المصادر المعتمدة:
+   deaths_list + dead_people + additional_deceased). القاعدة مكتوبة بعد قاعدة hover
+   وبوزن أعلى (table.data tr.is-deceased) فلا يطمسها التمرير على الجدول. */
+table.data tr.is-deceased > td,
+table.data tr.is-deceased > th {
+    background-color: var(--deceased-tint) !important;
+}
+
+.detail-list.is-deceased,
+.card.is-deceased,
+.search-result.is-deceased {
+    background: var(--deceased-tint) !important;
+    border-color: var(--deceased-border) !important;
+}
+
+.deceased-id {
+    color: var(--deceased-ink);
+    font-weight: 700;
+}
+
+/* اللون وحده لا يكفي لمن لا يميّزه، فالوسم نصّ دائمًا بجانب الرقم */
+.deceased-badge {
+    display: inline-block;
+    margin-inline-start: .4rem;
+    padding: 1px .5rem;
+    border: 1px solid var(--deceased-border);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--deceased-ink);
+    font-size: .72rem;
+    font-weight: 700;
+    line-height: 1.6;
 }

@@ -73,6 +73,11 @@ Route::prefix('mobile/v4')->group(function () {
         ->middleware('auth:sanctum', 'throttle:api-v4', 'api.admin')
         ->name('api.v4.admin.permissions-manifest');
 
+    // وسوم الوفاة لهويات شاشة الملفات (فهرس الجهاز المحلي لا يحمل الحقل)
+    Route::post('admin/deceased-labels', [AdminOfflineExportControllerV4::class, 'deceasedLabels'])
+        ->middleware('auth:sanctum', 'throttle:api-v4', 'api.admin')
+        ->name('api.v4.admin.deceased-labels');
+
     // ---------------------------------------------
     // Admin CRUD (Phase 5 — screens parity) — APPEND ONLY
     // ---------------------------------------------
@@ -93,6 +98,8 @@ Route::prefix('mobile/v4')->group(function () {
 
     // Search
     Route::get('search-records', [AdminCrudControllerV4::class, 'searchRecords'])->middleware($m)->name('api.v4.search.records');
+    // حزمة v4 تُرسل البحث POST (body)، فلا يُقبل المسار أعلاها فتبقى الشاشة بلا نتائج ولا وسوم
+    Route::post('search-records', [AdminCrudControllerV4::class, 'searchRecords'])->middleware($m)->name('api.v4.search.records.post');
     Route::get('search-suggestions', [AdminCrudControllerV4::class, 'searchSuggestions'])->middleware($m)->name('api.v4.search.suggestions');
     Route::get('global-search', [AdminCrudControllerV4::class, 'globalSearch'])->middleware($m)->name('api.v4.search.global');
 
