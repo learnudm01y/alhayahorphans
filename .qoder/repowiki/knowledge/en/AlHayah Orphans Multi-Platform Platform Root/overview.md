@@ -1,1 +1,1 @@
-Multi-client orchestration hub whose top-level configs, scripts and shared dependencies wire the Laravel backend, Blade front-end, Capacitor Android shells, WPF desktop client, and face/document processing tools into one deployable platform.
+Multi-client orchestration hub whose top-level configuration files, scripts and shared dependencies wire the Laravel backend, Blade front-end, Capacitor Android shells, WPF desktop client, and face/document processing tools into one deployable platform.
