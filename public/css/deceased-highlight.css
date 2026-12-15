@@ -1,0 +1,45 @@
+/* تمييز هوية المتوفى — تُقرأ من App\Support\DeceasedIdentityIndex */
+:root {
+    --deceased-tint: #FDE8E8;
+    --deceased-border: #f1aeb5;
+    --deceased-ink: #842029;
+}
+
+/* body .is-deceased (0-1-1) يتغلب على .bg-light و .family-member-card و .card-custom
+   المهمّة !important، فلا يعتمد على ترتيب تحميل الملفات. */
+body .is-deceased {
+    background: var(--deceased-tint) !important;
+    border-color: var(--deceased-border) !important;
+}
+
+/* table-striped في شاشة التسجيل يرسم خلفيته على td، فلا بد من !important هنا */
+tr.is-deceased > td,
+tr.is-deceased > th {
+    background-color: var(--deceased-tint) !important;
+}
+
+/* الصنف يُستخدم على span في القوالب و على td في نتائج البحث بالـ JS */
+.deceased-id {
+    color: var(--deceased-ink);
+    font-weight: 700;
+    border-bottom: 1px dashed var(--deceased-border);
+}
+
+.deceased-badge {
+    display: inline-block;
+    margin-inline-start: .4rem;
+    padding: 1px .5rem;
+    border: 1px solid var(--deceased-border);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--deceased-ink);
+    font-size: .75rem;
+    font-weight: 700;
+    line-height: 1.6;
+}
+
+/* قواعد البوابة القابلة للكتابة تُخفي الوسم بـ hidden؛ display أعلاه يتغلب على
+   [hidden] الافتراضي، فتحتاج قاعدة صريحة. */
+.deceased-badge[hidden] {
+    display: none;
+}
