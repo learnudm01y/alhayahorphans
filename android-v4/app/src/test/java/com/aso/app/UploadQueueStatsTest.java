@@ -51,6 +51,13 @@ public class UploadQueueStatsTest {
         assertEquals(0, stats.queueTotalBytes);
     }
 
+    @Test
+    public void unfinishedQueueRequestsAnotherRunEvenWithoutAFileFailure() {
+        assertEquals(true, UploadQueueStats.shouldRequestNextRun(false, true));
+        assertEquals(true, UploadQueueStats.shouldRequestNextRun(true, false));
+        assertEquals(false, UploadQueueStats.shouldRequestNextRun(false, false));
+    }
+
     private static UploadDatabaseHelper.UploadItem item(long id, long originalSize, long processedSize) {
         UploadDatabaseHelper.UploadItem item = new UploadDatabaseHelper.UploadItem();
         item.id = id;

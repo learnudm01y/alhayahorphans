@@ -198,7 +198,7 @@ public class UploadServicePlugin extends Plugin {
             call.resolve(result);
 
             if (!isProcessing) {
-                UploadTaskScheduler.getInstance(getContext()).startImmediateUpload();
+                UploadTaskScheduler.getInstance(getContext()).startImmediateUpload(true);
             }
 
         } catch (Exception e) {
@@ -212,13 +212,39 @@ public class UploadServicePlugin extends Plugin {
         try {
             UploadDatabaseHelper dbHelper = UploadDatabaseHelper.getInstance(getContext());
 
-            int pending = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PENDING).size();
-            int processing = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING).size();
-            int uploadPending = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOAD_PENDING).size();
-            int uploading = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOADING).size();
-            int completed = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_COMPLETED).size();
-            int failed = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_FAILED).size();
-            int processingServer = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING_SERVER).size();
+            List<UploadDatabaseHelper.UploadItem> pendingItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PENDING);
+            List<UploadDatabaseHelper.UploadItem> processingItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING);
+            List<UploadDatabaseHelper.UploadItem> uploadPendingItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOAD_PENDING);
+            List<UploadDatabaseHelper.UploadItem> uploadingItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOADING);
+            List<UploadDatabaseHelper.UploadItem> completedItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_COMPLETED);
+            List<UploadDatabaseHelper.UploadItem> failedItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_FAILED);
+            List<UploadDatabaseHelper.UploadItem> processingServerItems =
+                dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING_SERVER);
+
+            int pending = pendingItems.size();
+            int processing = processingItems.size();
+            int uploadPending = uploadPendingItems.size();
+            int uploading = uploadingItems.size();
+            int completed = completedItems.size();
+            int failed = failedItems.size();
+            int processingServer = processingServerItems.size();
+
+            java.util.List<UploadDatabaseHelper.UploadItem> queueItems = new java.util.ArrayList<>();
+            queueItems.addAll(pendingItems);
+            queueItems.addAll(processingItems);
+            queueItems.addAll(uploadPendingItems);
+            queueItems.addAll(uploadingItems);
+            queueItems.addAll(processingServerItems);
+            UploadQueueStats.Stats byteStats = UploadQueueStats.aggregate(
+                queueItems,
+                ChunkedUploadWorker.progressTracker()
+            );
 
             JSObject result = new JSObject();
             result.put("pending", pending);
@@ -229,6 +255,9 @@ public class UploadServicePlugin extends Plugin {
             result.put("failed", failed);
             result.put("processing_server", processingServer);
             result.put("total", pending + processing + uploadPending + uploading + completed + failed + processingServer);
+            result.put("queueTotalBytes", byteStats.queueTotalBytes);
+            result.put("uploadedQueueBytes", byteStats.uploadedQueueBytes);
+            result.put("uploadSpeedBps", byteStats.uploadSpeedBps);
 
             call.resolve(result);
 
@@ -335,8 +364,8 @@ public class UploadServicePlugin extends Plugin {
                 dbHelper.updateFileStatus(item.id, UploadDatabaseHelper.STATUS_PENDING, "");
             }
             
-            // Trigger the worker to start immediately
-            UploadTaskScheduler.getInstance(getContext()).startImmediateUpload();
+            // Trigger the worker to start immediately (force=true because files were just reset)
+            UploadTaskScheduler.getInstance(getContext()).startImmediateUpload(true);
 
             JSObject result = new JSObject();
             result.put("success", true);
@@ -364,8 +393,8 @@ public class UploadServicePlugin extends Plugin {
                 dbHelper.getWritableDatabase().execSQL("UPDATE upload_queue SET retry_count = 0 WHERE id = " + item.id);
             }
             
-            // Trigger the worker to start immediately
-            UploadTaskScheduler.getInstance(getContext()).startImmediateUpload();
+            // Trigger the worker to start immediately (force=true because files were just reset)
+            UploadTaskScheduler.getInstance(getContext()).startImmediateUpload(true);
 
             JSObject result = new JSObject();
             result.put("success", true);
@@ -457,10 +486,10 @@ public class UploadServicePlugin extends Plugin {
             scheduler.schedulePeriodicUploadSweep();
             scheduler.schedulePeriodicMediaProcessing();
 
-            // 5. بدء رفع فوري
+            // 5. بدء رفع فوري (force=true لأننا أُلغينا العامل السابق)
             int pendingCount = dbHelper.getPendingFilesCount();
             if (pendingCount > 0) {
-                scheduler.startImmediateUpload();
+                scheduler.startImmediateUpload(true);
                 Log.d(TAG, "   🚀 بدء رفع " + pendingCount + " ملف فوراً");
             }
 

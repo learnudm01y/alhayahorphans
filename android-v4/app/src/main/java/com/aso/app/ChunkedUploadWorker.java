@@ -149,6 +149,9 @@ public class ChunkedUploadWorker extends Worker {
     private static final String KEY_DEVICE_ID = "device_upload_id";
     private static final String PREFS_TRANSFER = "upload_transfer_prefs";
     private static final String KEY_ADAPTIVE_CHUNK_SIZE = "adaptive_chunk_size";
+    private static final String PREFS_FILE_CHUNK = "upload_file_chunk_prefs";
+    private static final String KEY_FILE_CHUNK_PREFIX = "chunk_size_";
+    private static final String KEY_FILE_TIMEOUT_PREFIX = "timeout_count_";
 
     private final OkHttpClient httpClient;
 
@@ -276,6 +279,44 @@ public class ChunkedUploadWorker extends Worker {
             .getSharedPreferences(PREFS_TRANSFER, Context.MODE_PRIVATE)
             .getInt(KEY_ADAPTIVE_CHUNK_SIZE, 0);
         return UploadTransferPolicy.initialChunkSize(networkChunkSize, storedChunkSize);
+    }
+
+    /**
+     * حجم الجزء الخاص بملف معيّن. بعد أول timeout يبقى الحجم كما هو حتى يحتفظ
+     * معرّف الرفع بنفس قيمة الحجم، فلا تُهدر الأجزاء المحفوظة على الخادم عند
+     * الاستئناف؛ يتغير فقط بعد timeout ثانٍ على الملف نفسه.
+     */
+    private int pickChunkSize(long itemId) {
+        int initialSize = pickChunkSize();
+        int storedFileSize = getApplicationContext()
+            .getSharedPreferences(PREFS_FILE_CHUNK, Context.MODE_PRIVATE)
+            .getInt(KEY_FILE_CHUNK_PREFIX + itemId, 0);
+        return UploadTransferPolicy.fileChunkSize(storedFileSize, initialSize);
+    }
+
+    private synchronized void handleChunkTimeout(long itemId, int currentChunkSize) {
+        SharedPreferences filePrefs = getApplicationContext()
+            .getSharedPreferences(PREFS_FILE_CHUNK, Context.MODE_PRIVATE);
+        int timeoutCount = filePrefs.getInt(KEY_FILE_TIMEOUT_PREFIX + itemId, 0) + 1;
+        int nextFileSize = UploadTransferPolicy.fileChunkSizeAfterTimeout(currentChunkSize, timeoutCount);
+
+        filePrefs.edit()
+            .putInt(KEY_FILE_TIMEOUT_PREFIX + itemId, timeoutCount)
+            .putInt(KEY_FILE_CHUNK_PREFIX + itemId, nextFileSize)
+            .apply();
+
+        recordChunkTimeout(currentChunkSize);
+        Log.w(TAG, "timeout للملف " + itemId + " (المحاولة " + timeoutCount + ") — الجزء "
+            + (nextFileSize / 1024) + " KiB");
+    }
+
+    private synchronized void clearFileChunkState(long itemId) {
+        getApplicationContext()
+            .getSharedPreferences(PREFS_FILE_CHUNK, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_FILE_CHUNK_PREFIX + itemId)
+            .remove(KEY_FILE_TIMEOUT_PREFIX + itemId)
+            .apply();
     }
 
     private synchronized void recordChunkTimeout(int currentChunkSize) {
@@ -427,10 +468,12 @@ public class ChunkedUploadWorker extends Worker {
                     if (Boolean.TRUE.equals(lastChunkSaidCompleted.get())) {
                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_COMPLETED, null);
                         success++;
+                        clearFileChunkState(nextFile.id);
                         Log.d(TAG, "✅ الخادم أكد الاكتمال فوراً (" + success + "/" + processed + ")");
                     } else {
                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PROCESSING_SERVER, null);
                         success++;
+                        clearFileChunkState(nextFile.id);
                         Log.d(TAG, "✅ رُفع للخادم، بانتظار معالجة Drive (" + success + "/" + processed + ")");
                     }
                 } else {
@@ -460,6 +503,7 @@ public class ChunkedUploadWorker extends Worker {
                     if (newRetryCount >= FILE_MAX_RETRIES) {
                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_FAILED,
                             uploadError);
+                        clearFileChunkState(nextFile.id);
                         Log.e(TAG, "❌ فشل نهائي بعد " + FILE_MAX_RETRIES + " محاولة: " + uploadError);
                     } else {
                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PENDING, null);
@@ -472,7 +516,7 @@ public class ChunkedUploadWorker extends Worker {
 
             clearNotification();
 
-            if (sawFailure) {
+            if (UploadQueueStats.shouldRequestNextRun(sawFailure, dbHelper.getPendingFilesCount() > 0)) {
                 return Result.retry();
             }
             return Result.success();
@@ -522,6 +566,7 @@ public class ChunkedUploadWorker extends Worker {
                                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PROCESSING_SERVER, null);
                                     }
                                 }
+                                clearFileChunkState(nextFile.id);
                                 success.incrementAndGet();
                                 Log.d(TAG, "✅ [Worker] رُفع للخادم (" + success.get() + "/" + cur + ")");
                             } else {
@@ -548,6 +593,7 @@ public class ChunkedUploadWorker extends Worker {
                                     int newRetryCount = nextFile.retryCount + 1;
                                     if (newRetryCount >= FILE_MAX_RETRIES) {
                                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_FAILED, uploadError2);
+                                        clearFileChunkState(nextFile.id);
                                     } else {
                                         dbHelper.updateFileStatus(nextFile.id, UploadDatabaseHelper.STATUS_PENDING, null);
                                     }
@@ -564,9 +610,12 @@ public class ChunkedUploadWorker extends Worker {
                 });
             }
             try {
-                // مهل OkHttp وميزانية الجولة تحدّان الانتظار فعلياً. قطع العمال
-                // بعد خمس دقائق كان يلغي أجزاء سليمة على الوصلات البطيئة.
-                latch.await();
+                // مهلة زمنية للاّتش: لا ننتظر إلى الأبد إذا علِق عمال متوازيون.
+                // RUN_BUDGET_MS هي ميزانية الجولة كلها، فلا يجوز أن نتجاوزها هنا.
+                boolean finished = latch.await(RUN_BUDGET_MS, TimeUnit.MILLISECONDS);
+                if (!finished) {
+                    Log.w(TAG, "⏰ انتهاء مهلة latch — إيقاف العمال المتوازيين المتعثرين");
+                }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             executor.shutdownNow();
             if (authRejected.get()) {
@@ -576,7 +625,9 @@ public class ChunkedUploadWorker extends Worker {
                 clearNotification();
             }
             if (yielded.get() || stopped.get()) return Result.retry();
-            if (sawFailure.get()) return Result.retry();
+            if (UploadQueueStats.shouldRequestNextRun(sawFailure.get(), dbHelper.getPendingFilesCount() > 0)) {
+                return Result.retry();
+            }
             return Result.success();
             }
 
@@ -719,7 +770,7 @@ public class ChunkedUploadWorker extends Worker {
                 return "الملف فارغ (0 بايت): " + filePath;
             }
 
-            final int chunkSize = pickChunkSize();
+            final int chunkSize = pickChunkSize(item.id);
             final int totalChunks = (int) ((fileSize + chunkSize - 1) / chunkSize);
 
             // معرّف رفع مستقر عبر المحاولات وفريد عبر الأجهزة.
@@ -890,8 +941,9 @@ public class ChunkedUploadWorker extends Worker {
             }
 
             if (result == ChunkResult.TIMEOUT) {
+                handleChunkTimeout(itemId, buffer.length);
                 Log.w(TAG, "timeout في الجزء " + chunkIndex
-                    + " — إيقاف هذه الجولة ليُستأنف الملف بجزء أصغر");
+                    + " — إيقاف هذه الجولة ليُستأنف الملف بنفس الأجزاء المحفوظة");
                 return false;
             }
 
@@ -991,8 +1043,13 @@ public class ChunkedUploadWorker extends Worker {
                     return ChunkResult.OK;
                 }
 
-                // ٤٢٩ و٥xx و٤٠٨ عابرة — تستحق إعادة المحاولة.
-                if (code == 408 || code == 429 || code >= 500) {
+                if (UploadTransferPolicy.isTimeoutResponse(code)) {
+                    Log.w(TAG, "مهلة طلب HTTP " + code + " — تقليص الجزء والاستئناف");
+                    return ChunkResult.TIMEOUT;
+                }
+
+                // ٤٢٩ و٥xx عابرة — تستحق إعادة المحاولة.
+                if (code == 429 || code >= 500) {
                     String errorBody = responseBody != null ? responseBody : "";
                     Log.w(TAG, "خطأ عابر في الجزء: HTTP " + code + " — " + errorBody);
                     return ChunkResult.TRANSIENT;
@@ -1013,7 +1070,6 @@ public class ChunkedUploadWorker extends Worker {
         } catch (Exception e) {
             if (e instanceof java.net.SocketTimeoutException
                 || (e instanceof java.io.InterruptedIOException && "timeout".equalsIgnoreCase(e.getMessage()))) {
-                recordChunkTimeout(buffer.length);
                 Log.w(TAG, "timeout في الجزء " + chunkIndex + ": " + e.getMessage());
                 return ChunkResult.TIMEOUT;
             }

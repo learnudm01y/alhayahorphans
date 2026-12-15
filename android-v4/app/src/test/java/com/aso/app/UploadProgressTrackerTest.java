@@ -52,6 +52,17 @@ public class UploadProgressTrackerTest {
     }
 
     @Test
+    public void synchronizingServerChunksDoesNotEraseKnownAcknowledgedBytes() {
+        UploadProgressTracker tracker = new UploadProgressTracker(() -> 1_000L);
+        tracker.synchronizeReceived(7, 2 * MIB, MIB, Collections.emptySet());
+        tracker.recordAcknowledged(7, 0, MIB);
+
+        tracker.synchronizeReceived(7, 2 * MIB, MIB, Collections.emptySet());
+
+        assertEquals(MIB, tracker.getUploadedBytes(7));
+    }
+
+    @Test
     public void speedReturnsToZeroAfterTheMeasurementWindowExpires() {
         long[] now = {1_000L};
         UploadProgressTracker tracker = new UploadProgressTracker(() -> now[0]);

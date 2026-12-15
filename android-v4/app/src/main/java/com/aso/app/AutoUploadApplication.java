@@ -45,6 +45,20 @@ public class AutoUploadApplication extends Application {
             Log.w(TAG, "♻️ أُعيد " + reclaimed + " ملف عالق إلى طابور الرفع عند الإقلاع");
         }
 
+        // 🚨 شبكة أمان إضافية: إذا كان هناك ملفات عالقة لكن لا pending،
+        // فهذا يعني تجمّد — نُعيد الضبط فوراً.
+        int uploadingCount = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOADING).size();
+        int processingCount = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING_SERVER).size();
+        int pendingCount = dbHelper.getPendingFilesCount();
+        if (pendingCount == 0 && (uploadingCount > 0 || processingCount > 0)) {
+            Log.w(TAG, "🚨 [إقلاع] كشف تجمّد: uploading=" + uploadingCount + ", processing=" + processingCount + " — إعادة ضبط طارئة");
+            int reset = dbHelper.forceResetStuckFiles();
+            if (reset > 0) {
+                Log.w(TAG, "✅ أُعيد " + reset + " ملف عالق إلى الطابور");
+                pendingCount = dbHelper.getPendingFilesCount();
+            }
+        }
+
         // [SmartMedia] شبكة الأمان عند الإقلاع: استرداد ملفات المعالجة المحلية
         // العالقة بعد إيقاف/موت التطبيق وتنظيف الملفات المؤقتة اليتيمة.
         int reclaimedLocal = dbHelper.reclaimStaleLocalProcessing();
@@ -58,7 +72,7 @@ public class AutoUploadApplication extends Application {
 
         int filesCount = dbHelper.getPendingFilesCount();
         if (filesCount > 0) {
-            com.aso.app.UploadTaskScheduler.getInstance(getApplicationContext()).startImmediateUpload();
+            com.aso.app.UploadTaskScheduler.getInstance(getApplicationContext()).startImmediateUpload(true);
         }
 
         com.aso.app.UploadTaskScheduler.getInstance(getApplicationContext()).scheduleUploadTask();

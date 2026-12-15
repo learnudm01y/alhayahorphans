@@ -44,16 +44,23 @@ final class UploadProgressTracker {
     }
 
     synchronized void synchronizeReceived(long fileId, long fileSize, int chunkSize, Set<Integer> receivedChunks) {
-        FileProgress progress = new FileProgress();
+        FileProgress progress = files.get(fileId);
+        if (progress == null) {
+            progress = new FileProgress();
+            files.put(fileId, progress);
+        }
+
         progress.fileSize = fileSize;
         progress.chunkSize = chunkSize;
+
+        long serverUploadedBytes = 0;
         for (int chunkIndex : receivedChunks) {
             long start = (long) chunkIndex * chunkSize;
             if (start >= 0 && start < fileSize) {
-                progress.uploadedBytes += Math.min(chunkSize, fileSize - start);
+                serverUploadedBytes += Math.min(chunkSize, fileSize - start);
             }
         }
-        files.put(fileId, progress);
+        progress.uploadedBytes = Math.max(progress.uploadedBytes, serverUploadedBytes);
     }
 
     synchronized void recordAcknowledged(long fileId, int chunkIndex, int bytesRead) {

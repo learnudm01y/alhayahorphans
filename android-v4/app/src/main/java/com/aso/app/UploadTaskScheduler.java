@@ -151,7 +151,20 @@ public class UploadTaskScheduler {
 
         try {
             int pendingCount = dbHelper.getPendingFilesCount();
-            Log.d(TAG, "📊 فحص الملفات المعلقة: " + pendingCount + (force ? " (force)" : ""));
+            int uploadingCount = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_UPLOADING).size();
+            int processingCount = dbHelper.getFilesByStatus(UploadDatabaseHelper.STATUS_PROCESSING_SERVER).size();
+            Log.d(TAG, "📊 فحص الطابور: pending=" + pendingCount + ", uploading=" + uploadingCount + ", processing=" + processingCount + (force ? " (force)" : ""));
+
+            // 🚨 كشف التجمّد: إذا كان هناك ملفات uploading/processing لكن لا pending
+            // والعامل ليس جارياً، فهذا يعني تجمّد كامل — نُعيد الضبط فوراً.
+            if (pendingCount == 0 && (uploadingCount > 0 || processingCount > 0) && !isUploadTaskRunning()) {
+                Log.w(TAG, "🚨 [كشف تجمّد] ملفات عالقة بلا عامل جارٍ — إعادة ضبط طارئة");
+                int reset = dbHelper.forceResetStuckFiles();
+                if (reset > 0) {
+                    pendingCount = dbHelper.getPendingFilesCount();
+                    Log.w(TAG, "✅ أُعيد " + reset + " ملف إلى الطابور، pending الآن = " + pendingCount);
+                }
+            }
 
             if (pendingCount == 0) {
                 Log.d(TAG, "⚠️ لا توجد ملفات للرفع الفوري");
@@ -215,7 +228,7 @@ public class UploadTaskScheduler {
      * لماذا هي ضرورية: كل مسارات الجدولة الأخرى تعتمد على حدث (فتح التطبيق،
      * عودة الشبكة، التقاط صورة). إن مات عامل الرفع في منتصف فيديو ولم يقع أي
      * حدث بعدها، يبقى الملف في 'uploading' إلى ما لا نهاية بلا أي شيء يوقظه.
-     * هذه المهمة هي شبكة الأمان الأخيرة: كل ١٥ دقيقة تُحرّر العالق وتُعيد الرفع.
+     * هذه المهمة هي شبكة الأمان الأخيرة: كل ٥ دقائق تُحرّر العالق وتُعيد الرفع.
      */
     public void schedulePeriodicUploadSweep() {
         try {
@@ -224,7 +237,7 @@ public class UploadTaskScheduler {
                 .build();
 
             PeriodicWorkRequest sweep = new PeriodicWorkRequest.Builder(
-                    ChunkedUploadWorker.class, 15, TimeUnit.MINUTES)
+                    ChunkedUploadWorker.class, 5, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag("upload_sweep")
@@ -236,7 +249,7 @@ public class UploadTaskScheduler {
                 sweep
             );
 
-            Log.d(TAG, "✅ جُدولت المهمة الدورية لإنعاش طابور الرفع (كل ١٥ دقيقة)");
+            Log.d(TAG, "✅ جُدولت المهمة الدورية لإنعاش طابور الرفع (كل ٥ دقائق)");
         } catch (Exception e) {
             Log.e(TAG, "تعذّرت جدولة المهمة الدورية: " + e.getMessage(), e);
         }
@@ -275,7 +288,7 @@ public class UploadTaskScheduler {
     public void schedulePeriodicMediaProcessing() {
         try {
             PeriodicWorkRequest sweep = new PeriodicWorkRequest.Builder(
-                    SmartMediaWorker.class, 15, TimeUnit.MINUTES)
+                    SmartMediaWorker.class, 5, TimeUnit.MINUTES)
                 .addTag("smart_media_sweep")
                 .build();
             getWorkManager().enqueueUniquePeriodicWork(
@@ -283,7 +296,7 @@ public class UploadTaskScheduler {
                 ExistingPeriodicWorkPolicy.KEEP,
                 sweep
             );
-            Log.d(TAG, "✅ جُدولت مهمة إنعاش المعالجة الذكية (كل ١٥ دقيقة)");
+            Log.d(TAG, "✅ جُدولت مهمة إنعاش المعالجة الذكية (كل ٥ دقائق)");
         } catch (Exception e) {
             Log.e(TAG, "تعذّرت جدولة المهمة الدورية للمعالجة: " + e.getMessage(), e);
         }
@@ -625,6 +638,22 @@ public class UploadTaskScheduler {
 
         } catch (Exception e) {
             Log.e(TAG, "خطأ في إعادة محاولة الملفات الفاشلة: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * [طوارئ] إعادة ضبط جميع الملفات العالقة فوراً.
+     * تُستخدم عند اكتشاف تجمّد كامل للطابور.
+     */
+    public void forceResetStuckFiles() {
+        try {
+            int reset = dbHelper.forceResetStuckFiles();
+            if (reset > 0) {
+                Log.w(TAG, "🚨 [طوارئ] أُعيد " + reset + " ملف عالق إلى الطابور");
+                startImmediateUpload(true);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "فشل forceResetStuckFiles: " + e.getMessage(), e);
         }
     }
 

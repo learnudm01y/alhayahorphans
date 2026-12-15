@@ -30,7 +30,7 @@ public class UploadBootReceiver extends BroadcastReceiver {
             dbHelper.reclaimStaleProcessing();
 
             UploadTaskScheduler scheduler = UploadTaskScheduler.getInstance(context);
-            scheduler.startImmediateUpload();
+            scheduler.startImmediateUpload(true);
             // إعادة تثبيت المهمة الدورية: WorkManager يُبقيها عبر إعادة التشغيل
             // عادةً، لكن KEEP تجعل الاستدعاء آمناً ومجانياً إن كانت موجودة.
             scheduler.schedulePeriodicUploadSweep();

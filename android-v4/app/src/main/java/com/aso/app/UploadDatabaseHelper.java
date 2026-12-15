@@ -76,6 +76,11 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
         this.context = context;
     }
 
+    UploadDatabaseHelper(Context context, String databaseName) {
+        super(context, databaseName, null, DATABASE_VERSION);
+        this.context = context;
+    }
+
     @Override
     public void onCreate(SQLiteDatabase db) {
         String CREATE_TABLE = "CREATE TABLE " + TABLE_UPLOAD_QUEUE + " ("
@@ -177,7 +182,7 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
     /**
      * إضافة ملف جديد إلى قائمة الانتظار
      */
-    public long addFileToQueue(String filePath, String fileName, String fileType, int photoId, String apiUrl, String authToken, String associationName, String personName) {
+    public long addFileToQueue(String filePath, String fileName, String fileType, int photoId, String apiUrl, String authToken, String associationName, String personName, long originalSize) {
         Log.e(TAG, "");
         Log.e(TAG, "╔════════════════════════════════════════════════════════════════╗");
         Log.e(TAG, "║  💾 addFileToQueue() - Saving to SQLite Database             ║");
@@ -191,6 +196,7 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
         Log.e(TAG, "   authToken: " + (authToken != null && !authToken.isEmpty() ? "[present, length=" + authToken.length() + "]" : "[empty]"));
         Log.e(TAG, "   associationName: " + associationName);
         Log.e(TAG, "   personName: " + personName);
+        Log.e(TAG, "   originalSize: " + originalSize);
 
         SQLiteDatabase db = this.getWritableDatabase();
         ContentValues values = new ContentValues();
@@ -209,6 +215,10 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
         values.put(COLUMN_UPDATED_AT, currentTime);
         values.put(COLUMN_ASSOCIATION_NAME, associationName != null ? associationName : "General");
         values.put(COLUMN_PERSON_NAME, personName != null ? personName : "unknown");
+        values.put(COLUMN_ORIGINAL_SIZE, Math.max(0, originalSize));
+        values.put(COLUMN_PROCESSED_SIZE, 0);
+        values.put(COLUMN_COMPRESSION_ENABLED, 0);
+        values.put(COLUMN_COMPRESSION_RATIO, 0);
 
         Log.e(TAG, "💾 Inserting into SQLite...");
         long id = db.insert(TABLE_UPLOAD_QUEUE, null, values);
@@ -573,11 +583,11 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
     // ═══════════════════════════════════════════════════════════════════
 
     /** يُعتبر الصف عالقاً إذا لم يُلمس updated_at خلال هذه المدة. */
-    public static final long STALE_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000L;      // ١٠ دقائق
+    public static final long STALE_UPLOAD_TIMEOUT_MS = 3 * 60 * 1000L;       // ٣ دقائق (كان ١٠)
     /** مهلة انتظار المعالجة على الخادم قبل إعادة الملف للطابور.
      *  يجب أن تتجاوز $timeout=3600s (٦٠ دقيقة) لـ ProcessRcloneUploadJob
      *  بفارق مريح، وإلا سيُسترد ملف ما زال قيد الرفع فيتكرر الرفع بلا فائدة. */
-    public static final long STALE_PROCESSING_TIMEOUT_MS = 75 * 60 * 1000L;  // ٧٥ دقيقة
+    public static final long STALE_PROCESSING_TIMEOUT_MS = 10 * 60 * 1000L;  // ١٠ دقائق (كان ٧٥)
 
     /**
      * يحجز أول ملف معلق ذرّياً: ينقله من pending إلى uploading داخل معاملة
@@ -671,6 +681,45 @@ public class UploadDatabaseHelper extends SQLiteOpenHelper {
      */
     public int reclaimStaleProcessing() {
         return reclaimStale(STATUS_PROCESSING_SERVER, STALE_PROCESSING_TIMEOUT_MS, "انتهت مهلة المعالجة على الخادم");
+    }
+
+    /**
+     * [طوارئ] يُعيد فوراً كل الملفات العالقة في 'uploading' أو 'processing_server'
+     * إلى 'pending' بغض النظر عن المدة. تُستخدم عند اكتشاف تجمّد كامل للطابور.
+     *
+     * @return عدد الصفوف المُحرَّرة
+     */
+    public int forceResetStuckFiles() {
+        try {
+            SQLiteDatabase db = this.getWritableDatabase();
+            ContentValues values = new ContentValues();
+            values.put(COLUMN_STATUS, STATUS_PENDING);
+            values.put(COLUMN_UPDATED_AT, System.currentTimeMillis());
+
+            int uploadingCount = db.update(
+                TABLE_UPLOAD_QUEUE,
+                values,
+                COLUMN_STATUS + " = ?",
+                new String[]{STATUS_UPLOADING}
+            );
+
+            int processingCount = db.update(
+                TABLE_UPLOAD_QUEUE,
+                values,
+                COLUMN_STATUS + " = ?",
+                new String[]{STATUS_PROCESSING_SERVER}
+            );
+
+            int total = uploadingCount + processingCount;
+            if (total > 0) {
+                Log.w(TAG, "🚨 [طوارئ] أُعيد " + total + " ملف عالق إلى الطابور (" +
+                    uploadingCount + " uploading + " + processingCount + " processing)");
+            }
+            return total;
+        } catch (Exception e) {
+            Log.e(TAG, "فشل forceResetStuckFiles: " + e.getMessage(), e);
+            return 0;
+        }
     }
 
     /**

@@ -16,6 +16,21 @@ final class UploadTransferPolicy {
         return Math.min(Math.max(storedChunkSize, MIN_CHUNK_SIZE), Math.min(networkChunkSize, MAX_CHUNK_SIZE));
     }
 
+    static boolean isTimeoutResponse(int statusCode) {
+        return statusCode == 408;
+    }
+
+    static int fileChunkSize(int storedFileChunkSize, int initialChunkSize) {
+        return storedFileChunkSize > 0 ? storedFileChunkSize : initialChunkSize;
+    }
+
+    static int fileChunkSizeAfterTimeout(int currentChunkSize, int timeoutCount) {
+        if (timeoutCount == 1) {
+            return currentChunkSize;
+        }
+        return afterTimeout(currentChunkSize);
+    }
+
     static int afterTimeout(int currentChunkSize) {
         return Math.max(MIN_CHUNK_SIZE, currentChunkSize / 2);
     }

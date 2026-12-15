@@ -208,7 +208,7 @@ public final class SmartMediaProcessor {
 
         if (!process) {
             return db.addFileToQueue(filePath, fileName, fileType, photoId, apiUrl, authToken,
-                    associationName, personName);
+                    associationName, personName, size);
         }
 
         long id = db.addFileToQueueForProcessing(filePath, fileName, fileType, photoId, apiUrl,

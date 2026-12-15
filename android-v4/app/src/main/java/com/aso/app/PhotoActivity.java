@@ -274,10 +274,10 @@ public class PhotoActivity extends AppCompatActivity {
             Log.e(TAG, "✅ تم الحفظ في قاعدة البيانات - File ID: " + fileId);
             Log.e(TAG, "✅ realFileId stored: " + realFileId + " (will be returned to JS)");
 
-            // ✅ جدولة FileSyncWorker باستخدام scheduleImmediateSync() - الطريقة الصحيحة!
-            Log.e(TAG, "📤 جدولة الرفع الفوري عبر FileSyncWorker.scheduleImmediateSync()...");
+            // ✅ جدولة الرفع الفوري (force=true لأن ملفاً جديداً أُضيف)
+            Log.e(TAG, "📤 جدولة الرفع الفوري عبر UploadTaskScheduler...");
             try {
-                com.aso.app.UploadTaskScheduler.getInstance(this).startImmediateUpload();
+                com.aso.app.UploadTaskScheduler.getInstance(this).startImmediateUpload(true);
                 Log.e(TAG, "✅ تم جدولة UploadTaskScheduler!");
                 Log.e(TAG, "   📋 Work name: file_sync_orchestrator (unified)");
                 Log.e(TAG, "   🔧 Policy: KEEP (no duplicates)");

@@ -44,6 +44,24 @@ public class UploadTransferPolicyTest {
     }
 
     @Test
+    public void httpRequestTimeoutUsesTheSameShrinkingPathAsASocketTimeout() {
+        assertEquals(true, UploadTransferPolicy.isTimeoutResponse(408));
+        assertEquals(false, UploadTransferPolicy.isTimeoutResponse(429));
+    }
+
+    @Test
+    public void aResumableFileKeepsItsChunkSizeThroughTheFirstTimeout() {
+        assertEquals(MIB, UploadTransferPolicy.fileChunkSizeAfterTimeout(MIB, 1));
+        assertEquals(512 * KIB, UploadTransferPolicy.fileChunkSizeAfterTimeout(MIB, 2));
+    }
+
+    @Test
+    public void anAlreadyChosenFileChunkSizeOverridesTheGeneralNetworkChoice() {
+        assertEquals(2 * MIB, UploadTransferPolicy.fileChunkSize(2 * MIB, 256 * KIB));
+        assertEquals(256 * KIB, UploadTransferPolicy.fileChunkSize(0, 256 * KIB));
+    }
+
+    @Test
     public void measuredGrowthIsCappedAtFourMegabytes() {
         assertEquals(4 * MIB, UploadTransferPolicy.afterSuccess(4 * MIB, 4 * MIB, 30_000));
     }

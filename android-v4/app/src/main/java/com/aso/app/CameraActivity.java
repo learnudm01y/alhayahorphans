@@ -270,7 +270,7 @@ public class CameraActivity extends AppCompatActivity {
             Log.e(TAG, "🔍🔍🔍 DIAGNOSTIC: About to call FileSyncWorker.scheduleImmediateSync()...");
             try {
                 Log.e(TAG, "🚀🚀🚀 CALLING FileSyncWorker.scheduleImmediateSync() NOW!");
-                com.aso.app.UploadTaskScheduler.getInstance(this).startImmediateUpload();
+                com.aso.app.UploadTaskScheduler.getInstance(this).startImmediateUpload(true);
                 Log.e(TAG, "✅✅✅ UploadTaskScheduler.startImmediateUpload() RETURNED - تم الجدولة!");
                 Log.e(TAG, "   📋 Work name: file_sync_orchestrator (unified)");
                 Log.e(TAG, "   🔧 Policy: KEEP (no duplicates)");
