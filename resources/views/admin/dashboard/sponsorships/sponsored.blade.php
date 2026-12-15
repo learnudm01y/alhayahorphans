@@ -310,7 +310,7 @@
             <!--begin::Filters-->
             <div class="card-body border-top pt-6">
                 <div class="row g-3 mb-5">
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-semibold">المؤسسات الكافلة</label>
                         <select class="form-select form-select-solid" id="filter_sponsor" data-control="select2" data-placeholder="جميع المؤسسات" data-allow-clear="true">
                             <option value="">جميع المؤسسات</option>
@@ -319,7 +319,7 @@
                             @endforeach
                         </select>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-semibold">نوع الكفالة</label>
                         <select class="form-select form-select-solid" id="filter_sponsorship_type" data-control="select2" data-placeholder="جميع الأنواع" data-allow-clear="true">
                             <option value="">جميع الأنواع</option>
@@ -328,13 +328,21 @@
                             @endforeach
                         </select>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-semibold">حالة الكفالة</label>
                         <select class="form-select form-select-solid" id="filter_sponsorship_status" data-control="select2" data-placeholder="جميع الحالات" data-allow-clear="true">
                             <option value="">جميع الحالات</option>
                             @foreach($sponsorshipStatuses as $status)
                                 <option value="{{ $status->id }}">{{ $status->description }}</option>
                             @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">حالة المكفول</label>
+                        <select class="form-select form-select-solid" id="filter_death_status" data-control="select2" data-placeholder="جميع المكفولين" data-allow-clear="true">
+                            <option value="">جميع المكفولين</option>
+                            <option value="deceased">متوفون فقط</option>
+                            <option value="alive">أحياء فقط</option>
                         </select>
                     </div>
                 </div>
@@ -1022,7 +1030,7 @@
             // ============================================
             // تفعيل Select2 للفلاتر
             // ============================================
-            $('#filter_sponsor, #filter_sponsorship_type, #filter_sponsorship_status').select2({
+            $('#filter_sponsor, #filter_sponsorship_type, #filter_sponsorship_status, #filter_death_status').select2({
                 dir: 'rtl',
                 width: '100%'
             });
@@ -1037,6 +1045,7 @@
                     const sponsorFilter = $('#filter_sponsor').val();
                     const typeFilter = $('#filter_sponsorship_type').val();
                     const statusFilter = $('#filter_sponsorship_status').val();
+                    const deathFilter = $('#filter_death_status').val();
 
                     // بناء الـ URL مع المعاملات
                     let baseUrl = window.location.pathname;
@@ -1045,6 +1054,7 @@
                     if (sponsorFilter) params.push('sponsor_id=' + sponsorFilter);
                     if (typeFilter) params.push('sponsorship_type_id=' + typeFilter);
                     if (statusFilter) params.push('sponsorship_status_id=' + statusFilter);
+                    if (deathFilter) params.push('death_status=' + deathFilter);
 
                     const queryString = params.length > 0 ? '?' + params.join('&') : '';
 
@@ -1066,6 +1076,11 @@
 
             $('#filter_sponsorship_status').on('change', function() {
                 console.log('🟢 Status filter changed:', $(this).val());
+                applyFilters();
+            });
+
+            $('#filter_death_status').on('change', function() {
+                console.log('⚫ Death status filter changed:', $(this).val());
                 applyFilters();
             });
 
@@ -1091,6 +1106,7 @@
                 $('#filter_sponsor').val(null).trigger('change.select2');
                 $('#filter_sponsorship_type').val(null).trigger('change.select2');
                 $('#filter_sponsorship_status').val(null).trigger('change.select2');
+                $('#filter_death_status').val(null).trigger('change.select2');
 
                 if ($.fn.DataTable.isDataTable('#sponsorships-table')) {
                     const table = $('#sponsorships-table').DataTable();

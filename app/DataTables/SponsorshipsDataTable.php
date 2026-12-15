@@ -353,7 +353,47 @@ class SponsorshipsDataTable extends DataTable
             ->rawColumns(['sponsor_name', 'sponsorship_status', 'sponsorship_status_dropdown', 'remaining_days', 'bank_account_numbers', 'actions', 'identity_number', 'guardian_identity', 'account_holder_id'])
             ->filter(function ($query) {
                 self::applyRequestFilters($query);
+                self::applyDeathStatusFilter($query);
             });
+    }
+
+    /**
+     * فرز بحالة المكفول نفسه: الوفاة تُقرأ من رقم هوية المكفول وحده، من اتحاد
+     * المصادر الثلاثة (dead_people وadditional_deceased وdeaths_list).
+     * خارج applyRequestFilters لأن التصدير والتغيير الجماعي يبقيان على كل الصفوف.
+     */
+    public static function applyDeathStatusFilter($query): void
+    {
+        $mode = request()->input('death_status');
+        if (!in_array($mode, ['deceased', 'alive'], true)) {
+            return;
+        }
+
+        $identities = (clone $query)->pluck('identity_number');
+        // نفس الخريطة التي يلوّن بها الجدول خلاياه، فلا يختلف الفلتر عمى تراه العين.
+        $labels = DeceasedIdentityIndex::fullLabels();
+
+        // القيم كما هي مخزّنة في قائمة لا مفاتيح: المفتاح الرقمي يتحوّل إلى int في PHP،
+        // فتقارن MySQL العمود النصي عدديًا ويتجاهل فهرس identity_number.
+        $dead = [];
+        foreach ($identities as $identity) {
+            $value = (string) $identity;
+            if (DeceasedIdentityIndex::label($value, $labels) !== null) {
+                $dead[] = $value;
+            }
+        }
+        $dead = array_values(array_unique($dead));
+
+        if ($mode === 'deceased') {
+            $query->whereIn('sponsorships.identity_number', $dead);
+
+            return;
+        }
+
+        $query->where(function ($q) use ($dead): void {
+            $q->whereNotIn('sponsorships.identity_number', $dead)
+                ->orWhereNull('sponsorships.identity_number');
+        });
     }
 
     /**
