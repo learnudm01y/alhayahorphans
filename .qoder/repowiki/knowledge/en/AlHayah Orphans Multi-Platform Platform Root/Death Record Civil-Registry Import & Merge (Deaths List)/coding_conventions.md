@@ -1,8 +1,0 @@
-- Model-level status/tokens are expressed as class constants plus a private `tokenSet()` that memoizes the lowercase + Arabic-normalized token lists, reused by normalization callers.
-- Filter keys are whitelisted through a dedicated `statusKey($key)` helper that falls back to `'all'` before being handed to an Eloquent scope (`scopeStatusKey`), keeping controller/data-table callsites free of raw strings.
-- Per-request heavy lookups (e.g. `persons` count) are cached in a PHP static variable at the end of the caller method so repeated reads stay O(1).
-- Configurable safety limits live in their own small config file accessed through `config('feature.*', default)` rather than inlined magic numbers.
-- Dangerous write paths expose a gating result object (e.g. `{pending, limit, blocked}` from `mergeGate()`) instead of performing the action directly, leaving policy decisions to the caller.
-- Long-running merge work flows through a cache-backed cursor/promise pattern: `deaths:merge:cursor` for where-to-continue, `deaths:merge:progress` for pollable JSON, and `deaths:merge:lock` (30 min TTL) for single-writer guarding between the service, job, and CLI.
-- Arabic name-token comparison normalizes input first (`normalizeArabicText` + `mb_strtolower`) before set membership checks, so hamza/tanween variants in source files resolve identically.
-- Identity candidates used for database `whereIn()` filters are accumulated into a plain indexed list with `array_values(array_unique($ids))` and sorted numerically, avoiding numeric-string array keys that coerce to ints and make MySQL perform text-as-number comparisons that skip indexes.

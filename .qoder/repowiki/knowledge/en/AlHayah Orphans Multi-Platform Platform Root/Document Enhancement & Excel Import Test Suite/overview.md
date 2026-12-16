@@ -1,1 +1,1 @@
-End-to-end, browser-level, and Python-backed tests covering the document enhancement pipeline, Excel import/export validation, admin permission guards, and public registration input validation.
+End-to-end, browser-level, and Python-backed tests covering the document enhancement pipeline, Excel import/export validation, admin permission guards, public registration input validation, and mobile v4 deceased-label contracts.

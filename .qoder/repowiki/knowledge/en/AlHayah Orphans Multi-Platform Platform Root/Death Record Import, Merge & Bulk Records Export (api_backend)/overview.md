@@ -1,0 +1,1 @@
+Laravel feature importing civil-registry death listings into a three-state table with asynchronous merge, plus bulk multi-sheet records export backed by streaming OpenSpout writer.

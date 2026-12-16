@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: en
-commit: 7da00dea60472eb5e8e88794a60178d17fc3ec3f
+commit: 3b35afa51b858f60b2dbce093a38973a932a0419
 branch: adndoid-v2-edited
-exported_at: "2026-12-16T07:02:14Z"
+exported_at: "2026-12-16T10:01:54Z"
 modules:
     android_clients:
         dir_name: Al-Hayah Orphans Android Native Clients (v1–v4)
@@ -18,8 +18,8 @@ modules:
         depends_on: []
         related_to: []
     api_backend:
-        dir_name: Death Record Civil-Registry Import & Merge (Deaths List)
-        title: Death Record Civil-Registry Import & Merge (Deaths List)
+        dir_name: Death Record Import, Merge & Bulk Records Export (api_backend)
+        title: Death Record Import, Merge & Bulk Records Export (api_backend)
         scope:
             - app/
             - config/
