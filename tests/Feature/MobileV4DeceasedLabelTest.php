@@ -96,7 +96,11 @@ class MobileV4DeceasedLabelTest extends TestCase
             $table->id();
             $table->string('registration_id')->nullable();
             $table->string('person_id')->nullable();
-            $table->string('person_name')->nullable();
+            // الإنتاج يخزن الاسم أربع قطع لا عمود person_name واحد
+            $table->string('first_name')->nullable();
+            $table->string('second_name')->nullable();
+            $table->string('third_name')->nullable();
+            $table->string('last_name')->nullable();
             $table->string('person_gender')->nullable();
             $table->string('person_age')->nullable();
             $table->string('person_health_status')->nullable();
@@ -164,11 +168,15 @@ class MobileV4DeceasedLabelTest extends TestCase
         Schema::create('dead_people', function (Blueprint $table) {
             $table->id();
             $table->string('re_file_id')->nullable();
-            $table->string('dead_name')->nullable();
+            // لا عمود dead_name في الإنتاج: الاسم أربع قطع للأب وقطعتان للأم
+            $table->string('father_first_name')->nullable();
+            $table->string('father_second_name')->nullable();
+            $table->string('father_third_name')->nullable();
+            $table->string('father_last_name')->nullable();
             $table->string('father_id')->nullable();
-            $table->string('father_name')->nullable();
+            $table->string('mother_first_name')->nullable();
+            $table->string('mother_last_name')->nullable();
             $table->string('mother_id')->nullable();
-            $table->string('mother_name')->nullable();
         });
         Schema::create('additional_deceased', function (Blueprint $table) {
             $table->id();
@@ -216,8 +224,8 @@ class MobileV4DeceasedLabelTest extends TestCase
             'file_id_number' => '027100', 'data_id_number' => '4049101', 'data_first_name' => 'المعيل',
         ]);
         DB::table('re_people')->insert([
-            ['registration_id' => '027100', 'person_id' => '4049102', 'person_name' => 'ابن متوفى إضافي'],
-            ['registration_id' => '027100', 'person_id' => '4049103', 'person_name' => 'ابن حي'],
+            ['registration_id' => '027100', 'person_id' => '4049102', 'first_name' => 'ابن متوفى إضافي'],
+            ['registration_id' => '027100', 'person_id' => '4049103', 'first_name' => 'ابن حي'],
         ]);
 
         $record = $this->getJson('/api/mobile/v4/records/027100')->assertOk()->json('data');
@@ -321,7 +329,7 @@ class MobileV4DeceasedLabelTest extends TestCase
     {
         $this->deathsList(['4049701', '4049702']);
         DB::table('data')->insert(['file_id_number' => '027700', 'data_id_number' => '4049701', 'data_first_name' => 'معيل']);
-        DB::table('re_people')->insert(['registration_id' => '027700', 'person_id' => '4049702', 'person_name' => 'فرد']);
+        DB::table('re_people')->insert(['registration_id' => '027700', 'person_id' => '4049702', 'first_name' => 'فرد']);
         DB::table('data')->insert(['file_id_number' => '027701', 'data_id_number' => '4049703', 'data_first_name' => 'حي']);
 
         $rows = collect($this->postJson('/api/mobile/v4/search-records', ['q' => '4049'])->assertOk()->json('data'));
@@ -329,6 +337,58 @@ class MobileV4DeceasedLabelTest extends TestCase
         $this->assertSame('قائمة الوفيات', $rows->firstWhere('file_id_number', '027700')['deceased_label']);
         $this->assertSame('قائمة الوفيات', $rows->firstWhere('person_id', '4049702')['deceased_label']);
         $this->assertSame('', $rows->firstWhere('file_id_number', '027701')['deceased_label']);
+    }
+
+    /**
+     * حارس الأعمدة الحقيقية: الشاشة كانت تعرض «لا نتائج مطابقة» لأن فرعي الأسرة والوفيات
+     * يستعلمان person_name/dead_name غير الموجودين في الإنتاج، فيسقط الطلب بخطأ خادم.
+     */
+    public function test_every_search_type_answers_on_the_real_columns(): void
+    {
+        $this->deathsList(['4049711', '4049712']);
+        DB::table('data')->insert(['file_id_number' => '027710', 'data_id_number' => '4049711', 'data_first_name' => 'معيل']);
+        DB::table('re_people')->insert(['registration_id' => '027710', 'person_id' => '4049712', 'first_name' => 'ابن', 'last_name' => 'العائلة']);
+        DB::table('dead_people')->insert([
+            're_file_id' => '027710', 'father_first_name' => 'والد', 'father_last_name' => 'العائلة', 'father_id' => '4049713',
+        ]);
+
+        foreach (['main', 'family', 'deceased', 'all'] as $type) {
+            $res = $this->postJson('/api/mobile/v4/search-records', ['q' => '404971', 'type' => $type])->assertOk();
+            $this->assertTrue((bool) $res->json('success'), "النوع {$type} لم ينجح");
+        }
+
+        $family = collect($this->postJson('/api/mobile/v4/search-records', ['q' => '4049712', 'type' => 'family'])->assertOk()->json('data'));
+        $row = $family->firstWhere('person_id', '4049712');
+        $this->assertSame('ابن العائلة', $row['person_name'], 'الاسم يُركَّب من قطع re_people');
+        $this->assertSame('قائمة الوفيات', $row['deceased_label']);
+
+        $deceased = collect($this->postJson('/api/mobile/v4/search-records', ['q' => 'والد', 'type' => 'deceased'])->assertOk()->json('data'));
+        $this->assertSame('والد العائلة', $deceased->first()['person_name'], 'فرع الوفيات يبحث في أسماء الآباء');
+    }
+
+    /**
+     * حارس لا يخدعه sqlite: SQLite يحوّل اسم عمود مزدوج الاقتباس غير موجود إلى نص حرفي
+     * بلا خطأ (اختبار temp_check/sqlite_quote.php)، فلا يكشف أي استعلام وهمي هنا. المصدر
+     * يُقرأ مباشرة، والأعمدة المفترضة تُطلب من المخطط المطابق للإنتاج.
+     */
+    public function test_search_method_names_only_real_columns(): void
+    {
+        $source = file_get_contents(app_path('Http/Controllers/Api/V4/AdminCrudControllerV4.php'));
+        $start = strpos($source, 'public function searchRecords');
+        $this->assertIsInt($start, 'دالة searchRecords غير موجودة');
+        $body = substr($source, $start, strpos($source, 'public function', $start + 10) - $start);
+
+        $this->assertStringNotContainsString("'dead_name'", $body, 'dead_people بلا عمود dead_name في الإنتاج');
+        $this->assertStringNotContainsString("where('person_name'", $body, 're_people بلا عمود person_name في الإنتاج');
+        foreach (["'first_name'", "'last_name'", "'father_first_name'", "'mother_first_name'"] as $needle) {
+            $this->assertStringContainsString($needle, $body, "البحث لا يستعمل $needle");
+        }
+
+        foreach (['re_people' => ['first_name', 'last_name'], 'dead_people' => ['father_first_name', 'mother_first_name', 're_file_id']] as $table => $columns) {
+            foreach ($columns as $column) {
+                $this->assertTrue(Schema::hasColumn($table, $column), "{$table}.{$column} مفقود من المخطط");
+            }
+        }
     }
 
     public function test_user_requests_screen_tags_the_applicant_identity(): void

@@ -393,13 +393,18 @@ class AdminCrudControllerV4 extends Controller
         if ($type === 'all' || $type === 'family') {
             $family = DB::table('re_people')
                 ->where(function ($w) use ($q) {
-                    $w->where('person_name', 'like', "%{$q}%")
+                    $w->where('first_name', 'like', "%{$q}%")
+                        ->orWhere('last_name', 'like', "%{$q}%")
                         ->orWhere('person_id', 'like', "%{$q}%")
                         ->orWhere('registration_id', 'like', "%{$q}%");
                 })
                 ->limit(100)->get()
                 ->map(function ($r) {
                     $r->_source = 'people';
+                    // re_people يخزن الاسم مُقسَّمًا؛ الشاشة تقرأ person_name للبطاقة
+                    $r->person_name = trim(implode(' ', array_filter([
+                        $r->first_name, $r->second_name, $r->third_name, $r->last_name,
+                    ])));
                     return $r;
                 });
             $results = $results->concat($family);
@@ -408,12 +413,17 @@ class AdminCrudControllerV4 extends Controller
         if ($type === 'all' || $type === 'deceased') {
             $dead = DB::table('dead_people')
                 ->where(function ($w) use ($q) {
-                    $w->where('dead_name', 'like', "%{$q}%")
+                    $w->where('father_first_name', 'like', "%{$q}%")
+                        ->orWhere('father_last_name', 'like', "%{$q}%")
+                        ->orWhere('mother_first_name', 'like', "%{$q}%")
+                        ->orWhere('mother_last_name', 'like', "%{$q}%")
                         ->orWhere('re_file_id', 'like', "%{$q}%");
                 })
                 ->limit(100)->get()
                 ->map(function ($r) {
                     $r->_source = 'people';
+                    $r->person_name = trim(implode(' ', array_filter([$r->father_first_name, $r->father_last_name])))
+                        ?: trim(implode(' ', array_filter([$r->mother_first_name, $r->mother_last_name])));
                     return $r;
                 });
             $results = $results->concat($dead);
