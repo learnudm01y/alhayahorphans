@@ -7,6 +7,8 @@ use App\Models\Data;
 use App\Models\DocumentType;
 use App\Models\MemberTransferRequest;
 use App\Models\RePeople;
+use App\Support\DeceasedIdentityIndex;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -28,6 +30,12 @@ class RegistrationAutoAcceptService
 
     /** أعمدة جدول document_types، تُقرأ مرة واحدة داخل العملية الواحدة. */
     private static ?array $documentTypeColumns = null;
+
+    /** @var array<int, string> مصادر الوفاة التي لم تُقرأ، محسوبة مرة لكل نسخة تطبيق. */
+    private static array $unreadableDeathSources = [];
+
+    /** @var \Illuminate\Contracts\Container\Container|null النسخة التي تخصّها النتيجة السابقة. */
+    private static $deathSourcesMemoOwner = null;
 
     /**
      * تقييم الطلب: لا يكتب شيئاً، يُعيد تقريراً فقط.
@@ -61,6 +69,8 @@ class RegistrationAutoAcceptService
                 ? 'رقم «' . $civil['identity'] . '» مطابق لسجل موجود في السجل المدني.'
                 : $civil['reason']
         );
+
+        $report['checks'][] = $this->guardianAliveCheck($data);
 
         $report['checks'][] = $this->ageCheck($data, $civil);
 
@@ -141,7 +151,8 @@ class RegistrationAutoAcceptService
     }
 
     /**
-     * وجود رقم الهوية في السجل المدني فقط — لا مطابقة أسماء ولا فحص حياة، بقرار المالك.
+     * وجود رقم الهوية في السجل المدني فقط — لا مطابقة أسماء. حياة المعيل تُفحص في
+     * guardianAliveCheck() من مصادر الوفاة المعتمدة، لا من CI_DEAD_DT، بقرار المالك.
      *
      * الاستعلام مباشر على الاتصال بدل CivilRegistryPerson::searchByIdNumber()،
      * لأن تلك الطريقة تمر عبر Scout وتُخزَّن نتائجها 300 ثانية، والزر يجب أن يقرأ الواقع الآن.
@@ -191,6 +202,87 @@ class RegistrationAutoAcceptService
     private function digitsIdentity(string $value): string
     {
         return ltrim((string) preg_replace('/\D/', '', $value), '0');
+    }
+
+    /**
+     * شرط حياة المعيل: تُقرأ الوفاة من رقم هويته وحده، من اتحاد المصادر المعتمدة
+     * (dead_people وadditional_deceased وdeaths_list). علامة persons.CI_DEAD_DT وحدها
+     * لا تكفي لأنها لا تُملأ من كل الاستيرادات.
+     *
+     * الفشل المغلق: مصدر وفاة لا تُثبت قراءته الآن يعني شكّاً، والشكّ يمنع الاعتماد —
+     * خلافاً لتلوين الجداول الذي يكتفي بالمصادر التي تُقرأ.
+     */
+    private function guardianAliveCheck(Data $data): array
+    {
+        $label = 'المعيل على قيد الحياة';
+
+        $unreadable = self::unreadableDeathSources();
+        if ($unreadable !== []) {
+            return $this->check('guardian_alive', $label, false,
+                'تعذّرت قراءة مصدر الوفاة «' . implode('، ', $unreadable) . '»، فلا اعتماد تلقائي مع الشك.');
+        }
+
+        $variants = $this->identityVariants((string) $data->data_id_number);
+        if ($variants === []) {
+            return $this->check('guardian_alive', $label, false,
+                'لا رقم هوية صالح للمعيل، فلا يمكن إثبات أنه على قيد الحياة.');
+        }
+
+        $labels = DeceasedIdentityIndex::index($variants);
+        foreach ($variants as $variant) {
+            $source = DeceasedIdentityIndex::label($variant, $labels);
+            if ($source !== null) {
+                return $this->check('guardian_alive', $label, false,
+                    'هوية المعيل مسجّلة كمتوفاة في «' . $source . '»، فلا يُعتمد طلب معيل متوفى تلقائياً.');
+            }
+        }
+
+        return $this->check('guardian_alive', $label, true,
+            'هوية المعيل غير مذكورة في مصادر الوفاة المعتمدة (dead_people، additional_deceased، deaths_list).');
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function unreadableDeathSources(): array
+    {
+        $app = Container::getInstance();
+
+        if (self::$deathSourcesMemoOwner !== $app) {
+            self::$deathSourcesMemoOwner = $app;
+            self::$unreadableDeathSources = array_values(array_filter([
+                self::deathSourceReadable('dead_people', ['father_id', 'mother_id']) ? null : 'dead_people',
+                self::deathSourceReadable('additional_deceased', ['person_id']) ? null : 'additional_deceased',
+                self::deathSourceReadable('deaths_list', ['identity_number', 'status'], 'civilregistry') ? null : 'deaths_list',
+            ]));
+        }
+
+        return self::$unreadableDeathSources;
+    }
+
+    /** الوجود لا يكفي: جدول قد يُقرأ مخططه وتُرفض صفوفه، فيُجرَّب صف واحد. */
+    private static function deathSourceReadable(string $table, array $columns, ?string $connection = null): bool
+    {
+        try {
+            $schema = Schema::connection($connection);
+            if (!$schema->hasTable($table)) {
+                return false;
+            }
+
+            foreach ($columns as $column) {
+                if (!$schema->hasColumn($table, $column)) {
+                    return false;
+                }
+            }
+
+            DB::connection($connection)->table($table)->selectRaw('1')->limit(1)->get();
+        } catch (\Throwable $exception) {
+            Log::warning('فحص حياة المعيل: مصدر الوفاة ' . $table . ' غير مقروء: ' . $exception->getMessage());
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
