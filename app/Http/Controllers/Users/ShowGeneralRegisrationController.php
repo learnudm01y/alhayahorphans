@@ -496,7 +496,7 @@ class ShowGeneralRegisrationController extends Controller
             $addPerson(
                 'deceased_mother',
                 'deceased',
-                'الأم المتوفاة',
+                'الأم المتوفية',
                 $motherName,
                 $motherDeathAllowed
                     ? $this->resolveDeceasedParentIdentity($request?->input('fields.field_mother_id', $deadPeople->mother_id ?? null) ?? $deadPeople->mother_id ?? null, $fileIdNumber, $motherName, '91')

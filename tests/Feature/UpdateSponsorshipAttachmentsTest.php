@@ -556,14 +556,14 @@ class UpdateSponsorshipAttachmentsTest extends TestCase
     {
         $this->requireDeathCertificates();
         $missing = $this->invoke('validateRequiredAttachments', $this->sponsorshipWithRelationship(2), [], new Request([]));
-        $this->assertStringContainsString('الأم المتوف', implode(' | ', $missing));
+        $this->assertStringContainsString('الأم المتوفية', implode(' | ', $missing));
     }
 
     public function test_a_mother_guardian_is_never_asked_for_her_own_death_certificate(): void
     {
         $this->requireDeathCertificates();
         $missing = $this->invoke('validateRequiredAttachments', $this->sponsorshipWithRelationship(1), [], new Request([]));
-        $this->assertStringNotContainsString('الأم المتوف', implode(' | ', $missing));
+        $this->assertStringNotContainsString('الأم المتوفية', implode(' | ', $missing));
         $this->assertStringContainsString('الأب المتوفى', implode(' | ', $missing));
     }
 
@@ -575,7 +575,7 @@ class UpdateSponsorshipAttachmentsTest extends TestCase
         $sponsorship->relationData->data_relationship = 31;
 
         $missing = $this->invoke('validateRequiredAttachments', $sponsorship, [], new Request([]));
-        $this->assertStringNotContainsString('الأم المتوف', implode(' | ', $missing));
+        $this->assertStringNotContainsString('الأم المتوفية', implode(' | ', $missing));
     }
 
     public function test_a_mother_status_row_keyed_only_by_the_sponsorship_is_honoured(): void
