@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: en
-commit: 3b35afa51b858f60b2dbce093a38973a932a0419
+commit: a4277dba489761bd1fb5e4ab11f17e1db137d3c1
 branch: adndoid-v2-edited
-exported_at: "2026-12-16T10:01:54Z"
+exported_at: "2026-12-16T13:02:50Z"
 modules:
     android_clients:
         dir_name: Al-Hayah Orphans Android Native Clients (v1–v4)
