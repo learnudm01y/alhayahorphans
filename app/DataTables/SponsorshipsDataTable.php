@@ -584,7 +584,8 @@ class SponsorshipsDataTable extends DataTable
                     ->columns($this->getColumns())
                     ->minifiedAjax()
                     ->orderBy(0, 'desc')
-                    ->dom('<"row"<"col-sm-12 col-md-6"l><"col-sm-12 col-md-6 text-end"B>><"row"<"col-sm-12"tr>><"row"<"col-sm-12 col-md-5"i><"col-sm-12 col-md-7"p>>')
+                    // «إظهار … من أصل …» يجاور «أظهر … مدخلات» في الصف الأعلى، والترقيم يبقى أسفل الجدول
+                    ->dom('<"row"<"col-sm-12 col-md-5 d-flex flex-wrap align-items-center gap-3"li><"col-sm-12 col-md-7 text-end"B>><"row"<"col-sm-12"tr>><"row"<"col-sm-12"p>>')
                     ->buttons([
                         ['extend' => 'excel', 'text' => '<i class="fa fa-file-excel"></i> Excel', 'className' => 'btn btn-success btn-sm buttons-excel d-none', 'exportOptions' => ['columns' => ':visible:not(.no-export)']],
                         ['extend' => 'colvis', 'text' => '<i class="fa fa-columns"></i> التحكم بالأعمدة', 'className' => 'btn btn-secondary btn-sm'],
