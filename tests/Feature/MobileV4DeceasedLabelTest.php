@@ -391,6 +391,26 @@ class MobileV4DeceasedLabelTest extends TestCase
         }
     }
 
+    /**
+     * فرعا الوفيات والأسرة يحملان هويتهما في أعمدة خاصة، فمن دونهما يبقى تبويب الوفيات
+     * بلا وسم رغم أن كل صف فيه هو متوفى.
+     */
+    public function test_search_tags_the_deceased_and_family_branches(): void
+    {
+        DB::table('dead_people')->insert([
+            're_file_id' => '027720', 'father_first_name' => 'والد', 'father_id' => '4049721',
+        ]);
+        DB::table('additional_deceased')->insert(['re_file_id' => '027720', 'person_id' => '4049722']);
+        DB::table('re_people')->insert(['registration_id' => '027720', 'person_id' => '4049722', 'first_name' => 'ابن']);
+
+        $deceased = $this->postJson('/api/mobile/v4/search-records', ['q' => 'والد', 'type' => 'deceased'])->assertOk()->json('data');
+        $this->assertSame('الأب المتوفى', $deceased[0]['deceased_label'], 'فرع الوفيات يُوسم من father_id');
+        $this->assertSame('والد', $deceased[0]['person_name']);
+
+        $family = $this->postJson('/api/mobile/v4/search-records', ['q' => 'ابن', 'type' => 'family'])->assertOk()->json('data');
+        $this->assertSame('متوفى إضافي', $family[0]['deceased_label'], 'أفراد الأسرة يُوسمون من person_id');
+    }
+
     public function test_user_requests_screen_tags_the_applicant_identity(): void
     {
         $this->deathsList(['4049801']);

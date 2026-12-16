@@ -184,7 +184,10 @@
 
         function doSearch() {
             var filters = collectFilters();
-            document.getElementById('msg').textContent = 'جاري البحث…';
+            var msg = document.getElementById('msg');
+            // #msg يعيش داخل #results ويُحذف عند أول رسم نتائج، فالكتابة عليه مباشرة تُسقط البحث التالي
+            if (msg) { msg.textContent = 'جاري البحث…'; }
+            else { document.getElementById('results').innerHTML = '<div class="empty">جاري البحث…</div>'; }
             document.getElementById('type-label').textContent =
                 document.querySelector('#type-chips .chip.active').textContent;
             var t0 = performance.now();

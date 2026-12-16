@@ -447,7 +447,7 @@ class AdminCrudControllerV4 extends Controller
         $total = $results->count();
         $paged = $results->slice(($page - 1) * $perPage, $perPage)->values();
         // مصادر مختلفة في نتيجة واحدة: أول عمود هوية موجود في الصف هو المُوسَم
-        DeceasedIdentityIndex::tagRows($paged, ['data_id_number', 'person_id', 'identity_number']);
+        DeceasedIdentityIndex::tagRows($paged, ['data_id_number', 'person_id', 'identity_number', 'father_id', 'mother_id']);
 
         return response()->json([
             'success' => true,
