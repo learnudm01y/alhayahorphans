@@ -6,6 +6,7 @@ use App\Models\Attachment;
 use App\Models\AttachmentFaceResult;
 use App\Models\AttachmentFaceScan;
 use App\Models\AttachmentTrash;
+use App\Services\AttachmentAuditService;
 use App\Services\AttachmentTrashService;
 use App\Services\FaceEmbeddingService;
 use App\Services\FaceScanService;
@@ -117,7 +118,10 @@ class AttachmentFaceScanController extends Controller
                 ->get()
                 ->keyBy('attachment_id')
             : collect();
-        $items = $results->getCollection()->map(function (AttachmentFaceResult $result) use ($attachments, $scan, $trashMap, $hasReviewColumns): array {
+        $names = app(AttachmentAuditService::class)->lookupNamesByIdentities(
+            $results->getCollection()->pluck('person_identity_number')->all()
+        );
+        $items = $results->getCollection()->map(function (AttachmentFaceResult $result) use ($attachments, $scan, $trashMap, $hasReviewColumns, $names): array {
             return [
                 'id' => $result->id,
                 'decision' => $result->decision,
@@ -129,7 +133,8 @@ class AttachmentFaceScanController extends Controller
                     ? route('attachment-audit.face-scans.results.confirm', [$scan, $result]) : null,
                 'dismiss_url' => $result->decision === 'review'
                     ? route('attachment-audit.face-scans.results.dismiss', [$scan, $result]) : null,
-                'person' => $this->maskIdentity($result->person_identity_number),
+                'person' => (string) $result->person_identity_number,
+                'person_name' => $names[(string) $result->person_identity_number] ?? null,
                 'distance' => $result->distance,
                 'display_similarity' => round(max(0, 1 - $result->distance), 4),
                 'attachment' => $this->attachmentData(
@@ -283,14 +288,19 @@ class AttachmentFaceScanController extends Controller
             : new \Illuminate\Pagination\LengthAwarePaginator([], 0, 20);
 
         $service = app(AttachmentTrashService::class);
-        $rows = $items->getCollection()->map(function (AttachmentTrash $trash) use ($service): array {
-            $snapshot = is_array($trash->snapshot) ? $trash->snapshot : [];
+        $identityOf = fn (AttachmentTrash $trash): string => (string) (is_array($trash->snapshot) ? ($trash->snapshot['person_identity_number'] ?? '') : '');
+        $names = app(AttachmentAuditService::class)->lookupNamesByIdentities(
+            $items->getCollection()->map($identityOf)->all()
+        );
+        $rows = $items->getCollection()->map(function (AttachmentTrash $trash) use ($service, $identityOf, $names): array {
             $file = $trash->trashed_path ? $service->resolveTrashedPath($trash->trashed_path) : null;
+            $identity = $identityOf($trash);
 
             return [
                 'id' => $trash->id,
                 'attachment_id' => $trash->attachment_id,
-                'person' => $this->maskIdentity((string) ($snapshot['person_identity_number'] ?? '')),
+                'person' => $identity,
+                'person_name' => $names[$identity] ?? null,
                 'original_name' => basename((string) $trash->original_path),
                 'file_size' => $file !== null && is_file($file) ? (int) filesize($file) : null,
                 'trashed_at' => $trash->trashed_at?->toDateTimeString(),
@@ -364,6 +374,9 @@ class AttachmentFaceScanController extends Controller
     private function scanData(AttachmentFaceScan $scan): array
     {
         $expired = $scan->isExpired();
+        $personIdentity = (string) ($scan->person_identity_number ?? '');
+        $personName = $personIdentity === '' ? null
+            : (app(AttachmentAuditService::class)->lookupNamesByIdentities([$personIdentity])[$personIdentity] ?? null);
         $progress = $scan->status === 'completed'
             ? 100
             : ($scan->total_images > 0
@@ -373,7 +386,8 @@ class AttachmentFaceScanController extends Controller
         return [
             'id' => $scan->id,
             'status' => $scan->status,
-            'person' => $scan->person_identity_number ? $this->maskIdentity($scan->person_identity_number) : null,
+            'person' => $personIdentity !== '' ? $personIdentity : null,
+            'person_name' => $personName,
             'total_groups' => $scan->total_groups,
             'processed_groups' => $scan->processed_groups,
             'total_images' => $scan->total_images,
@@ -514,10 +528,5 @@ class AttachmentFaceScanController extends Controller
     private function ensureAvailable(AttachmentFaceScan $scan): void
     {
         abort_if($scan->isExpired(), 410, 'انتهت صلاحية نتائج هذا الفحص. ابدأ فحصاً جديداً.');
-    }
-
-    private function maskIdentity(?string $identity): string
-    {
-        return '***' . substr((string) $identity, -3);
     }
 }

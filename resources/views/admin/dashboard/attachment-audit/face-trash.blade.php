@@ -37,6 +37,7 @@
                             <tr>
                                 <th>معاينة</th>
                                 <th>المرفق</th>
+                                <th>اسم الشخص</th>
                                 <th>رقم الهوية</th>
                                 <th>اسم الملف الأصلي</th>
                                 <th>الحجم</th>
@@ -59,6 +60,7 @@
                                     @endif
                                 </td>
                                 <td>#{{ $row['attachment_id'] }}</td>
+                                <td class="text-start">{{ $row['person_name'] ?? '—' }}</td>
                                 <td dir="ltr">{{ $row['person'] }}</td>
                                 <td class="text-start" dir="ltr">{{ $row['original_name'] }}</td>
                                 <td>{{ $row['file_size'] !== null ? number_format($row['file_size'] / 1024, 1) . ' KB' : '—' }}</td>

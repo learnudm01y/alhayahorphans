@@ -17,53 +17,40 @@ class AttachmentAuditService
     /**
      * جلب أسماء الأشخاص من جداول الموقع (بدون السجل المدني)
      */
-    private function lookupNamesByIdentities(array $identities): array
+    public function lookupNamesByIdentities(array $identities): array
     {
         if (empty($identities)) return [];
 
-        $cleanIds = array_filter(array_map('trim', $identities), fn($id) => $id !== '');
+        $cleanIds = array_filter(array_map(fn ($id) => trim((string) $id), $identities), fn ($id) => $id !== '');
         if (empty($cleanIds)) return [];
 
         $names = [];
+        // جداول الأسماء ليست بالضرورة مشغّلة في كل بيئة (اختبارات sqlite تنشئ ما يلزمها فقط).
+        $fullName = fn ($table, $keyColumn, $parts) => Schema::hasTable($table)
+            ? DB::table($table)
+                ->whereIn($keyColumn, $cleanIds)
+                ->select($keyColumn, DB::raw('CONCAT(' . implode(", ' ', ", $parts) . ') as full_name'))
+                ->get()
+            : collect();
 
-        $breadwinners = DB::table('data')
-            ->whereIn('data_id_number', $cleanIds)
-            ->select('data_id_number', DB::raw("CONCAT(data_first_name, ' ', data_father_name, ' ', data_grand_father_name, ' ', data_family_name) as full_name"))
-            ->get();
-        foreach ($breadwinners as $b) {
-            $names[(string) $b->data_id_number] = trim($b->full_name);
+        foreach ($fullName('data', 'data_id_number', ['data_first_name', 'data_father_name', 'data_grand_father_name', 'data_family_name']) as $b) {
+            $names[(string) $b->data_id_number] = trim((string) $b->full_name);
         }
 
-        $familyMembers = DB::table('re_people')
-            ->whereIn('person_id', $cleanIds)
-            ->select('person_id', DB::raw("CONCAT(first_name, ' ', second_name, ' ', third_name, ' ', last_name) as full_name"))
-            ->get();
-        foreach ($familyMembers as $f) {
-            $names[(string) $f->person_id] = trim($f->full_name);
+        foreach ($fullName('re_people', 'person_id', ['first_name', 'second_name', 'third_name', 'last_name']) as $f) {
+            $names[(string) $f->person_id] = trim((string) $f->full_name);
         }
 
-        $deceasedFathers = DB::table('dead_people')
-            ->whereIn('father_id', $cleanIds)
-            ->select('father_id', DB::raw("CONCAT(father_first_name, ' ', father_second_name, ' ', father_third_name, ' ', father_last_name) as full_name"))
-            ->get();
-        foreach ($deceasedFathers as $df) {
-            $names[(string) $df->father_id] = trim($df->full_name);
+        foreach ($fullName('dead_people', 'father_id', ['father_first_name', 'father_second_name', 'father_third_name', 'father_last_name']) as $df) {
+            $names[(string) $df->father_id] = trim((string) $df->full_name);
         }
 
-        $deceasedMothers = DB::table('dead_people')
-            ->whereIn('mother_id', $cleanIds)
-            ->select('mother_id', DB::raw("CONCAT(mother_first_name, ' ', mother_second_name, ' ', mother_third_name, ' ', mother_last_name) as full_name"))
-            ->get();
-        foreach ($deceasedMothers as $dm) {
-            $names[(string) $dm->mother_id] = trim($dm->full_name);
+        foreach ($fullName('dead_people', 'mother_id', ['mother_first_name', 'mother_second_name', 'mother_third_name', 'mother_last_name']) as $dm) {
+            $names[(string) $dm->mother_id] = trim((string) $dm->full_name);
         }
 
-        $additionalDeceased = DB::table('additional_deceased')
-            ->whereIn('person_id', $cleanIds)
-            ->select('person_id', DB::raw("CONCAT(first_name, ' ', second_name, ' ', third_name, ' ', last_name) as full_name"))
-            ->get();
-        foreach ($additionalDeceased as $ad) {
-            $names[(string) $ad->person_id] = trim($ad->full_name);
+        foreach ($fullName('additional_deceased', 'person_id', ['first_name', 'second_name', 'third_name', 'last_name']) as $ad) {
+            $names[(string) $ad->person_id] = trim((string) $ad->full_name);
         }
 
         return $names;

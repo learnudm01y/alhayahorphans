@@ -321,7 +321,7 @@ $(document).ready(function() {
         return `<div class="face-match-result" data-result-id="${result.id}">
             <div class="d-flex justify-content-between flex-wrap gap-2 mb-2">
                 <span class="badge ${automatic ? 'bg-success' : 'bg-warning text-dark'}">${automatic ? 'تطابق مؤكد آلياً' : 'يحتاج مراجعة'}</span>
-                <small class="text-muted">الشخص ${faceEscape(result.person)} | المسافة ${faceEscape(result.distance)} | تشابه العرض ${similarity}% وليس احتمالاً</small>
+                <small class="text-muted">الشخص ${faceEscape(result.person_name || '—')} | الهوية ${faceEscape(result.person)} | المسافة ${faceEscape(result.distance)} | تشابه العرض ${similarity}% وليس احتمالاً</small>
             </div>
             <div class="row g-3">
                 <div class="col-md-6">${faceAttachmentHtml(result.attachment, sideLabel(result.attachment), automatic ? 'bg-light-danger text-danger' : 'bg-light-warning text-warning')}</div>
