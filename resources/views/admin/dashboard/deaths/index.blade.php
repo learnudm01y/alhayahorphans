@@ -177,6 +177,44 @@
                     <div class="modal-body">
                         <div id="deathsAddAlert" class="alert d-none small py-2"></div>
 
+                        {{-- بحث السجل المدني: تعبئة الخانتين التاليتين من السجل، ثم يحفظ الموظف كما كان --}}
+                        <div class="mb-3 pb-3 border-bottom">
+                            <label for="deaths_civil_query" class="form-label">بحث في السجل المدني</label>
+                            <div class="input-group">
+                                <input type="text" class="form-control" id="deaths_civil_query"
+                                       autocomplete="off" maxlength="100"
+                                       placeholder="رقم هوية كامل، أو اسم / جزء من اسم">
+                                <button type="button" class="btn btn-outline-primary" id="deathsCivilSearchBtn">
+                                    <i class="bi bi-search"></i> بحث
+                                </button>
+                            </div>
+                            <div class="form-text" id="deathsCivilHint">
+                                الأرقام تُبحث بالمطابقة التامة لرقم الهوية، والنص ببادئة الاسم في
+                                (الاسم، الأب، الجدّ، العائلة) بلا حساسية الهمزة. البحث يدوي: زر «بحث» أو Enter،
+                                ولا يُرسل شيء أثناء الكتابة.
+                            </div>
+                            <div class="text-danger small mt-1 d-none" id="deathsCivilError"></div>
+                            <div class="text-muted small mt-1 d-none" id="deathsCivilNote"></div>
+                            <div id="deathsCivilResults" class="mt-2 d-none">
+                                <div class="table-responsive" style="max-height:260px;overflow:auto;">
+                                    <table class="table table-sm table-hover align-middle mb-1" style="font-size:13px;">
+                                        <thead>
+                                            <tr>
+                                                <th>الهوية</th>
+                                                <th>الاسم في السجل</th>
+                                                <th>الميلاد</th>
+                                                <th>الجنس</th>
+                                                <th>الحالة</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="deathsCivilResultsBody"></tbody>
+                                    </table>
+                                </div>
+                                <div class="small text-muted" id="deathsCivilMeta"></div>
+                            </div>
+                        </div>
+
                         <div class="mb-3">
                             <label for="deaths_add_identity" class="form-label">رقم الهوية <span class="text-danger">*</span></label>
                             <input type="text" class="form-control" id="deaths_add_identity" name="identity_number"
@@ -309,6 +347,7 @@
 
                     $('#deaths_add_name').val('');
                     $('#deaths_add_identity').val('').focus();
+                    civilReset();
                 }
 
                 $.ajax({
@@ -330,10 +369,212 @@
                     .fail(function (jq) { renderAdd(jq.responseJSON); });
             });
 
+            /* ===== بحث السجل المدني: مساران إداريان موجودان، وطلب واحد لكل ضغطة زر ===== */
+            const CIVIL_ID_URL = @json(route('api.civil.registry.search.id'));
+            const CIVIL_NAME_URL = @json(route('api.civil.registry.search'));
+            const CIVIL_LIMIT = 20;
+            const CIVIL_BTN_HTML = '<i class="bi bi-search"></i> بحث';
+            let civilCall = null;
+
+            function civilError(text) {
+                $('#deathsCivilError').toggleClass('d-none', !text).text(text || '');
+            }
+
+            function civilNote(text) {
+                $('#deathsCivilNote').toggleClass('d-none', !text).text(text || '');
+            }
+
+            function civilClear() {
+                $('#deathsCivilResultsBody').empty();
+                $('#deathsCivilResults').addClass('d-none');
+                $('#deathsCivilMeta').text('');
+            }
+
+            function civilReset() {
+                civilError('');
+                civilNote('');
+                civilClear();
+            }
+
+            /* المساران يختلفان في اسم عمود الهوية، فالكشف يُوحَّد هنا */
+            function civilIdentity(row) {
+                return String(row.CI_ID_NUM ?? row.id_number ?? '').trim();
+            }
+
+            function civilFullName(row) {
+                // خانات السجل تحمل أحياناً «0» أو «غير معروف» بدل الاسم، فلا تُنقل إلى سجل الوفاة
+                return [row.CI_FIRST_ARB, row.CI_FATHER_ARB, row.CI_GRAND_FATHER_ARB, row.CI_FAMILY_ARB]
+                    .map(function (part) { return String(part || '').trim(); })
+                    .filter(function (part) { return part && part !== '0' && part !== 'غير معروف'; })
+                    .join(' ');
+            }
+
+            function civilBirth(row) {
+                const raw = String(row.CI_BIRTH_DT || '').trim();
+                const stamped = /^(\d{4})-\d{1,2}-\d{1,2}/.exec(raw);
+                if (stamped) return stamped[1];
+                return /^\d{4}$/.test(raw) ? raw : '—';
+            }
+
+            function civilSex(row) {
+                const raw = String(row.CI_SEX_CD ?? '').trim();
+                return raw === '1' ? 'ذكر' : (raw === '2' ? 'أنثى' : '—');
+            }
+
+            function civilState(row) {
+                return Number(row.CI_DEAD_DT || 0) > 0 ? 'موسوم متوفى' : 'حي';
+            }
+
+            // الصفوف تُبنى بالعُقد لا بالـ HTML: لا اسمٌ في السجل يدخل كوسم
+            function civilRowNode(row) {
+                const tr = document.createElement('tr');
+                tr.className = 'civil-result-row';
+                tr.style.cursor = 'pointer';
+                tr.dataset.identity = civilIdentity(row);
+                tr.dataset.name = civilFullName(row);
+
+                [tr.dataset.identity, civilFullName(row), civilBirth(row), civilSex(row), civilState(row)]
+                    .forEach(function (text) {
+                        const td = document.createElement('td');
+                        td.textContent = text || '—';
+                        tr.appendChild(td);
+                    });
+
+                const actionCell = document.createElement('td');
+                const pickBtn = document.createElement('button');
+                pickBtn.type = 'button';
+                pickBtn.className = 'btn btn-sm btn-outline-secondary';
+                pickBtn.textContent = 'اختيار';
+                actionCell.appendChild(pickBtn);
+                tr.appendChild(actionCell);
+
+                return tr;
+            }
+
+            function civilPick(identity, name) {
+                if (!/^\d{1,20}$/.test(identity)) {
+                    civilError('الهوية المسترجعة لا تصلح للحفظ: ' + identity);
+                    return;
+                }
+                $('#deaths_add_identity').val(identity);
+                if (name) { $('#deaths_add_name').val(name); }
+                civilClear();
+                civilNote('عُبّئت الهوية والاسم من السجل المدني، والخانتان قابلتان للتعديل قبل الحفظ.');
+                $('#deaths_add_identity').trigger('focus');
+            }
+
+            async function civilSearch() {
+                const term = String($('#deaths_civil_query').val() || '').trim();
+                civilError('');
+                civilNote('');
+                civilClear();
+
+                if (term.length < 2) {
+                    civilError('اكتب رقم هوية كاملاً أو حرفين من الاسم على الأقل.');
+                    return;
+                }
+
+                // الأرقام تذهب دائماً للمسار المطابق تماماً: البحث الجزئي يلغي فهرس رقم الهوية
+                const digitsOnly = /^\d+$/.test(term);
+                if (digitsOnly && term.length > 20) {
+                    civilError('رقم الهوية لا يتجاوز العشرين خانة.');
+                    return;
+                }
+
+                const target = new URL(digitsOnly ? CIVIL_ID_URL : CIVIL_NAME_URL, window.location.origin);
+                target.searchParams.set('search_text', term);
+                target.searchParams.set('limit', String(CIVIL_LIMIT));
+
+                if (civilCall) { civilCall.abort(); }
+                const ctrl = new AbortController();
+                civilCall = ctrl;
+                $('#deathsCivilSearchBtn').prop('disabled', true)
+                    .html('<span class="spinner-border spinner-border-sm"></span> جارٍ البحث…');
+
+                try {
+                    const res = await fetch(target.toString(), {
+                        method: 'GET',
+                        credentials: 'same-origin',
+                        signal: ctrl.signal,
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        }
+                    });
+
+                    if (res.redirected) {
+                        civilError('انتهت الجلسة — أعد تسجيل الدخول ثم ابحث مجدداً.');
+                        return;
+                    }
+                    if (!String(res.headers.get('Content-Type') || '').includes('application/json')) {
+                        civilError('استجابة غير متوقعة من الخادم، لم تُعرض نتائج.');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        civilError('انتهت الجلسة — أعد تسجيل الدخول ثم ابحث مجدداً.');
+                        return;
+                    }
+
+                    const body = await res.json();
+                    const rows = Array.isArray(body && body.data) ? body.data : [];
+
+                    if (!body || body.success !== true) {
+                        civilError((body && body.message) ? body.message : 'تعذّر إتمام البحث.');
+                        return;
+                    }
+                    if (!rows.length) {
+                        civilNote(digitsOnly
+                            ? 'لا سجل بهذا الرقم في السجل المدني — الحفظ ينشئ له سجلاً متوفى جديداً.'
+                            : 'لا نتائج تبدأ بهذا النص في خانات الاسم الأربعة.');
+                        return;
+                    }
+
+                    const tbody = $('#deathsCivilResultsBody')[0];
+                    rows.slice(0, CIVIL_LIMIT).forEach(function (row) { tbody.appendChild(civilRowNode(row)); });
+                    $('#deathsCivilMeta').text(
+                        rows.length + ' سجل · ' + (body.execution_time || '—') + ' · ' + (body.engine || '')
+                    );
+                    $('#deathsCivilResults').removeClass('d-none');
+                } catch (err) {
+                    if (err && err.name === 'AbortError') { return; }
+                    if (err instanceof SyntaxError) {
+                        civilError('استجابة غير متوقعة من الخادم، لم تُعرض نتائج.');
+                        return;
+                    }
+                    if (err instanceof TypeError) {
+                        civilError('تعذّر التواصل مع الخادم، لم تُعرض نتائج.');
+                        return;
+                    }
+                    civilError(err && err.message ? err.message : 'تعذّر التواصل مع الخادم.');
+                } finally {
+                    if (civilCall === ctrl) {
+                        civilCall = null;
+                        $('#deathsCivilSearchBtn').prop('disabled', false).html(CIVIL_BTN_HTML);
+                    }
+                }
+            }
+
+            $('#deathsCivilSearchBtn').on('click', civilSearch);
+
+            // Enter يبحث، ولا يُرسل النموذج بخانة هوية فارغة
+            $('#deaths_civil_query').on('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    civilSearch();
+                }
+            });
+
+            $('#deathsCivilResultsBody').on('click', 'tr.civil-result-row', function () {
+                civilPick(this.dataset.identity || '', this.dataset.name || '');
+            });
+
             $('#deathsAddModal').on('hidden.bs.modal', function () {
                 $('#deathsAddAlert').addClass('d-none').text('');
                 $('#deaths_add_identity_error').text('');
                 $('#deathsAddSubmitBtn').prop('disabled', false);
+                $('#deaths_civil_query').val('');
+                civilReset();
+                if (civilCall) { civilCall.abort(); }
             });
 
             // تأكيد الدمج: صار مهمة طابور، فلا تعليق للطلب ولا 524 في المنتصف
