@@ -35,6 +35,7 @@ use App\Support\DriveOrphanName;
 use App\Support\PortalErrorMessages;
 use App\Support\PortalSaveProgress;
 use App\Support\PortalUploadMessages;
+use App\Support\PersonReferenceGuard;
 
 
 class ShowGeneralRegisrationController extends Controller
@@ -726,6 +727,262 @@ class ShowGeneralRegisrationController extends Controller
             ->where('registration_id', $sponsorship->relationData->file_id_number)
             ->where('person_id', '!=', $sponsorship->identity_number)
             ->get();
+    }
+
+    /**
+     * مفاتيح الأم المتوفية: مفتاح البوابة => عمود dead_people. عند التصريح بأنها
+     * «حية» يختفي القسم فلا تصل المفاتيح في الإرسال، وتبقى صفوفها وأعمدتها ومرفقاتها.
+     */
+    private const DECEASED_MOTHER_KEYS = [
+        'field_mother_first_name' => 'mother_first_name',
+        'field_mother_second_name' => 'mother_second_name',
+        'field_mother_third_name' => 'mother_third_name',
+        'field_mother_last_name' => 'mother_last_name',
+        'field_mother_id' => 'mother_id',
+        'field_mother_death_date' => 'mother_death_date',
+        'field_mother_death_reason' => 'mother_death_reason',
+    ];
+
+    /**
+     * هل صرّح هذا الإرسال بأن الأم حية؟ التصريح الواضح وحده يمحو أثراً: غياب
+     * المفتاح (رابط قديم أو حقل غير مفعّل للجمعية) ليس دليلاً على الحياة.
+     */
+    private function motherDeclaredAliveInSubmission(Request $request): bool
+    {
+        return trim((string) ($request->input('fields.field_mother_status')
+            ?? $request->input('field_mother_status')
+            ?? '')) === 'حية';
+    }
+
+    /**
+     * هويات الأم المتوفية التي قد يحمل أحدها أثراً: المرسلة في الإرسال، والمحفوظة
+     * في dead_people أو في صف البوابة، والمفتاح الاشتقاقي الذي تستعمله البطاقة بلا
+     * هوية مسجَّلة. هوية كلُّ الأصفار مستبعدة عمداً: المرفقات تحتها مشتركة.
+     *
+     * @return list<string>
+     */
+    private function deceasedMotherIdentities($sponsorship, Request $request, string $fileIdNumber): array
+    {
+        $stored = $fileIdNumber !== '' && Schema::hasTable('dead_people')
+            ? (string) DeadPepole::where('re_file_id', $fileIdNumber)->value('mother_id')
+            : '';
+
+        $portal = Schema::hasTable('portal_general_registration_field_values')
+            ? (string) PortalGeneralRegistrationFieldValue::query()
+                ->where('field_key', 'field_mother_id')
+                ->where(function ($query) use ($fileIdNumber, $sponsorship): void {
+                    $query->where('sponsorship_id', $sponsorship->id)->orWhere('file_id_number', $fileIdNumber);
+                })
+                ->orderByDesc('updated_at')
+                ->value('field_value')
+            : '';
+
+        return collect([
+            (string) $request->input('fields.field_mother_id', ''),
+            $stored,
+            $portal,
+            (string) $this->resolveDeceasedParentIdentity(null, $fileIdNumber, 'الأم المتوفية', '91'),
+        ])
+            ->map(fn ($value) => (string) preg_replace('/\D+/', '', (string) $value))
+            ->filter(fn (string $value) => $value !== '' && trim($value, '0') !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * محو أثر الأم المتوفية بعد التصريح بحياتها. تُنفَّذ بعد كتابتَي dead_people
+     * (الحلقة الرئيسية و updateSeparateNameFields) لتتغلّب عليهما، وداخل المعاملة:
+     * صفوف المرفقات تُحذف هنا، وملفاتها بعد نجاح commit كما تفعل شاشة الإدارة.
+     *
+     * @param  list<array<string,mixed>>  $skippedUpdateAttachments
+     * @return array{paths:list<string>,folders:list<string>,attachment_ids:list<int>}
+     */
+    private function clearDeceasedMotherTraces($sponsorship, Request $request, array &$skippedUpdateAttachments): array
+    {
+        if (!$this->motherDeclaredAliveInSubmission($request)) {
+            return ['paths' => [], 'folders' => [], 'attachment_ids' => []];
+        }
+
+        $fileIdNumber = trim((string) ($sponsorship->relationData?->file_id_number
+            ?: $sponsorship->relation_id_number
+            ?: $sponsorship->internal_file_number
+            ?: ''));
+
+        if ($fileIdNumber === '' || $sponsorship->id === null) {
+            Log::warning('DECEASED_MOTHER_TRACE_SKIP_NO_FILE', [
+                'sponsorship_id' => $sponsorship->id,
+                'relation_id_number' => $sponsorship->relation_id_number,
+            ]);
+
+            return ['paths' => [], 'folders' => [], 'attachment_ids' => []];
+        }
+
+        // الهويات تُقرأ قبل التفريغ: dead_people وصف portal مصدران لهما، وبعدهما يجفّان.
+        $identities = $this->deceasedMotherIdentities($sponsorship, $request, $fileIdNumber);
+        $columns = array_values(self::DECEASED_MOTHER_KEYS);
+        $clearedRows = 0;
+
+        if (Schema::hasTable('dead_people')) {
+            $clearedRows = DB::table('dead_people')
+                ->where('re_file_id', $fileIdNumber)
+                ->update(array_fill_keys($columns, null) + ['updated_at' => now()]);
+        }
+
+        $deletedPortalRows = PortalGeneralRegistrationFieldValue::query()
+            ->whereIn('field_key', array_keys(self::DECEASED_MOTHER_KEYS))
+            ->where(function ($query) use ($fileIdNumber, $sponsorship): void {
+                $query->where('sponsorship_id', $sponsorship->id)->orWhere('file_id_number', $fileIdNumber);
+            })
+            ->delete();
+
+        $attachments = $this->clearDeceasedMotherAttachments($fileIdNumber, $identities, $skippedUpdateAttachments);
+
+        Log::info('DECEASED_MOTHER_TRACES_CLEARED', [
+            'sponsorship_id' => $sponsorship->id,
+            'file_id_number' => $fileIdNumber,
+            'identities' => $identities,
+            'dead_people_rows' => $clearedRows,
+            'portal_rows' => $deletedPortalRows,
+            'attachments_deleted' => $attachments['deleted'],
+            'attachments_kept' => $attachments['kept'],
+            'files_to_remove' => count($attachments['paths']),
+        ]);
+
+        return [
+            'paths' => $attachments['paths'],
+            'folders' => $attachments['folders'],
+            'attachment_ids' => $attachments['ids'],
+        ];
+    }
+
+    /**
+     * مرفقات الأم المتوفية تُحذف فقط حين لا تبقى هويتها عاملة في ملف (هنا أو في
+     * غيره)؛ وإلا تُترك ويُبلَّغ المكفول. تُقيَّد بأنواع وثائق المتوفين حتى لا
+     * يمسّ الحذف مرفقاً لهوية تستعملها بطاقة أخرى (معيل أو مكفول مثلاً).
+     *
+     * @param  list<string>  $identities
+     * @param  list<array<string,mixed>>  $skippedUpdateAttachments
+     * @return array{paths:list<string>,folders:list<string>,ids:list<int>,kept:int,deleted:int}
+     */
+    private function clearDeceasedMotherAttachments(
+        string $fileIdNumber,
+        array $identities,
+        array &$skippedUpdateAttachments
+    ): array {
+        $nothing = ['paths' => [], 'folders' => [], 'ids' => [], 'kept' => 0, 'deleted' => 0];
+        $deceasedPrefs = Schema::hasColumn('document_types', 'deceased_enabled')
+            ? \App\Models\DocumentType::query()
+                ->where('description', '!=', 'Unknown')
+                ->where('deceased_enabled', 1)
+                ->pluck('pref')->map(fn ($pref) => trim((string) $pref))->filter()->unique()->values()->all()
+            : [];
+
+        if ($identities === [] || $deceasedPrefs === []) {
+            // بلا تصنيف للوثائق لا تمييز لمرفق شهادة الوفاة من غيره، فلا يُحذف شيء.
+            return $nothing;
+        }
+
+        $paths = [];
+        $folders = [];
+        $ids = [];
+        $kept = 0;
+        $deleted = 0;
+
+        // العمود قد يخزّن الهوية بصيغة أخرى (مسافات/أصفار بادئة)، فلا يُثبَت التطابق
+        // في SQL وحده؛ تُجلب المرشّحات ثم تُجمَّع بأرقام الهوية فقط.
+        $lookups = collect($identities)
+            ->flatMap(fn (string $identity) => [$identity, ltrim($identity, '0')])
+            ->filter()->unique()->values()->all();
+
+        $rows = Attachment::whereIn('person_identity_number', $lookups)
+            ->whereIn('file_type', $deceasedPrefs)
+            ->get(['id', 'file_path', 'stored_file_name', 'person_identity_number', 'file_type']);
+
+        foreach ($identities as $identity) {
+            $personRows = $rows->filter(
+                fn ($row) => preg_replace('/\D+/', '', (string) $row->person_identity_number) === $identity
+            );
+
+            if ($personRows->isEmpty()) {
+                continue;
+            }
+
+            $reasons = PersonReferenceGuard::protectReasons($identity, $fileIdNumber);
+            if ($reasons !== []) {
+                $kept += $personRows->count();
+                $skippedUpdateAttachments[] = [
+                    'index' => null,
+                    'file_type' => 'deceased_mother',
+                    'person_identity_number' => $identity,
+                    'reason' => 'deceased_mother_still_referenced',
+                    'message' => 'حُفظت مرفقات الأم المتوفية (' . $personRows->count() . ') لأن هويتها '
+                        . PersonReferenceGuard::reasonSummary($reasons) . '.',
+                ];
+
+                continue;
+            }
+
+            $candidates = $personRows
+                ->flatMap(fn ($row) => PersonReferenceGuard::candidatePaths($row))
+                ->unique()
+                ->values()
+                ->all();
+            $keptPaths = PersonReferenceGuard::keptPaths($personRows->pluck('id')->all(), $candidates);
+
+            $paths = array_merge($paths, array_values(array_diff($candidates, $keptPaths)));
+            $folders[] = 'uploads/' . $identity;
+            $ids = array_merge($ids, array_map('intval', $personRows->pluck('id')->all()));
+            $deleted += $personRows->count();
+
+            Attachment::whereIn('id', $personRows->pluck('id')->all())->delete();
+        }
+
+        return [
+            'paths' => array_values(array_unique($paths)),
+            'folders' => array_values(array_unique($folders)),
+            'ids' => array_values(array_unique($ids)),
+            'kept' => $kept,
+            'deleted' => $deleted,
+        ];
+    }
+
+    /**
+     * إزالة ملفات الأم المتوفية بعد نجاح المعاملة: فشل إزالة الملف لا يُلغي الحفظ.
+     *
+     * @param  array{paths:list<string>,folders:list<string>}  $cleanup
+     */
+    private function removeDeceasedMotherFiles($sponsorship, array $cleanup): void
+    {
+        $disk = Storage::disk('public');
+
+        foreach ($cleanup['paths'] ?? [] as $path) {
+            try {
+                if ($disk->exists($path)) {
+                    $disk->delete($path);
+                }
+            } catch (\Throwable $exception) {
+                Log::warning('DECEASED_MOTHER_FILE_DELETE_FAILED', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'path' => $path,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        foreach ($cleanup['folders'] ?? [] as $folder) {
+            try {
+                if ($disk->exists($folder) && empty($disk->allFiles($folder))) {
+                    $disk->deleteDirectory($folder);
+                }
+            } catch (\Throwable $exception) {
+                Log::warning('DECEASED_MOTHER_FOLDER_DELETE_FAILED', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'folder' => $folder,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
     }
 
     /**
@@ -4484,9 +4741,18 @@ $groupedFields = $sorted;
             ]);
 
             $copiedAttachmentPaths = $this->finalizeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
+            $deceasedMotherCleanup = $this->clearDeceasedMotherTraces($sponsorship, $request, $skippedUpdateAttachments);
+            // مرفق الأم المحذوف لا يُرسل لDrive ولا للتحسين: صفّه لم يعد موجوداً.
+            if ($deceasedMotherCleanup['attachment_ids'] !== []) {
+                $stagedAttachmentOperations = array_values(array_filter(
+                    $stagedAttachmentOperations,
+                    fn (array $operation) => !in_array((int) $operation['attachment_id'], $deceasedMotherCleanup['attachment_ids'], true)
+                ));
+            }
             DB::commit();
             $committed = true;
             try {
+                $this->removeDeceasedMotherFiles($sponsorship, $deceasedMotherCleanup);
                 $this->completeUpdateAttachmentUploads($sponsorship, $stagedAttachmentOperations);
                 foreach ($request->input('attachment_uploads', []) as $upload) {
                     $tempPath = $this->resolveUpdateAttachmentTempPath($upload['temp_path'], $upload['stored_file_name'], $uploadFileIdNumber);

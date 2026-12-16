@@ -93,8 +93,13 @@ class UpdateSponsorshipAttachmentsTest extends TestCase
         Schema::create('dead_people', function (Blueprint $table): void {
             $table->id();
             $table->string('re_file_id');
-            $table->string('father_id')->nullable();
-            $table->string('mother_id')->nullable();
+            foreach (['father', 'mother'] as $parent) {
+                $table->string($parent.'_id')->nullable();
+                foreach (['first_name', 'second_name', 'third_name', 'last_name', 'death_date', 'death_reason'] as $part) {
+                    $table->string($parent.'_'.$part)->nullable();
+                }
+            }
+            $table->timestamps();
         });
         Schema::create('re_people', function (Blueprint $table): void {
             $table->id();
@@ -612,5 +617,99 @@ class UpdateSponsorshipAttachmentsTest extends TestCase
         $missing = $this->invoke('validateRequiredAttachments', $this->sponsorship(), [], new Request([]));
 
         $this->assertStringContainsString('فرد الأسرة 1', implode(' | ', $missing));
+    }
+
+    /** وثيقة متوفين غير إجبارية: بطاقة مصنَّفة «متوفى» بلا مطالبة برفع. */
+    private function deceasedDocumentCard(): void
+    {
+        DB::table('document_types')->insert([
+            'id' => 23, 'pref' => 'death_cert', 'description' => 'Death certificate',
+            'file_type' => 'document', 'deceased_enabled' => true, 'deceased_required' => false,
+        ]);
+    }
+
+    private function storedMotherDeathCertificate(string $contents = 'stale'): void
+    {
+        Storage::disk('public')->put('uploads/000482/death-cert.pdf', $contents);
+        Attachment::create([
+            'person_identity_number' => '900123453',
+            'stored_file_name' => 'death-cert.pdf',
+            'file_path' => 'storage/uploads/000482/death-cert.pdf',
+            'file_type' => 'death_cert',
+            'file_size' => strlen($contents),
+        ]);
+    }
+
+    public function test_declaring_the_mother_alive_clears_her_dead_people_columns_and_portal_rows(): void
+    {
+        $request = $this->prepareHttpUpdate();
+        $this->deceasedDocumentCard();
+        DB::table('dead_people')->insert([
+            'id' => 5, 're_file_id' => '000482',
+            'father_id' => '900123452', 'father_first_name' => 'Father', 'father_death_date' => '2001-02-03',
+            'mother_id' => '900123453', 'mother_first_name' => 'Mother', 'mother_death_date' => '2002-03-04',
+            'mother_death_reason' => '7',
+        ]);
+        DB::table('portal_general_registration_field_values')->insert([
+            ['sponsorship_id' => 123, 'file_id_number' => '000482', 'field_key' => 'field_mother_id', 'field_value' => '900123453'],
+            ['sponsorship_id' => 123, 'file_id_number' => '000482', 'field_key' => 'field_mother_death_date', 'field_value' => '2002-03-04'],
+            ['sponsorship_id' => 123, 'file_id_number' => '000482', 'field_key' => 'field_custom_note', 'field_value' => 'keep me'],
+        ]);
+        $request['fields'] = ['field_mother_status' => 'حية'];
+
+        $this->postJson(route('user.update-sponsorship-data'), $request)->assertOk()->assertJsonPath('success', true);
+
+        $row = DB::table('dead_people')->where('id', 5)->first();
+        foreach (['mother_id', 'mother_first_name', 'mother_death_date', 'mother_death_reason'] as $column) {
+            $this->assertNull($row->{$column}, $column.' كان يجب أن يُفرَّغ');
+        }
+        // أثر الأم لا يمسّ الأب: نفس الصف، أعمدة باقية.
+        $this->assertSame('900123452', $row->father_id);
+        $this->assertSame('Father', $row->father_first_name);
+        $this->assertSame('2001-02-03', $row->father_death_date);
+
+        $portal = DB::table('portal_general_registration_field_values');
+        $this->assertSame(0, (clone $portal)->whereIn('field_key', ['field_mother_id', 'field_mother_death_date'])->count());
+        $this->assertSame('keep me', $portal->where('field_key', 'field_custom_note')->value('field_value'));
+    }
+
+    public function test_declaring_the_mother_alive_removes_her_attachments_and_their_files(): void
+    {
+        $request = $this->prepareHttpUpdate();
+        $this->deceasedDocumentCard();
+        DB::table('dead_people')->insert(['id' => 6, 're_file_id' => '000482', 'mother_id' => '900123453']);
+        $this->storedMotherDeathCertificate();
+        $request['fields'] = ['field_mother_status' => 'حية'];
+
+        $response = $this->postJson(route('user.update-sponsorship-data'), $request);
+        $response->assertOk()->assertJsonPath('success', true);
+
+        $this->assertSame(0, Attachment::where('person_identity_number', '900123453')->count());
+        $this->assertFalse(Storage::disk('public')->exists('uploads/000482/death-cert.pdf'));
+        // مرفق المكفول في نفس الإرسال يبقى بملفه: الحذف محصور بهوية الأم.
+        $this->assertSame(1, Attachment::count());
+        $this->assertSame([], $response->json('skipped_attachments'));
+    }
+
+    public function test_mother_attachments_stay_when_her_identity_still_serves_another_file(): void
+    {
+        $request = $this->prepareHttpUpdate();
+        $this->deceasedDocumentCard();
+        DB::table('dead_people')->insert(['id' => 7, 're_file_id' => '000482', 'mother_id' => '900123453']);
+        DB::table('re_people')->insert([
+            'id' => 4, 'registration_id' => '000483', 'person_id' => '900123453', 'first_name' => 'Mother elsewhere',
+        ]);
+        $this->storedMotherDeathCertificate('keep me');
+        $request['fields'] = ['field_mother_status' => 'حية'];
+
+        $response = $this->postJson(route('user.update-sponsorship-data'), $request);
+        $response->assertOk()->assertJsonPath('success', true);
+
+        $this->assertSame(1, Attachment::where('person_identity_number', '900123453')->count());
+        $this->assertTrue(Storage::disk('public')->exists('uploads/000482/death-cert.pdf'));
+        $this->assertContains('deceased_mother_still_referenced', array_column((array) $response->json('skipped_attachments'), 'reason'));
+
+        // التفريغ نفسه تمّ: الأثر المحذوف هو ما لا يحميه سبب، لا ما تحميه.
+        $this->assertNull(DB::table('dead_people')->where('id', 7)->value('mother_id'));
     }
 }
