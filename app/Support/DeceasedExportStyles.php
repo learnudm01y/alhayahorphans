@@ -104,6 +104,25 @@ final class DeceasedExportStyles
         return self::identityColumns($headers, $titles)[0] ?? null;
     }
 
+    /**
+     * قرار صف في المصدّرات التي لا تحمل خلايا بأحرف: الفهارس من نصّ العناوين،
+     * والقيمة في موضعها داخل مصفوفة الصف.
+     *
+     * @param int[]                 $indexes
+     * @param array<int, mixed>     $rowValues
+     * @param array<string, string> $labels
+     */
+    public static function rowIsDeceased(array $indexes, array $rowValues, array $labels): bool
+    {
+        foreach ($indexes as $index) {
+            if (DeceasedIdentityIndex::label($rowValues[$index] ?? null, $labels) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @param string[] $identityColumns @param array<int, mixed> $rowValues @param array<string, string> $labels */
     public static function valuesHaveDeceased(array $identityColumns, array $rowValues, array $labels): bool
     {

@@ -106,6 +106,7 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/DeceasedExportHighlightTest.php
 !/tests/Feature/DeceasedHighlightAssetsTest.php
 !/tests/Feature/MobileV4DeceasedLabelTest.php
+!/tests/Feature/RecordsExportStreamingTest.php
 !/tests/Unit/
 /tests/Unit/*
 !/tests/Unit/ExcelValidationServiceTest.php

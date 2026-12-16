@@ -7,16 +7,10 @@ use App\Models\DeadPepole;
 use App\Models\RePeople;
 use App\Models\Attachment;
 use App\Models\PortalGeneralRegistrationFieldValue;
-use App\Support\DeceasedExportStyles;
 use App\Support\DeceasedIdentityIndex;
+use App\Support\StreamingXlsxExport;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Response;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
-use PhpOffice\PhpSpreadsheet\Style\Fill;
-use PhpOffice\PhpSpreadsheet\Style\Alignment;
-use PhpOffice\PhpSpreadsheet\Style\Border;
-use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
 class RecordsExportCSVService
 {
@@ -28,74 +22,55 @@ class RecordsExportCSVService
      */
     public function exportAllAsCSV()
     {
+        $fileName = 'all_records_' . date('Ymd_His') . '.xlsx';
+        $filePath = storage_path('app/' . $fileName);
+        $export = null;
+        $completed = false;
+
         try {
-            ini_set('memory_limit', '2048M'); // رفع الحد إلى 2GB للبيانات الكبيرة مع Portal fields
+            ini_set('memory_limit', '2048M'); // قائمة الهويات المتوفاة وحدها تأخذ ~78 MB
             set_time_limit(0);
 
             Log::info('بدء عملية تصدير السجلات في ملف Excel موحد...');
             Log::info('💾 Memory limit: ' . ini_get('memory_limit'));
 
-            // إنشاء Spreadsheet جديد
-            $spreadsheet = new Spreadsheet();
+            // القائمة تُبنى مرة واحدة للملف كله، والشريط يُكتب تيارًا فلا تتراكم الخلايا
+            $labels = DeceasedIdentityIndex::fullLabels();
+            $export = new StreamingXlsxExport($filePath);
 
-            // حذف الـ sheet الافتراضي
-            $spreadsheet->removeSheetByIndex(0);
+            $this->createDataSheet($export, $labels);
+            $this->createDeadPeopleSheet($export, $labels);
+            $this->createRePeopleSheet($export, $labels);
+            $this->createAttachmentsSheet($export, $labels);
+            $this->createGuardianBankAccountsSheet($export, $labels);
+            $this->createPortalFieldValuesSheet($export, $labels);
 
-            // إنشاء 6 sheets
-            $this->createDataSheet($spreadsheet);
-            gc_collect_cycles(); // تحرير الذاكرة بعد أول sheet
+            $export->close();
+            $export = null;
+            $completed = true;
 
-            $this->createDeadPeopleSheet($spreadsheet);
-            gc_collect_cycles();
+            Log::info('✅ تم إنشاء ملف Excel بنجاح - Peak memory: ' . round(memory_get_peak_usage(true) / 1048576, 1) . ' MB');
 
-            $this->createRePeopleSheet($spreadsheet);
-            gc_collect_cycles();
-
-            $this->createAttachmentsSheet($spreadsheet);
-            gc_collect_cycles();
-
-            $this->createGuardianBankAccountsSheet($spreadsheet);
-            gc_collect_cycles();
-
-            $this->createPortalFieldValuesSheet($spreadsheet);
-            gc_collect_cycles();
-
-            // تفعيل أول sheet
-            $spreadsheet->setActiveSheetIndex(0);
-
-            // حفظ الملف
-            $fileName = 'all_records_' . date('Ymd_His') . '.xlsx';
-            $filePath = storage_path('app/' . $fileName);
-
-            Log::info('💾 بدء حفظ الملف - Memory usage: ' . round(memory_get_usage(true) / 1048576, 2) . ' MB');
-
-            $writer = new Xlsx($spreadsheet);
-            $writer->save($filePath);
-
-            // تحرير الذاكرة
-            $spreadsheet->disconnectWorksheets();
-            unset($spreadsheet, $writer);
-            gc_collect_cycles();
-
-            Log::info('✅ تم إنشاء ملف Excel بنجاح - Memory usage: ' . round(memory_get_usage(true) / 1048576, 2) . ' MB');
-
-            // إرسال الملف للتحميل
             return Response::download($filePath)->deleteFileAfterSend(true);
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('خطأ أثناء تصدير Excel: ' . $e->getMessage());
             throw $e;
+        } finally {
+            if ($export !== null) {
+                $export->close();
+            }
+            if (!$completed && is_file($filePath)) {
+                unlink($filePath);
+            }
         }
     }
 
     /**
-     * إنشاء Sheet لجدول Data (المعيلين) - بدون الحقول البنكية والديناميكية
+     * شيت لجدول Data (المعيلين) - بدون الحقول البنكية والديناميكية
      */
-    private function createDataSheet($spreadsheet)
+    private function createDataSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Data');
-
         // Headers الأساسية فقط (بدون البيانات البنكية أو الحقول الديناميكية)
         $headers = [
             'ID', 'رقم الملف', 'القسم', 'رقم الهوية', 'الاسم الأول', 'اسم الأب',
@@ -107,21 +82,9 @@ class RecordsExportCSVService
             'تاريخ الإنشاء', 'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات أثناء البثّ
+        $export->startSheet('Data', $headers, '4472C4');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        // تنسيق الهيدر
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '4472C4']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
         Data::with([
@@ -130,7 +93,7 @@ class RecordsExportCSVService
             'employmentStatusBreadwinner', 'housingStatus', 'currentHousingType',
             'userInserted', 'requestStatus'
         ])
-        ->chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+        ->chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
             foreach ($records as $record) {
                 $data = [
                     $record->id,
@@ -165,22 +128,12 @@ class RecordsExportCSVService
                     $record->updated_at
                 ];
 
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                $export->write($data, $labels);
                 $count++;
             }
             Log::info("تم تصدير {$count} سجل من Data (المعيلين)");
             gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير Data (المعيلين) - إجمالي {$count} سجل");
     }
@@ -188,11 +141,8 @@ class RecordsExportCSVService
     /**
      * إنشاء Sheet لجدول DeadPeople
      */
-    private function createDeadPeopleSheet($spreadsheet)
+    private function createDeadPeopleSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('DeadPepole');
-
         $headers = [
             'ID', 'رقم الملف', 'اسم الأب الأول', 'اسم الأب الثاني', 'اسم الأب الثالث',
             'لقب الأب', 'رقم هوية الأب', 'تاريخ وفاة الأب', 'سبب وفاة الأب',
@@ -201,24 +151,12 @@ class RecordsExportCSVService
             'تاريخ الإنشاء', 'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('DeadPepole', $headers, 'E74C3C');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E74C3C']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
         DeadPepole::with(['fatherDeathReason', 'motherDeathReason'])
-            ->chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+            ->chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
                 foreach ($records as $record) {
                     $data = [
                         $record->id,
@@ -241,22 +179,12 @@ class RecordsExportCSVService
                         $record->updated_at
                     ];
 
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    $export->write($data, $labels);
                     $count++;
                 }
                 Log::info("تم تصدير {$count} سجل من DeadPeople");
                 gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير DeadPeople - إجمالي {$count} سجل");
     }
@@ -264,35 +192,20 @@ class RecordsExportCSVService
     /**
      * إنشاء Sheet لجدول RePeople
      */
-    private function createRePeopleSheet($spreadsheet)
+    private function createRePeopleSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('RePeople');
-
         $headers = [
             'ID', 'رقم التسجيل', 'حالة الكفالة', 'الاسم الأول', 'الاسم الثاني',
             'الاسم الثالث', 'اللقب', 'رقم الهوية', 'تاريخ الميلاد', 'العمر',
             'الجنس', 'الحالة الصحية', 'نوع الكفالة', 'تاريخ الإنشاء', 'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('RePeople', $headers, '2ECC71');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '2ECC71']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
         RePeople::with(['sponsorshipStatus', 'healthStatus', 'guaranteeType'])
-            ->chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+            ->chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
                 foreach ($records as $record) {
                     $data = [
                         $record->id,
@@ -312,22 +225,12 @@ class RecordsExportCSVService
                         $record->updated_at
                     ];
 
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    $export->write($data, $labels);
                     $count++;
                 }
                 Log::info("تم تصدير {$count} سجل من RePeople");
                 gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير RePeople - إجمالي {$count} سجل");
     }
@@ -335,11 +238,8 @@ class RecordsExportCSVService
     /**
      * إنشاء Sheet لجدول Attachments
      */
-    private function createAttachmentsSheet($spreadsheet)
+    private function createAttachmentsSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Attachment');
-
         $headers = [
             'ID',
             'رقم الهوية',
@@ -350,23 +250,11 @@ class RecordsExportCSVService
             'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('Attachment', $headers, 'F39C12');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F39C12']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
-        Attachment::chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+        Attachment::chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
             foreach ($records as $record) {
                 $data = [
                     $record->id,
@@ -378,22 +266,12 @@ class RecordsExportCSVService
                     $record->updated_at
                 ];
 
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                $export->write($data, $labels);
                 $count++;
             }
             Log::info("تم تصدير {$count} سجل من Attachments");
             gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير Attachments - إجمالي {$count} سجل");
     }
@@ -401,11 +279,8 @@ class RecordsExportCSVService
     /**
      * إنشاء Sheet لجدول GuardianBankAccounts
      */
-    private function createGuardianBankAccountsSheet($spreadsheet)
+    private function createGuardianBankAccountsSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('BankAccounts');
-
         $headers = [
             'ID',
             'رقم تسجيل المعيل',
@@ -421,24 +296,12 @@ class RecordsExportCSVService
             'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('BankAccounts', $headers, '9B59B6');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '9B59B6']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
         \App\Models\GuardianBankAccount::with(['bank', 'guardian'])
-            ->chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+            ->chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
                 foreach ($records as $record) {
                     $data = [
                         $record->id,
@@ -455,22 +318,12 @@ class RecordsExportCSVService
                         $record->updated_at
                     ];
 
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    $export->write($data, $labels);
                     $count++;
                 }
                 Log::info("تم تصدير {$count} سجل من GuardianBankAccounts");
                 gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير GuardianBankAccounts - إجمالي {$count} سجل");
     }
@@ -478,11 +331,8 @@ class RecordsExportCSVService
     /**
      * إنشاء Sheet لجدول PortalGeneralRegistrationFieldValues
      */
-    private function createPortalFieldValuesSheet($spreadsheet)
+    private function createPortalFieldValuesSheet(StreamingXlsxExport $export, array $labels)
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Portal_feiled');
-
         $headers = [
             'ID',
             'Sponsorship ID',
@@ -495,23 +345,11 @@ class RecordsExportCSVService
             'تاريخ التحديث'
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('Portal_feiled', $headers, '16A085');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $headerStyle = [
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '16A085']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER]
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-
-        $row = 2;
         $count = 0;
 
-        PortalGeneralRegistrationFieldValue::chunk(self::CHUNK_SIZE, function ($records) use ($sheet, $headers, $labels, $tinter, &$row, &$count) {
+        PortalGeneralRegistrationFieldValue::chunk(self::CHUNK_SIZE, function ($records) use ($export, $labels, &$count) {
             foreach ($records as $record) {
                 $data = [
                     $record->id,
@@ -525,22 +363,12 @@ class RecordsExportCSVService
                     $record->updated_at
                 ];
 
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                $export->write($data, $labels);
                 $count++;
             }
             Log::info("تم تصدير {$count} سجل من PortalGeneralRegistrationFieldValues");
             gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $highestColumn = $sheet->getHighestColumn();
-        $highestColumnIndex = Coordinate::columnIndexFromString($highestColumn);
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
 
         Log::info("اكتمل تصدير PortalGeneralRegistrationFieldValues - إجمالي {$count} سجل");
     }

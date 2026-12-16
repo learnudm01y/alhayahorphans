@@ -256,22 +256,23 @@ class DeceasedExportHighlightTest extends TestCase
 
     public function test_main_registration_export_paints_deceased_rows_in_every_sheet(): void
     {
-        foreach ([app_path('Services/RecordsExportCSVService.php'), app_path('Jobs/ExportAllRecordsJob.php')] as $file) {
-            $source = file_get_contents($file);
-            $this->assertEachContains($file, [
-                'use App\Support\DeceasedExportStyles;',
-                'use App\Support\DeceasedIdentityIndex;',
-                'DeceasedIdentityIndex::fullLabels()',
-                '$tinter->decorate(',
-                '$tinter->flush()',
-            ], basename($file) . ' غير موصول بالمُلوِّن');
+        $file = app_path('Services/RecordsExportCSVService.php');
+        $this->assertEachContains($file, [
+            'use App\Support\StreamingXlsxExport;',
+            'use App\Support\DeceasedIdentityIndex;',
+            'DeceasedIdentityIndex::fullLabels()',
+            '$export->write($data, $labels)',
+        ], basename($file) . ' غير موصول بالتلوين');
 
-            // مرة لكل شيت: ستة شيتات، فستة مُلوِّنين وستة تفريغات
-            $this->assertSame(6, substr_count($source, 'DeceasedExportStyles::forHeaders('), basename($file));
-            $this->assertSame(6, substr_count($source, '$tinter->flush()'), basename($file));
-            $this->assertSame(6, substr_count($source, '$tinter->decorate('), basename($file));
-            $this->assertSame(6, substr_count($source, 'DeceasedIdentityIndex::fullLabels()'), basename($file) . ' تُبنى مرة لكل شيت');
-        }
+        $source = file_get_contents($file);
+        $this->assertSame(6, substr_count($source, '->startSheet('), basename($file) . ' شيت لكل مصدر');
+        $this->assertSame(6, substr_count($source, '$export->write($data, $labels)'), basename($file) . ' تلوين أثناء البث');
+
+        // المهمة الخلفية لم تعد تبني شبكة خلايا: يُلَوَّن الصف أثناء البث، وحارسه في
+        // RecordsExportStreamingTest::test_the_job_streams_and_watches_for_fatal_exits
+        $job = file_get_contents(app_path('Jobs/ExportAllRecordsJob.php'));
+        $this->assertStringContainsString('use App\Support\DeceasedIdentityIndex;', $job);
+        $this->assertStringNotContainsString('$tinter->decorate(', $job, 'لا مُلوِّن خلايا في المصدّرات المباشرة');
     }
 
     public function test_fixed_template_columns_are_tinted_by_letter_not_header_text(): void

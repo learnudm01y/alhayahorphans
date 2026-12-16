@@ -2,27 +2,24 @@
 
 namespace App\Jobs;
 
+use App\Models\Attachment;
 use App\Models\Data;
 use App\Models\DeadPepole;
-use App\Models\RePeople;
-use App\Models\Attachment;
 use App\Models\GuardianBankAccount;
 use App\Models\PortalGeneralRegistrationFieldValue;
+use App\Models\RePeople;
 use App\Services\ExportStatus;
-use App\Support\DeceasedExportStyles;
 use App\Support\DeceasedIdentityIndex;
+use App\Support\StreamingXlsxExport;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
-use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Style\Alignment;
-use PhpOffice\PhpSpreadsheet\Style\Fill;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Illuminate\Support\Str;
 
 /**
  * مهمة خلفية لتصدير «البيانات المدخلة» إلى ملف Excel بـ 6 شيتات.
@@ -30,6 +27,10 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  * الهدف: تجنب خطأ Cloudflare 524 — كان التصدير المتزامن يبني الملف كاملاً
  * ثم يرسله، فيتجاوز مهلة Cloudflare (~100 ثانية) وتُقطع الجلسة. هنا يُبنى
  * الملف في الطابور (خلفية) بلا اتصال HTTP مفتوح، ثم يُحمّل الملف الجاهز فورًا.
+ *
+ * الكتابة تيارًا بـ OpenSpout (صفٌّ عند كل سطر) لا شبكة خلايا في الذاكرة:
+ * بقياس الإنتاج كان PhpSpreadsheet يكلّف 599 بايت لكل خلية، فتموت المهمة
+ * بـ Allowed memory size داخل Writer/Xlsx/StringTable عند ~2.65 مليون خلية.
  *
  * الشيتات (نفس محتوى RecordsExportCSVService — بدون تعديل تلك الخدمة):
  *   1. Data            (المعيلون)
@@ -67,6 +68,14 @@ class ExportAllRecordsJob implements ShouldQueue
             return;
         }
 
+        $this->watchForFatalExit();
+
+        $exportDir = storage_path('app/exports');
+        $fileName = 'all_records_' . date('Ymd_His') . '.xlsx';
+        $filePath = $exportDir . DIRECTORY_SEPARATOR . $fileName;
+        $export = null;
+        $completed = false;
+
         try {
             ini_set('memory_limit', '2048M');
             set_time_limit(0);
@@ -77,45 +86,30 @@ class ExportAllRecordsJob implements ShouldQueue
                 'total'     => self::TOTAL_SHEETS,
             ]);
 
-            $spreadsheet = new Spreadsheet();
-            $spreadsheet->removeSheetByIndex(0);
-
-            // بناء الشيتات مع تحديث التقدّم بعد كل شيت
-            $this->buildSheet($spreadsheet, 'Data',            fn ($s) => $this->createDataSheet($s),            1);
-            gc_collect_cycles();
-            $this->buildSheet($spreadsheet, 'DeadPepole',      fn ($s) => $this->createDeadPeopleSheet($s),      2);
-            gc_collect_cycles();
-            $this->buildSheet($spreadsheet, 'RePeople',        fn ($s) => $this->createRePeopleSheet($s),        3);
-            gc_collect_cycles();
-            $this->buildSheet($spreadsheet, 'Attachment',      fn ($s) => $this->createAttachmentsSheet($s),      4);
-            gc_collect_cycles();
-            $this->buildSheet($spreadsheet, 'BankAccounts',    fn ($s) => $this->createBankAccountsSheet($s),    5);
-            gc_collect_cycles();
-            $this->buildSheet($spreadsheet, 'Portal_feiled',   fn ($s) => $this->createPortalFieldValuesSheet($s), 6);
-            gc_collect_cycles();
-
-            $spreadsheet->setActiveSheetIndex(0);
-
-            ExportStatus::running($this->statusKey, [
-                'message' => 'جارٍ حفظ الملف النهائي...',
-                'total'   => self::TOTAL_SHEETS,
-            ]);
-
-            // الحفظ على قرص الاستضافة (لا اتصال HTTP هنا — خلفية)
-            $exportDir = storage_path('app/exports');
             if (!is_dir($exportDir)) {
                 mkdir($exportDir, 0755, true);
             }
 
-            $fileName = 'all_records_' . date('Ymd_His') . '.xlsx';
-            $filePath = $exportDir . DIRECTORY_SEPARATOR . $fileName;
+            // قائمة المتوفين تُبنى مرة واحدة للمهمة كلها: الخريطة مُذكَرة داخل الطلب
+            $labels = DeceasedIdentityIndex::fullLabels();
+            $export = new StreamingXlsxExport($filePath);
 
-            $writer = new Xlsx($spreadsheet);
-            $writer->save($filePath);
+            $this->writeDataSheet($export, $labels);
+            $this->afterSheet(1);
+            $this->writeDeadPeopleSheet($export, $labels);
+            $this->afterSheet(2);
+            $this->writeRePeopleSheet($export, $labels);
+            $this->afterSheet(3);
+            $this->writeAttachmentsSheet($export, $labels);
+            $this->afterSheet(4);
+            $this->writeBankAccountsSheet($export, $labels);
+            $this->afterSheet(5);
+            $this->writePortalFieldValuesSheet($export, $labels);
+            $this->afterSheet(6);
 
-            $spreadsheet->disconnectWorksheets();
-            unset($spreadsheet, $writer);
-            gc_collect_cycles();
+            $export->close();
+            $export = null;
+            $completed = true;
 
             $downloadUrl = route('admin.records.management.exportRecordsDownload', ['file' => $fileName]);
 
@@ -132,8 +126,9 @@ class ExportAllRecordsJob implements ShouldQueue
             Log::info('ExportAllRecordsJob: Completed', [
                 'file_name' => $fileName,
                 'file_size' => round(filesize($filePath) / 1048576, 2) . ' MB',
+                'peak_mb'   => round(memory_get_peak_usage(true) / 1048576, 1),
             ]);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('ExportAllRecordsJob: Critical error', [
                 'message' => $e->getMessage(),
                 'trace'   => $e->getTraceAsString(),
@@ -142,8 +137,46 @@ class ExportAllRecordsJob implements ShouldQueue
             ExportStatus::fail($this->statusKey, $e->getMessage());
             throw $e;
         } finally {
+            // الإغلاق أولًا حتى يُحذف الملف الناقص: المفتوح لا يُحذف على Windows
+            if ($export !== null) {
+                $export->close();
+            }
+
+            if (!$completed && is_file($filePath)) {
+                File::delete($filePath);
+            }
+
             $lock->release();
         }
+    }
+
+    /**
+     * نفاد الذاكرة وFatalError مثله لا يلتقطهما catch \Throwable ولا ينفّذان
+     * ExportStatus::fail، فتبقى الشاشة على «جارٍ حفظ الملف النهائي» حتى يعيد
+     * الطابور سحب المهمة بعد retry_after (65 دقيقة على الاستضافة). الخاتمة
+     * تكتب الفشل باسم السطر القاتل فور موت العملية.
+     */
+    private function watchForFatalExit(): void
+    {
+        $key = $this->statusKey;
+
+        register_shutdown_function(function () use ($key): void {
+            $fatal = error_get_last();
+
+            if (! $fatal || ! \in_array($fatal['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+                return;
+            }
+
+            $stage = ExportStatus::get($key)['stage'] ?? null;
+            if (! \in_array($stage, [ExportStatus::STAGE_QUEUED, ExportStatus::STAGE_RUNNING], true)) {
+                return;
+            }
+
+            ExportStatus::fail($key, Str::limit(
+                $fatal['message'] . ' في ' . basename((string) $fatal['file']) . ':' . $fatal['line'],
+                300
+            ));
+        });
     }
 
     public function failed(\Throwable $exception): void
@@ -154,12 +187,10 @@ class ExportAllRecordsJob implements ShouldQueue
     }
 
     /**
-     * بناء شيت واحد ثم تحديث حالة التقدّم.
+     * عدّاد شيت منتهٍ، والرسالة التالية تُقرأ فورًا من الواجهة فلا تتجمّد على شيت منتهٍ.
      */
-    private function buildSheet(Spreadsheet $spreadsheet, string $title, callable $builder, int $sheetNumber): void
+    private function afterSheet(int $sheetNumber): void
     {
-        $builder($spreadsheet);
-
         ExportStatus::progress(
             $this->statusKey,
             $sheetNumber,
@@ -169,17 +200,18 @@ class ExportAllRecordsJob implements ShouldQueue
         );
 
         ExportStatus::running($this->statusKey, [
-            'message' => sprintf('جارٍ بناء الشيت %d من %d...', $sheetNumber, self::TOTAL_SHEETS),
+            'message' => $sheetNumber >= self::TOTAL_SHEETS
+                ? 'جارٍ إنهاء الملف...'
+                : sprintf('جارٍ بناء الشيت %d من %d...', $sheetNumber + 1, self::TOTAL_SHEETS),
         ]);
+
+        gc_collect_cycles();
     }
 
     /* ===================== بناء الشيتات (نفس محتوى RecordsExportCSVService) ===================== */
 
-    private function createDataSheet($spreadsheet)
+    private function writeDataSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Data');
-
         $headers = [
             'ID', 'رقم الملف', 'القسم', 'رقم الهوية', 'الاسم الأول', 'اسم الأب',
             'اسم الجد', 'اسم العائلة', 'صلة القرابة', 'تاريخ الميلاد', 'الجنس',
@@ -190,24 +222,16 @@ class ExportAllRecordsJob implements ShouldQueue
             'تاريخ الإنشاء', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
-
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, '4472C4');
-
-        $row = 2;
+        $export->startSheet('Data', $headers, '4472C4');
 
         Data::with([
             'section', 'categoryOfRelation', 'maritalStatus', 'academicQualification',
             'displacementStatus', 'city', 'province', 'healthStatus',
             'employmentStatusBreadwinner', 'housingStatus', 'currentHousingType',
             'userInserted', 'requestStatus',
-        ])->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+        ])->chunk($this->chunkSize, function ($records) use ($export, $labels): void {
             foreach ($records as $record) {
-                $data = [
+                $export->write([
                     $record->id,
                     $record->file_id_number,
                     $record->section?->description ?? '-',
@@ -238,24 +262,13 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->requestStatus?->description ?? '-',
                     $record->created_at,
                     $record->updated_at,
-                ];
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                ], $labels);
             }
-            gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
     }
 
-    private function createDeadPeopleSheet($spreadsheet)
+    private function writeDeadPeopleSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('DeadPepole');
-
         $headers = [
             'ID', 'رقم الملف', 'اسم الأب الأول', 'اسم الأب الثاني', 'اسم الأب الثالث',
             'لقب الأب', 'رقم هوية الأب', 'تاريخ وفاة الأب', 'سبب وفاة الأب',
@@ -264,20 +277,12 @@ class ExportAllRecordsJob implements ShouldQueue
             'تاريخ الإنشاء', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
-
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, 'E74C3C');
-
-        $row = 2;
+        $export->startSheet('DeadPepole', $headers, 'E74C3C');
 
         DeadPepole::with(['fatherDeathReason', 'motherDeathReason'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($export, $labels): void {
                 foreach ($records as $record) {
-                    $data = [
+                    $export->write([
                         $record->id,
                         $record->re_file_id,
                         $record->father_first_name,
@@ -296,44 +301,25 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->motherDeathReason?->description ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ];
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    ], $labels);
                 }
-                gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
     }
 
-    private function createRePeopleSheet($spreadsheet)
+    private function writeRePeopleSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('RePeople');
-
         $headers = [
             'ID', 'رقم التسجيل', 'حالة الكفالة', 'الاسم الأول', 'الاسم الثاني',
             'الاسم الثالث', 'اللقب', 'رقم الهوية', 'تاريخ الميلاد', 'العمر',
             'الجنس', 'الحالة الصحية', 'نوع الكفالة', 'تاريخ الإنشاء', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
-
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, '2ECC71');
-
-        $row = 2;
+        $export->startSheet('RePeople', $headers, '2ECC71');
 
         RePeople::with(['sponsorshipStatus', 'healthStatus', 'guaranteeType'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($export, $labels): void {
                 foreach ($records as $record) {
-                    $data = [
+                    $export->write([
                         $record->id,
                         $record->registration_id,
                         $record->sponsorshipStatus?->description ?? '-',
@@ -349,42 +335,23 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->guaranteeType?->description ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ];
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    ], $labels);
                 }
-                gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
     }
 
-    private function createAttachmentsSheet($spreadsheet)
+    private function writeAttachmentsSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Attachment');
-
         $headers = [
             'ID', 'رقم الهوية', 'اسم الملف المخزن', 'مسار الملف', 'نوع الملف',
             'تاريخ الإضافة', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('Attachment', $headers, 'F39C12');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, 'F39C12');
-
-        $row = 2;
-
-        Attachment::chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+        Attachment::chunk($this->chunkSize, function ($records) use ($export, $labels): void {
             foreach ($records as $record) {
-                $data = [
+                $export->write([
                     $record->id,
                     $record->person_identity_number,
                     $record->stored_file_name,
@@ -392,44 +359,25 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->file_type,
                     $record->created_at,
                     $record->updated_at,
-                ];
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                ], $labels);
             }
-            gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
     }
 
-    private function createBankAccountsSheet($spreadsheet)
+    private function writeBankAccountsSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('BankAccounts');
-
         $headers = [
             'ID', 'رقم تسجيل المعيل', 'اسم البنك', 'IBAN USD', 'IBAN Shekel',
             'رقم الحساب', 'رقم هوية صاحب الحساب', 'رقم هوية ولي الأمر',
             'اسم ولي الأمر', 'رقم هاتف ولي الأمر', 'تاريخ الإنشاء', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
-
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, '9B59B6');
-
-        $row = 2;
+        $export->startSheet('BankAccounts', $headers, '9B59B6');
 
         GuardianBankAccount::with(['bank', 'guardian'])
-            ->chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+            ->chunk($this->chunkSize, function ($records) use ($export, $labels): void {
                 foreach ($records as $record) {
-                    $data = [
+                    $export->write([
                         $record->id,
                         $record->guardian_registration,
                         $record->bank?->description ?? '-',
@@ -442,42 +390,23 @@ class ExportAllRecordsJob implements ShouldQueue
                         $record->re_phone_number ?? '-',
                         $record->created_at,
                         $record->updated_at,
-                    ];
-                    $sheet->fromArray($data, NULL, 'A' . $row);
-                    $tinter->decorate($data, $row, $labels);
-                    $row++;
+                    ], $labels);
                 }
-                gc_collect_cycles();
             });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
     }
 
-    private function createPortalFieldValuesSheet($spreadsheet)
+    private function writePortalFieldValuesSheet(StreamingXlsxExport $export, array $labels): void
     {
-        $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Portal_feiled');
-
         $headers = [
             'ID', 'Sponsorship ID', 'رقم الملف', 'رقم الهوية', 'مفتاح الحقل',
             'قيمة الحقل', 'تم التحديث بواسطة', 'تاريخ الإنشاء', 'تاريخ التحديث',
         ];
 
-        $sheet->fromArray($headers, NULL, 'A1');
+        $export->startSheet('Portal_feiled', $headers, '16A085');
 
-        // صفوف هويتها تخصّ متوفى تُلَوَّن بدرجة الشاشات؛ القائمة مُذكَرة فتُطلب لكل شيت بلا كلفة
-        $labels = DeceasedIdentityIndex::fullLabels();
-        $tinter = DeceasedExportStyles::forHeaders($sheet, $headers);
-
-        $this->styleHeader($sheet, '16A085');
-
-        $row = 2;
-
-        PortalGeneralRegistrationFieldValue::chunk($this->chunkSize, function ($records) use ($sheet, $headers, $labels, $tinter, &$row) {
+        PortalGeneralRegistrationFieldValue::chunk($this->chunkSize, function ($records) use ($export, $labels): void {
             foreach ($records as $record) {
-                $data = [
+                $export->write([
                     $record->id,
                     $record->sponsorship_id ?? '-',
                     $record->file_id_number ?? '-',
@@ -487,36 +416,8 @@ class ExportAllRecordsJob implements ShouldQueue
                     $record->updated_by_user_id ?? '-',
                     $record->created_at,
                     $record->updated_at,
-                ];
-                $sheet->fromArray($data, NULL, 'A' . $row);
-                $tinter->decorate($data, $row, $labels);
-                $row++;
+                ], $labels);
             }
-            gc_collect_cycles();
         });
-
-        $tinter->flush();
-
-        $this->autoSize($sheet);
-    }
-
-    /* ===================== أدوات مساعدة ===================== */
-
-    private function styleHeader($sheet, string $color): void
-    {
-        $headerStyle = [
-            'font'      => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $color]],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
-        ];
-        $sheet->getStyle('A1:' . $sheet->getHighestColumn() . '1')->applyFromArray($headerStyle);
-    }
-
-    private function autoSize($sheet): void
-    {
-        $highestColumnIndex = Coordinate::columnIndexFromString($sheet->getHighestColumn());
-        for ($col = 1; $col <= $highestColumnIndex; $col++) {
-            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
-        }
     }
 }

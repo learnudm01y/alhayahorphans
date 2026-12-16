@@ -22,8 +22,14 @@ class ExportStatus
     public const STAGE_COMPLETED = 'completed';
     public const STAGE_FAILED    = 'failed';
 
-    /** مدة بقاء الحالة (24 ساعة) */
+    /** مدة بقاء الحالة النهائية (24 ساعة) */
     protected const TTL = 86400;
+
+    /**
+     * مدة حالات العمل والفشل: الواجهة تستطلعها كل ثلاث ثوانٍ، وبقاؤها يومًا
+     * بعد موت العامل هو ما يُجمد الشريط ويمنع إعادة المحاولة.
+     */
+    protected const LIVE_TTL = 3600;
 
     /**
      * بناء مفتاح الحالة المميز لعملية تصدير.
@@ -43,7 +49,7 @@ class ExportStatus
             'processed' => 0,
             'success'   => 0,
             'failed'    => 0,
-        ], $payload));
+        ], $payload), self::LIVE_TTL);
     }
 
     /**
@@ -53,7 +59,7 @@ class ExportStatus
     {
         static::write($key, array_merge(static::read($key) ?: [
             'processed' => 0, 'success' => 0, 'failed' => 0,
-        ], $payload, ['stage' => self::STAGE_RUNNING]));
+        ], $payload, ['stage' => self::STAGE_RUNNING]), self::LIVE_TTL);
     }
 
     /**
@@ -72,7 +78,7 @@ class ExportStatus
             $payload['total'] = $total;
         }
 
-        static::write($key, array_merge(static::read($key) ?: [], $payload));
+        static::write($key, array_merge(static::read($key) ?: [], $payload), self::LIVE_TTL);
     }
 
     /**
@@ -96,7 +102,7 @@ class ExportStatus
         static::write($key, array_merge(static::read($key) ?: [], [
             'stage'   => self::STAGE_FAILED,
             'message' => $message,
-        ]));
+        ]), self::LIVE_TTL);
     }
 
     /**
@@ -114,10 +120,10 @@ class ExportStatus
         return is_array($data) ? $data : null;
     }
 
-    protected static function write(string $key, array $payload): void
+    protected static function write(string $key, array $payload, int $ttl = self::TTL): void
     {
         $payload['updated_at'] = now()->toDateTimeString();
 
-        Cache::put($key, $payload, self::TTL);
+        Cache::put($key, $payload, $ttl);
     }
 }
