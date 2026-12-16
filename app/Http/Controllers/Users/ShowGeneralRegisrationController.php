@@ -616,16 +616,34 @@ class ShowGeneralRegisrationController extends Controller
         return '9' . str_pad($digits, 6, '0', STR_PAD_LEFT) . $slot;
     }
 
+    /** المرجع الوحيد لـ«المعيل هو الأم»: id = 1 في category_of_relations الإنتاجية. */
+    private const MOTHER_RELATIONSHIP_ID = 1;
+    private const MOTHER_RELATIONSHIP_TEXTS = ['أم', 'الأم'];
+
+    /**
+     * هل صلة قرابة المعيل هي «الأم»؟ الرقم هو الأصل والنص احتياط لتغيّر الفهرس.
+     * كانت شاشة العرض تعتقد أن id = 2 هي الأم (وهو «جد / جدة جهة الأب»)، فتختلف
+     * عن بقية المسارات التي تعتبر id = 1.
+     */
+    private function relationshipIsMother(?int $relationshipId, string $relationshipText = ''): bool
+    {
+        if ($relationshipId !== null && $relationshipId === self::MOTHER_RELATIONSHIP_ID) {
+            return true;
+        }
+
+        return in_array(trim($relationshipText), self::MOTHER_RELATIONSHIP_TEXTS, true);
+    }
+
     /**
      * هل تُطالَب بشهادة وفاة الأم؟ نفس قاعدة العرض في extractFieldValues():
      * إن كانت صلة قرابة المعيل «أم» فهى حية، وتُخفى بطاقتها فلا تُطالَب.
      * الصلة تُقرأ من صف الملف (relationData) ثم من هوية المعيل كما في العرض.
      */
-    private function motherDeathFieldsAllowed($sponsorship, ?Request $request = null): bool
+    private function motherDeathFieldsAllowed($sponsorship): bool
     {
         $relationship = $sponsorship->relationData?->data_relationship ?? null;
 
-        if ($relationship === null) {
+        if ($relationship === null || $relationship === '') {
             $guardianIdentity = trim((string) $sponsorship->guardian_identity_number);
             if ($guardianIdentity !== '') {
                 $relationship = DB::table('data')->where('data_id_number', $guardianIdentity)->value('data_relationship');
@@ -636,13 +654,9 @@ class ShowGeneralRegisrationController extends Controller
             return true;
         }
 
-        if ((int) $relationship === 2) {
-            return false;
-        }
-
         $relationText = trim((string) DB::table('category_of_relations')->where('id', $relationship)->value('attribute'));
 
-        return !in_array($relationText, ['أم', 'الأم'], true);
+        return !$this->relationshipIsMother((int) $relationship, $relationText);
     }
 
     /**
@@ -663,10 +677,21 @@ class ShowGeneralRegisrationController extends Controller
             ?? $request?->input('field_mother_status')
             ?? ''));
 
-        if ($status === '' && $fileIdNumber !== '' && Schema::hasTable('portal_general_registration_field_values')) {
+        $sponsorshipId = $sponsorship->id ?? null;
+
+        if ($status === '' && ($fileIdNumber !== '' || $sponsorshipId !== null)
+            && Schema::hasTable('portal_general_registration_field_values')) {
+            // نفس مفاتيح مطابقة صفوف البوابة في تعبئة النموذج: الكفالة أو رقم الملف.
             $status = trim((string) \App\Models\PortalGeneralRegistrationFieldValue::query()
-                ->where('file_id_number', $fileIdNumber)
                 ->where('field_key', 'field_mother_status')
+                ->where(function ($query) use ($fileIdNumber, $sponsorshipId): void {
+                    if ($sponsorshipId !== null) {
+                        $query->orWhere('sponsorship_id', $sponsorshipId);
+                    }
+                    if ($fileIdNumber !== '') {
+                        $query->orWhere('file_id_number', $fileIdNumber);
+                    }
+                })
                 ->orderByDesc('updated_at')
                 ->value('field_value'));
         }
@@ -683,7 +708,24 @@ class ShowGeneralRegisrationController extends Controller
             return false;
         }
 
-        return !$this->motherDeathFieldsAllowed($sponsorship, $request);
+        return !$this->motherDeathFieldsAllowed($sponsorship);
+    }
+
+    /**
+     * أفراد الأسرة كما يراهم العرض: تُقرأ من قاعدة البيانات بنفس استعلام الشاشة.
+     * كان التحقق يمرّر null فتُقرأ القائمة من family_members[] المُرسل، فيسقط
+     * إرسالٌ بلا القائمة مطالبةَ وثائق كل فرد الإجبارية.
+     */
+    private function attachmentFamilyMembers($sponsorship): iterable
+    {
+        if (!$sponsorship->relationData) {
+            return collect();
+        }
+
+        return DB::table('re_people')
+            ->where('registration_id', $sponsorship->relationData->file_id_number)
+            ->where('person_id', '!=', $sponsorship->identity_number)
+            ->get();
     }
 
     /**
@@ -732,7 +774,7 @@ class ShowGeneralRegisrationController extends Controller
             $covered['sponsored'][(string) $docTypeId] = true;
         }
 
-        $people = $this->buildUpdateAttachmentPeople($sponsorship, $request, null, [
+        $people = $this->buildUpdateAttachmentPeople($sponsorship, $request, $this->attachmentFamilyMembers($sponsorship), [
             'deceased_doc_count' => count($buckets['deceased'] ?? []),
             'show_mother_death_fields' => !$this->motherIsAlive($sponsorship, $request),
         ]);
@@ -996,13 +1038,7 @@ $groupedFields = $sorted;
         $creativityAspects = \App\Models\CreativityAspect::all();
 
         // جلب أفراد الأسرة (استبعاد المكفول نفسه)
-        $familyMembers = collect();
-        if ($sponsorship->relationData) {
-            $familyMembers = DB::table('re_people')
-                ->where('registration_id', $sponsorship->relationData->file_id_number)
-                ->where('person_id', '!=', $sponsorship->identity_number)
-                ->get();
-        }
+        $familyMembers = $this->attachmentFamilyMembers($sponsorship);
 
         // جلب الحساب البنكي المعتمد فقط مع اسم البنك
         $approvedBankAccount = null;
@@ -1895,19 +1931,15 @@ $groupedFields = $sorted;
                 ->first();
             $guardianRelationshipText = $relationCategory ? $relationCategory->attribute : '';
 
-            // إذا كانت صلة القرابة "أم" (id = 2 أو attribute = 'أم')
+            // إذا كانت صلة القرابة "أم" (id = 1 أو attribute = 'أم'/'الأم')
             // لا نعرض حقول الأم المتوفية لأن المعيلة هي الأم نفسها (الأم حية)
-            if ($guardianRelationship == 2 || $guardianRelationshipText === 'أم') {
+            if ($this->relationshipIsMother((int) $guardianRelationship, (string) $guardianRelationshipText)) {
                 $showMotherDeathFields = false;
             }
         }
 
-        // إضافة قيم صلة القرابة للحقول
-        $values['field_data_relationship'] = $guardianRelationship;
-        $values['show_mother_death_fields'] = $showMotherDeathFields;
-
         // 🆕 معالجة ذكية لمعلومات الأم (حية أو متوفية)
-        $guardianIsMother = ($guardianRelationship == 1 || $guardianRelationshipText === 'أم' || $guardianRelationshipText === 'الأم');
+        $guardianIsMother = $this->relationshipIsMother((int) $guardianRelationship, (string) $guardianRelationshipText);
         $showMotherSection = true; // افتراضياً نعرض قسم الأم
         $showLivingMotherFields = false; // افتراضياً لا نعرض حقول الأم الحية
         $motherIsGuardian = false;
@@ -1941,6 +1973,10 @@ $groupedFields = $sorted;
                 $showMotherDeathFields = true;
             }
         }
+
+        // إضافة قيم صلة القرابة بعد حسم حالة الأم: كانت تُكتب قبل الفروع فتبقى قديمة.
+        $values['field_data_relationship'] = $guardianRelationship;
+        $values['show_mother_death_fields'] = $showMotherDeathFields;
 
         $values['_mother_is_guardian'] = $motherIsGuardian;
         $values['_show_mother_section'] = $showMotherSection;
