@@ -71,6 +71,10 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::post('manage-user-requests/auto-accept-apply', [ManageTheUserRequestController::class, 'autoAcceptApply'])
         ->middleware('permission:عرض قسم إدارة التسجيلات|إدارة طلبات المستخدمين')
         ->name('manage.user.requests.autoAcceptApply');
+    // اعتماد يدوي بعد فشل الفحص التلقائي: يتجاوز كل الفحوصات بقرار الموظف
+    Route::post('manage-user-requests/manual-accept', [ManageTheUserRequestController::class, 'manualAccept'])
+        ->middleware('permission:عرض قسم إدارة التسجيلات|إدارة طلبات المستخدمين')
+        ->name('manage.user.requests.manualAccept');
     // القبول التلقائي الجماعي: يفحص دفعة من الطلبات غير المقبولة ويعتمد المؤهل فقط
     Route::post('manage-user-requests/auto-accept-bulk', [ManageTheUserRequestController::class, 'autoAcceptBulk'])
         ->middleware('permission:عرض قسم إدارة التسجيلات|إدارة طلبات المستخدمين')

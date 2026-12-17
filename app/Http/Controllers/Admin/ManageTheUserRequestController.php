@@ -67,6 +67,34 @@ class ManageTheUserRequestController extends Controller
     }
 
     /**
+     * اعتماد يدوي بقرار الموظف: يعيّن «مقبول» دون إعادة تشغيل فحوصات الأهلية.
+     */
+    public function manualAccept(Request $request): JsonResponse
+    {
+        $request->validate(['id' => 'required|integer|exists:data,id']);
+
+        $status = RequestStatus::where('description', RegistrationAutoAcceptService::ACCEPTED_DESCRIPTION)->first();
+
+        if (!$status) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لم يُعتمد الطلب: لا يوجد صف «مقبول» في جدول حالات الطلب.',
+            ], 422);
+        }
+
+        $data = Data::findOrFail($request->id);
+        $data->data_request_status = $status->id;
+        $data->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'تم اعتماد الطلب يدويًا وتعيين الحالة «' . $status->description . '».',
+            'status' => $status->description,
+            'status_html' => $this->statusBadgeHtml($status),
+        ]);
+    }
+
+    /**
      * القبول التلقائي الجماعي: يعالج دفعة من الطلبات غير المقبولة،
      * ويعتمد فقط الطلبات التي تجتاز كل شروط RegistrationAutoAcceptService.
      * لا كتابة إطلاقاً للطلبات التي يفشل أي فحص فيها.

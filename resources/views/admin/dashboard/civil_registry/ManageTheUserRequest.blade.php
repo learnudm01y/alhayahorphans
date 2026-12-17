@@ -253,6 +253,25 @@
             });
         }
 
+        function manualAccept(id, button) {
+            $.ajax({
+                url: '{{ route('admin.manage.user.requests.manualAccept') }}',
+                type: 'POST',
+                data: { id: id, _token: '{{ csrf_token() }}' },
+                success: function(response) {
+                    button.removeData('busy').prop('disabled', false);
+                    toastr.success(response.message);
+                    markRowAccepted(button.closest('tr'), response.status_html);
+                },
+                error: function(xhr) {
+                    button.removeData('busy').prop('disabled', false);
+                    toastr.error((xhr.responseJSON && xhr.responseJSON.message)
+                        ? xhr.responseJSON.message
+                        : 'حدث خطأ أثناء الاعتماد اليدوي');
+                }
+            });
+        }
+
         $(document).on('click', '.auto-accept-check', function() {
             var button = $(this);
 
@@ -283,12 +302,20 @@
                     }
 
                     if (!report.can_accept) {
-                        stop();
                         Swal.fire({
                             icon: 'error',
                             title: 'لا يمكن الاعتماد التلقائي',
-                            html: head + renderCheckReport(report),
-                            confirmButtonText: 'حسنًا'
+                            html: head + renderCheckReport(report)
+                                + '<div class="mt-3 fw-bold">يمكن اعتماد الطلب يدويًا رغم النواقص أعلاه.</div>',
+                            showCancelButton: true,
+                            confirmButtonText: 'اعتماد رغم النواقص',
+                            cancelButtonText: 'حسنًا'
+                        }).then(function(result) {
+                            if (!result.isConfirmed) {
+                                stop();
+                                return;
+                            }
+                            manualAccept(id, button);
                         });
                         return;
                     }
