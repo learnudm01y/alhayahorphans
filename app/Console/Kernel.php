@@ -67,11 +67,6 @@ class Kernel extends ConsoleKernel
           ->name('redrive-stuck-drive-uploads')
           ->withoutOverlapping();
 
-        // مهمة اختبارية للتأكد من عمل الجدولة
-        $schedule->call(function () {
-            file_put_contents(storage_path('logs/scheduler-test.log'), now() . "\n", FILE_APPEND);
-        })->everyMinute();
-
         // تنظيف ملفات استيراد Excel المؤقتة (sms_imports/*.json) الأقدم من يوم
         $schedule->call(function () {
             $dir = storage_path('app/sms_imports');
