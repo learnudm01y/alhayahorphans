@@ -466,4 +466,56 @@ class DeathRegistryMergeTest extends TestCase
         $this->assertSame(0, $stats['changed']);
         $this->assertNull($this->person(6600112255));
     }
+
+    /* ===================== الحذف يُلغي وسم الوفاة ===================== */
+
+    public function test_deleting_a_death_record_clears_the_registry_death_flag(): void
+    {
+        $this->addPerson(7700112233, 1);
+        $death = DeathRecord::find($this->addDeath('7700112233', 'سالم ناصر العزاوي'));
+
+        $response = app(DeathsController::class)->destroy($death);
+
+        $this->assertSame(0, DeathRecord::query()->whereKey($death->id)->count(), 'الصف لم يُحذف');
+        $this->assertNull($this->person(7700112233)->CI_DEAD_DT, 'الوسم لم يُلغى');
+        $this->assertStringContainsString('أُلغيت وسم الوفاة', $response->getSession()->get('success'));
+    }
+
+    public function test_deleting_a_death_record_reports_when_the_registry_held_no_flag(): void
+    {
+        $this->addPerson(7700112244, 0);
+        $death = DeathRecord::find($this->addDeath('7700112244', 'سالم ناصر العزاوي'));
+
+        $response = app(DeathsController::class)->destroy($death);
+
+        $this->assertSame(0, $this->person(7700112244)->CI_DEAD_DT, 'صف غير موسوم تغيّر بلا سبب');
+        $this->assertStringContainsString('لم يكن', $response->getSession()->get('success'));
+    }
+
+    public function test_deleting_one_of_two_rows_still_reports_the_remaining_death_source(): void
+    {
+        $this->addPerson(7700112255, 1);
+        $this->addDeath('7700112255', 'سالم ناصر العزاوي');
+        $second = DeathRecord::find($this->addDeath('7700112255', 'سالم ناصر العزاوي'));
+
+        $response = app(DeathsController::class)->destroy($second);
+
+        $this->assertStringContainsString('ما زالت تُقرأ متوفية', $response->getSession()->get('success'));
+        $this->assertStringContainsString('قائمة الوفيات', $response->getSession()->get('success'));
+    }
+
+    /* ===================== بحث برقم الهوية ===================== */
+
+    public function test_the_identity_scope_matches_exactly_and_accepts_arabic_digits(): void
+    {
+        $this->addDeath('423826767', 'قاسم رياض قاسم');
+        $this->addDeath('235226', 'غيره');
+
+        $this->assertSame(1, DeathRecord::query()->identityNumber('423826767')->count());
+        $this->assertSame(1, DeathRecord::query()->identityNumber('٤٢٣٨٢٦٧٦٧')->count(), 'الأرقام العربية لم تُطبَّع');
+        $this->assertSame(1, DeathRecord::query()->identityNumber('423-826 767')->count(), 'الفواصل لم تُزال');
+        $this->assertSame(0, DeathRecord::query()->identityNumber('23522')->count(), 'المطابقة صارت جزئية');
+        $this->assertSame(0, DeathRecord::query()->identityNumber('حروف')->count(), 'قيمة بلا أرقام أظهرت القائمة');
+        $this->assertSame(2, DeathRecord::query()->identityNumber('')->count(), 'الحقل الفارغ يجب ألا يفلتر');
+    }
 }

@@ -44,6 +44,23 @@
                             </form>
                         </div>
 
+                        <form method="GET" action="{{ route('civil-registry.deaths.index') }}"
+                              class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                            <input type="hidden" name="status" value="{{ $statusKey === 'all' ? '' : $statusKey }}">
+                            <label for="deathsIdentitySearch" class="text-white small mb-0">بحث برقم الهوية</label>
+                            <input type="text" id="deathsIdentitySearch" name="identity" value="{{ $identity }}"
+                                   class="form-control form-control-sm" style="max-width: 220px;" inputmode="numeric"
+                                   maxlength="20" autocomplete="off" placeholder="مثال: 423826767">
+                            <button type="submit" class="btn btn-light btn-sm">
+                                <i class="bi bi-search me-1"></i> بحث
+                            </button>
+                            @if($identity !== '')
+                                <a href="{{ route('civil-registry.deaths.index', $statusKey === 'all' ? [] : ['status' => $statusKey]) }}"
+                                   class="btn btn-outline-light btn-sm"><i class="bi bi-x-lg me-1"></i> مسح البحث</a>
+                                <span class="badge bg-light text-dark">مطابقة تامّة لـ {{ $identity }}</span>
+                            @endif
+                        </form>
+
                         <div class="mt-3">
                             @php
                                 $chips = [
@@ -54,7 +71,7 @@
                                 ];
                             @endphp
                             @foreach($chips as $key => [$label, $class])
-                                <a href="{{ route('civil-registry.deaths.index', $key === 'all' ? [] : ['status' => $key]) }}"
+                                <a href="{{ route('civil-registry.deaths.index', array_filter(['status' => $key === 'all' ? '' : $key, 'identity' => $identity])) }}"
                                    class="badge {{ $class }} text-decoration-none me-1 {{ $statusKey === $key ? 'border border-dark shadow-sm' : 'opacity-75' }}">
                                     {{ $label }}: {{ $counts[$key] }}
                                 </a>

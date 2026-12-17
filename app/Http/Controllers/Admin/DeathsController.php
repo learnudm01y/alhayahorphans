@@ -23,6 +23,7 @@ class DeathsController extends Controller
     public function index(DeathsDataTable $dataTable, Request $request)
     {
         $statusKey = DeathRecord::statusKey($request->input('status'));
+        $identity = trim((string) $request->input('identity'));
 
         $counts = [
             'all'   => DeathRecord::query()->count(),
@@ -36,7 +37,8 @@ class DeathsController extends Controller
         return $dataTable->render('admin.dashboard.deaths.index', [
             'statusKey'  => $scoped,
             'counts'     => $counts,
-            'total'      => DeathRecord::query()->statusKey($scoped)->count(),
+            'total'      => DeathRecord::query()->statusKey($scoped)->identityNumber($identity)->count(),
+            'identity'   => $identity,
             // عدّادات الدمج تخص المتوفين فقط — لأن الدمج لا يمسّ الأحياء ولا غير المحددين
             'matched'    => $this->merger->flaggedCount(),
             'created'    => $this->merger->createdCount(),
@@ -568,14 +570,51 @@ class DeathsController extends Controller
     }
 
     /**
-     * حذف سجل من قائمة الوفيات
+     * حذف سجل من قائمة الوفيات ثم إلغاء وسم الوفاة في السجل المدني: الجدول الثاني هو
+     * ما تقرأه الشاشات (0 أو NULL = حيّ)، فالحذف وحده كان يترك الوسم باقياً للأبد.
      */
     public function destroy(DeathRecord $death)
     {
-        $death->delete();
+        $digits = (string) preg_replace('/\D/', '', (string) $death->identity_number);
+        $cleared = 0;
+
+        DB::connection('civilregistry')->transaction(function () use ($death, $digits, &$cleared): void {
+            $death->delete();
+
+            if ($digits === '') {
+                return;
+            }
+
+            $cleared = DB::connection('civilregistry')->table('persons')
+                ->where('CI_ID_NUM', (int) $digits)
+                ->whereNotNull('CI_DEAD_DT')
+                ->where('CI_DEAD_DT', '>', 0)
+                ->update(['CI_DEAD_DT' => null, 'updated_at' => now()]);
+        });
+
         DeceasedIdentityIndex::invalidate();
 
-        return redirect()->route('civil-registry.deaths.index')->with('success', 'تم حذف السجل');
+        return redirect()->route('civil-registry.deaths.index')
+            ->with('success', $this->destroyNotice($digits, $cleared));
+    }
+
+    /**
+     * لا يُمنع الحذف بأي مصدر آخر (قرار المالك)، لكن يبقى الموظف عالماً بأن هويته
+     * ما زالت تُقرأ متوفية من سجل الأسرة أو من صف مكرّر في القائمة نفسها.
+     */
+    private function destroyNotice(string $digits, int $cleared): string
+    {
+        if ($digits === '') {
+            return 'تم حذف السجل، ولا رقم هوية فيه ليُطبَّق على السجل المدني';
+        }
+
+        $head = $cleared > 0
+            ? "حُذف السجل وأُلغيت وسم الوفاة عن الهوية {$digits} في السجل المدني"
+            : "حُذف السجل، ولم يكن للهوية {$digits} وسم وفاة في السجل المدني";
+
+        $other = DeceasedIdentityIndex::label($digits, DeceasedIdentityIndex::index([$digits]));
+
+        return $other === null ? $head : $head . " — ما زالت تُقرأ متوفية من: {$other}";
     }
 
     /* ===================== أدوات قراءة الملف ===================== */

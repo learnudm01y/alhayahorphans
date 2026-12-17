@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\DeceasedIdentityIndex;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
@@ -150,5 +151,21 @@ class DeathRecord extends Model
             }),
             default   => $query,
         };
+    }
+
+    /**
+     * بحث برقم الهوية بمطابقة تامّة على الفهرس: الأرقام العربية والفواصل تُطبَّع،
+     * وقيمة بلا أرقام كافية تُرجع صفر صف بدل أن تُظهر القائمة كلها.
+     */
+    public function scopeIdentityNumber(Builder $query, $value): Builder
+    {
+        $raw = trim((string) $value);
+        if ($raw === '') {
+            return $query;
+        }
+
+        $exact = DeceasedIdentityIndex::normalize($raw) ?: trim(preg_replace('/\D/', '', $raw));
+
+        return $exact === '' ? $query->whereRaw('1 = 0') : $query->where('identity_number', $exact);
     }
 }

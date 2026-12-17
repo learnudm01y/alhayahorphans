@@ -35,8 +35,10 @@ class DeathsDataTable extends DataTable
             ->editColumn('identity_number', fn ($row) => DeceasedIdentityIndex::cell($row->identity_number, DeceasedIdentityIndex::fullLabels()))
             ->addColumn('action', function ($row) {
                 $deleteUrl = route('civil-registry.deaths.destroy', $row->id);
+                $warn = 'سيُحذف السجل وتُلغى وسم الوفاة في السجل المدني لهذه الهوية.';
+
                 return '
-                    <form action="' . $deleteUrl . '" method="POST" style="display:inline;" onsubmit="return confirm(\'هل أنت متأكد من حذف هذا السجل؟\');">
+                    <form action="' . $deleteUrl . '" method="POST" style="display:inline;" onsubmit="return confirm(\'' . e($warn, ENT_QUOTES) . ' متابعة؟\');">
                         ' . csrf_field() . '
                         ' . method_field('DELETE') . '
                         <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i> حذف</button>
@@ -55,6 +57,7 @@ class DeathsDataTable extends DataTable
     {
         return DeathRecord::query()
             ->statusKey(DeathRecord::statusKey(request()->input('status')))
+            ->identityNumber(request()->input('identity'))
             ->select([
                 'deaths_list.id',
                 'deaths_list.identity_number',
