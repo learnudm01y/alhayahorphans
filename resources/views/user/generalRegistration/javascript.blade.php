@@ -242,6 +242,8 @@ async function checkIdNumbersInDatabase() {
 
 // استدعِ الدالة عند كل إدخال
 document.addEventListener('input', function(e) {
+    // الأحداث المصطنعة (إكمال تلقائي/IME في بعض WebView) تمرّر هدفًا ليس عنصرًا فتنفجر matches
+    if (!(e.target instanceof Element)) return;
     if (
         e.target.matches('input[name="data_id_number"], input[name="father_id"], input[name="deceased_mother_id"], input[name^="additional_deceased"][name$="[id_number]"], input[name^="family_members"][name$="[person_id]"]')
     ) {
@@ -251,6 +253,7 @@ document.addEventListener('input', function(e) {
 
 // اربطها مع جميع حقول الهوية عند الخروج من الحقل
 document.addEventListener('blur', function(e) {
+    if (!(e.target instanceof Element)) return;
     if (
         e.target.matches('input[name="data_id_number"], input[name="father_id"], input[name="deceased_mother_id"], input[name^="additional_deceased"][name$="[id_number]"], input[name^="family_members"][name$="[person_id]"]')
     ) {

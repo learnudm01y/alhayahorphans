@@ -84,7 +84,7 @@
                     // إذا كان الخطأ بسبب إلغاء القص أو عدم حفظ الصورة
                     if (errorInfo.message === 'لم يتم قص الصورة أو تم إلغاء العملية') {
                       if (typeof window.hideProcessingAlert === 'function') window.hideProcessingAlert();
-                        Swal.fire({
+                        portalAlert({
                             icon: 'info',
                             title: 'لم يتم حفظ الصورة',
                             text: 'لم يتم حفظ الصورة لأنك لم تضغط على زر "حفظ التعديلات".',
@@ -92,7 +92,7 @@
                         });
                     } else {
 
-                        Swal.fire({
+                        portalAlert({
                             icon: 'error',
                             title: 'خطأ في العملية',
                             text: window.portalSafeMessage(error, 'انتهى الوقت المحدد لتنفيذ عملية قص الصورة. يرجى المحاولة مرة أخرى.'),
@@ -105,7 +105,7 @@
                 showDetails: function(logIndex) {
                     // التفاصيل التقنية للمطوّر في بيئة التطوير فقط، ولا تُعرض في الإنتاج
                     if (!window.PORTAL_DEBUG) {
-                        Swal.fire({
+                        portalAlert({
                             icon: 'info',
                             title: 'تم تسجيل الخطأ',
                             text: 'يرجى إعادة المحاولة، وإن تكرر الخطأ تواصل مع الإدارة.',
@@ -117,7 +117,7 @@
                     const error = this.logs[logIndex];
                     if (!error) return;
 
-                    Swal.fire({
+                    portalAlert({
                         title: 'تفاصيل الخطأ',
                         html: `
                         <div dir="ltr" class="text-start">
@@ -402,7 +402,7 @@
 
                     } catch (error) {
                         ErrorTracker.log('error', 'document_upload', error);
-                        Swal.fire({
+                        portalAlert({
                             icon: 'error',
                             title: 'خطأ في رفع الملف',
                             text: window.portalSafeMessage(error, 'تعذّر رفع الملف. يرجى المحاولة مرة أخرى.')
@@ -453,7 +453,7 @@
                     } catch (error) {
                         e.preventDefault();
                         ErrorTracker.log('error', 'form_submission_failed', error);
-                        Swal.fire({
+                        portalAlert({
                             icon: 'error',
                             title: 'خطأ في إرسال النموذج',
                             text: window.portalSafeMessage(error, 'حدث خطأ أثناء إرسال النموذج. يرجى المحاولة مرة أخرى.')
@@ -473,7 +473,7 @@
                         passwordConfirm.length === 4 &&
                         password !== passwordConfirm
                     ) {
-                        Swal.fire({
+                        portalAlert({
                             icon: 'error',
                             title: 'تنبيه',
                             text: 'كلمة المرور وتأكيد كلمة المرور غير متطابقتين!'
@@ -762,7 +762,8 @@
                 }
             }, true);
 
-            $(document).ready(function() {
+            // بوابة التبويبات كلها jQuery: عند غيابه تُترك الصفحة تعمل بدل أن يسقط هذا الكتلة كاملة.
+            if (typeof jQuery !== 'undefined') $(document).ready(function() {
                 updateTabStates();
                 // عند تغيير أي حقل أو مرفق
                 $(document).on('input change', 'input, select, textarea', function() {
@@ -1017,7 +1018,7 @@
                             if (missingDocs.length > 0) {
                                 html += '<b>الوثائق الإجبارية غير المرفوعة:</b><ul style="text-align:right;direction:rtl;">' + missingDocs.map(f => '<li>' + f + '</li>').join('') + '</ul>';
                             }
-                            Swal.fire({
+                            portalAlert({
                                 icon: 'error',
                                 title: 'تنبيه',
                                 html: html
@@ -1119,7 +1120,7 @@
                             if (deceasedMissingDocs.length > 0) {
                                 html += '<b>الوثائق الإجبارية غير المرفوعة:</b><ul style="text-align:right;direction:rtl;">' + deceasedMissingDocs.map(f => '<li>' + f + '</li>').join('') + '</ul>';
                             }
-                            Swal.fire({
+                            portalAlert({
                                 icon: 'error',
                                 title: 'تنبيه',
                                 html: html
@@ -1148,7 +1149,7 @@
                         // شرط الأيتام: لا يمكن تخطي البوابة إلا إذا أضيف فرد واحد على الأقل
                         if (sectionValue === 'orphans' && familyForms.length === 0) {
                             e.preventDefault();
-                            Swal.fire({
+                            portalAlert({
                                 icon: 'error',
                                 title: 'تنبيه',
                                 html: '<b>يجب إضافة فرد واحد على الأقل في بوابة أفراد الأسرة (للقسم: الأيتام)</b>'
@@ -1202,7 +1203,7 @@
                                 if (missingDocs.length > 0) {
                                     html += '<b>الوثائق الإجبارية غير المرفوعة:</b><ul style="text-align:right;direction:rtl;">' + missingDocs.map(f => '<li>' + f + '</li>').join('') + '</ul>';
                                 }
-                                Swal.fire({
+                                portalAlert({
                                     icon: 'error',
                                     title: 'تنبيه',
                                     html: html

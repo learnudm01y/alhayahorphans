@@ -2,8 +2,28 @@
 @include('user.generalRegistration.layout.cropperHtml')
 
 <script src="{{ asset('js/browser-image-compression.js') }}"></script>
-<script src="{{ asset('js/heic2any.min.js') }}"></script>
-<script src="{{ asset('js/face-api.js') }}"></script>
+<script>
+    // heic2any وface-api معًا 2.6MB، ولا يحتاجهما من يرفع PDF أو صورة بلا قصّ.
+    // تُطلب الملف عند أول استخدام فعلي فقط (نفس أسلوب صفحة التحديث).
+    window.loadPortalScript = function (src) {
+        return new Promise(function (resolve, reject) {
+            var ready = document.querySelector('script[data-portal-src="' + src + '"]');
+            if (ready) {
+                if (ready.dataset.portalReady === '1') return resolve();
+                ready.addEventListener('load', function () { resolve(); });
+                ready.addEventListener('error', function () { reject(new Error('تعذّر تحميل ' + src)); });
+                return;
+            }
+            var el = document.createElement('script');
+            el.src = src;
+            el.async = true;
+            el.dataset.portalSrc = src;
+            el.onload = function () { el.dataset.portalReady = '1'; resolve(); };
+            el.onerror = function () { reject(new Error('تعذّر تحميل ' + src)); };
+            document.head.appendChild(el);
+        });
+    };
+</script>
 
 <script>
 // ═══════════════════════════════════════════════════════════════
@@ -92,6 +112,13 @@ const FACE_ENGINE = { backend: null };
 
 async function loadFaceModels() {
   if (_faceModelsLoaded) return true;
+
+  if (typeof faceapi === 'undefined') {
+    // الحِزمة تُحمَّل الآن عند أول صورة تحتاج فحص وجه، لا عند فتح الصفحة
+    try {
+      await window.loadPortalScript(@json(asset('js/face-api.js')));
+    } catch (e) { /* يبقى المسار كما كان: engine-error */ }
+  }
 
   if (typeof faceapi === 'undefined') {
     console.error('[FaceCheck] مكتبة face-api.js غير محملة');
@@ -541,22 +568,15 @@ async function convertHeicToJpeg(file) {
 
   console.log('[convertHeicToJpeg] تحويل ملف HEIC إلى JPEG:', file.name);
 
-  // انتظار تحميل heic2any إذا لم يكن محملاً بعد
+  // التحميل عند أول ملف HEIC فعلي بدل وسم يُطلب مع كل فتح للصفحة (1.3MB)
   if (typeof heic2any === 'undefined') {
-    console.log('[convertHeicToJpeg] انتظار تحميل heic2any...');
-    await new Promise((resolve, reject) => {
-      let attempts = 0;
-      const check = setInterval(() => {
-        attempts++;
-        if (typeof heic2any !== 'undefined') {
-          clearInterval(check);
-          resolve();
-        } else if (attempts > 50) { // 5 ثوانٍ
-          clearInterval(check);
-          reject(new Error('مكتبة heic2any لم تُحمّل'));
-        }
-      }, 100);
-    });
+    console.log('[convertHeicToJpeg] تحميل heic2any عند الحاجة...');
+    try {
+      await window.loadPortalScript(@json(asset('js/heic2any.min.js')));
+    } catch (e) { /* الفحص التالي يقرر */ }
+  }
+  if (typeof heic2any === 'undefined') {
+    throw new Error('مكتبة heic2any لم تُحمّل');
   }
 
   try {

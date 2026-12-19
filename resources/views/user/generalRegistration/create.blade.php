@@ -166,8 +166,8 @@
             }
 
             document.addEventListener('change', function(event) {
-                const isFamilyGender = event.target && event.target.matches('select[name$="[person_gender]"]');
-                const isFamilyHealth = event.target && event.target.matches('select[name$="[person_health_status]"]');
+                const isFamilyGender = event.target instanceof Element && event.target.matches('select[name$="[person_gender]"]');
+                const isFamilyHealth = event.target instanceof Element && event.target.matches('select[name$="[person_health_status]"]');
                 if (isFamilyGender || isFamilyHealth) {
                     syncFamilySummaryHiddenValues();
                 }

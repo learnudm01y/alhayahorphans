@@ -37,10 +37,7 @@
     {{-- <link rel="stylesheet" href="{{ asset('admin/assets/fonts/iranyekan/fontface.css') }}"> --}}
     <!--end::Fonts-->
     <!--begin::Vendor Stylesheets(used for this page only)-->
-    <link href="{{ asset('admin/assets/plugins/custom/fullcalendar/fullcalendar.bundle.css') }}" rel="stylesheet"
-        type="text/css" />
-    <link href="{{ asset('admin/assets/plugins/custom/datatables/datatables.bundle.css') }}" rel="stylesheet"
-        type="text/css" />
+    {{-- fullcalendar وdatatables محذوفان مع سكريبتاتهما — لا جداول ولا تقويم في بوابة التسجيل --}}
     <!--end::Vendor Stylesheets-->
     <!--begin::Global Stylesheets Bundle(mandatory for all pages)-->
     <link href="{{ asset('admin/assets/plugins/global/plugins.bundle.rtl.css') }}" rel="stylesheet" type="text/css" />
@@ -225,20 +222,12 @@
     <!--end::Global Javascript Bundle-->
 
     <!--begin::Vendors Javascript (used for this page only)-->
-    <script src="{{ asset('admin/assets/plugins/custom/datatables/datatables.bundle.js') }}"></script>
-    <script src="{{ asset('admin/assets/plugins/custom/fullcalendar/fullcalendar.bundle.js') }}"></script>
-
-    <script src="https://cdn.amcharts.com/lib/5/index.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/xy.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/percent.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/radar.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/themes/Animated.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/map.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/geodata/worldLow.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/geodata/continentsLow.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/geodata/usaLow.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/geodata/worldTimeZonesLow.js"></script>
-    <script src="https://cdn.amcharts.com/lib/5/geodata/worldTimeZoneAreasLow.js"></script>
+    {{--
+        حُذفت من بوابة التسجيل: datatables.bundle.js (2.9MB) وfullcalendar.bundle.js و11 وسمًا
+        من cdn.amcharts — لا شيء في resources/views/user يستدعيها (grep على DataTable( وam5.
+        وfullcalendar يبقى في layout الإدارة وحده). البوابة تفشل عند غياب 3.6MB أصلاً،
+        فكل ميغابايت زائدة هنا هي مستخدم يرى «$ is not defined».
+    --}}
     <!--end::Vendors Javascript-->
 
     <!--begin::Custom Javascript (used for this page only)-->
@@ -263,8 +252,9 @@
     <script src="{{ asset('admin/assets/js/custom/utilities/modals/users-search.js') }}"></script>
     <!--end::Custom Javascript-->
     <script src="{{ asset('admin/assets/plugins/custom/cropper/cropper.bundle.js') }}"></script>
-<link href="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.css" rel="stylesheet"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.js"></script>
+    {{-- بعد كل أصول البوابة: يعوّض jQuery/Bootstrap/SweetAlert2/Cropper إن لم تصل الحِزمة --}}
+    @include('user.generalRegistration.javascript.vendorFallback')
+    {{-- toastr من cdnjs محذوف: لا استدعاء واحد في صفحة التسجيل (استُخدم في login فقط) --}}
     <!--begin::Theme Mode Script-->
 
     <script>
