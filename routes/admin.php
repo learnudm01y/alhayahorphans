@@ -187,7 +187,13 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::get('records-management/{id}/edit', [RecordsManagementEditController::class, 'edit'])->name('records.management.edit');
     // إصلاح مسار حذف فرد الأسرة ليكون POST كما يتوقعه الجافاسكريبت
     Route::post('records-management/delete-family-member/{id}', [RecordsManagementEditController::class, 'deleteFamilyMember'])
+        ->middleware('permission:تعديل سجل')
         ->name('records-management.delete-family-member');
+
+    // معاينة قرار المرفقات قبل حذف الفرد: نفس الحارس، قراءة فقط
+    Route::get('records-management/family-member-delete-preview/{id}', [RecordsManagementEditController::class, 'familyMemberDeletePreview'])
+        ->middleware('permission:تعديل سجل')
+        ->name('records-management.family-member-delete-preview');
 
     // نقل فرد الأسرة إلى معيل آخر: استعلام اسم المعيل ثم التنفيذ
     Route::get('records-management/lookup-guardian', [RecordsManagementEditController::class, 'lookupGuardian'])

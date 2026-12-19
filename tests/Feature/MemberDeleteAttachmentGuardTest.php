@@ -11,6 +11,7 @@ use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
 /**
@@ -23,6 +24,8 @@ class MemberDeleteAttachmentGuardTest extends TestCase
     private const MEMBER_FILE = '000111';
 
     private const ORPHAN_IDENTITY = '900000001';
+
+    private const EDIT_PERMISSION = 'تعديل سجل';
 
     private string $isolatedStorage;
 
@@ -107,13 +110,72 @@ class MemberDeleteAttachmentGuardTest extends TestCase
             $table->string('file_id_number', 20);
             $table->string('field_key')->nullable();
         });
+        $this->createPermissionSchema();
 
-        $this->actingAs(User::create([
-            'name' => 'مشرف السجلات',
-            'email' => 'records@example.test',
+        $this->actingAs($this->adminWithEditPermission());
+    }
+
+    /**
+     * أذنة «تعديل سجل» تُمنح عبر الأدوار، لذا تُنشأ جداول سباتيه يدوياً بدل تهجير كامل.
+     */
+    private function createPermissionSchema(): void
+    {
+        foreach (['permissions', 'roles'] as $table) {
+            Schema::create($table, function (Blueprint $blueprint): void {
+                $blueprint->id();
+                $blueprint->string('name');
+                $blueprint->string('guard_name');
+                $blueprint->timestamps();
+            });
+        }
+        Schema::create('model_has_permissions', function (Blueprint $table): void {
+            $table->unsignedBigInteger('permission_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+            $table->primary(['permission_id', 'model_type', 'model_id']);
+        });
+        Schema::create('model_has_roles', function (Blueprint $table): void {
+            $table->unsignedBigInteger('role_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+            $table->primary(['role_id', 'model_type', 'model_id']);
+        });
+        Schema::create('role_has_permissions', function (Blueprint $table): void {
+            $table->unsignedBigInteger('permission_id');
+            $table->unsignedBigInteger('role_id');
+            $table->primary(['permission_id', 'role_id']);
+        });
+
+        DB::table('permissions')->insert([
+            'name' => self::EDIT_PERMISSION,
+            'guard_name' => 'web',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
+    private function adminWithEditPermission(): User
+    {
+        $user = $this->adminUser('مشرف السجلات', 'records@example.test');
+        $user->givePermissionTo(self::EDIT_PERMISSION);
+
+        return $user;
+    }
+
+    private function adminWithoutEditPermission(): User
+    {
+        return $this->adminUser('مشرف بلا تعديل', 'no-edit@example.test');
+    }
+
+    private function adminUser(string $name, string $email): User
+    {
+        return User::create([
+            'name' => $name,
+            'email' => $email,
             'password' => bcrypt('test-only-password'),
             'role' => 'admin',
-        ]));
+        ]);
     }
 
     protected function tearDown(): void
@@ -318,6 +380,99 @@ class MemberDeleteAttachmentGuardTest extends TestCase
     private function deleteMember(int $memberId)
     {
         return $this->postJson(route('admin.records-management.delete-family-member', $memberId));
+    }
+
+    private function preview(int $memberId)
+    {
+        return $this->getJson(route('admin.records-management.family-member-delete-preview', $memberId));
+    }
+
+    /** مقطع من نص بين وسمين، أو سلسلة فارغة إن غاب أحدهما. */
+    private function between(string $haystack, string $start, string $end): string
+    {
+        $from = mb_strpos($haystack, $start);
+        $to = $from === false ? false : mb_strpos($haystack, $end, $from);
+        if ($from === false || $to === false) {
+            return '';
+        }
+
+        return mb_substr($haystack, $from, $to - $from);
+    }
+
+    public function test_preview_promises_to_keep_the_attachments_and_names_the_duplicating_file(): void
+    {
+        $this->guardianFile(self::MEMBER_FILE, '700000007');
+        $memberId = $this->member(self::MEMBER_FILE, self::ORPHAN_IDENTITY);
+        $this->guardianFile('000222', self::ORPHAN_IDENTITY);
+        $this->attachment(self::ORPHAN_IDENTITY, 'وثيقة.jpg');
+
+        $response = $this->preview($memberId);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('attachments', 1)
+            ->assertJsonPath('keep_attachments', true)
+            ->assertJsonPath('files.0', '000222');
+        $this->assertContains('معيل في الملف 000222', $response->json('reasons'));
+    }
+
+    public function test_preview_refuses_an_admin_without_the_edit_permission(): void
+    {
+        $this->guardianFile(self::MEMBER_FILE, '700000007');
+        $memberId = $this->member(self::MEMBER_FILE, self::ORPHAN_IDENTITY);
+
+        $this->actingAs($this->adminWithoutEditPermission());
+
+        $this->preview($memberId)->assertForbidden();
+    }
+
+    public function test_delete_refuses_an_admin_without_the_edit_permission_and_leaves_the_rows(): void
+    {
+        $this->guardianFile(self::MEMBER_FILE, '700000007');
+        $memberId = $this->member(self::MEMBER_FILE, self::ORPHAN_IDENTITY);
+        [$attachmentId] = $this->attachment(self::ORPHAN_IDENTITY, 'وثيقة.jpg');
+
+        $this->actingAs($this->adminWithoutEditPermission());
+        $this->deleteMember($memberId)->assertForbidden();
+
+        $this->assertNotNull($this->memberRow($memberId), 'طلب بلا صلاحية يجب ألا يحذف صف الفرد');
+        $this->assertNotNull($this->attachmentRow($attachmentId), 'طلب بلا صلاحية يجب ألا يمسّ المرفقات');
+    }
+
+    public function test_the_show_page_button_carries_the_member_id_and_name(): void
+    {
+        $html = view('admin.dashboard.records_management.partials.delete_member_check', [
+            'memberId' => 77,
+            'memberName' => 'زيد كريم',
+            'memberIdentity' => self::ORPHAN_IDENTITY,
+        ])->render();
+
+        $this->assertStringContainsString('delete-member-check', $html);
+        $this->assertStringContainsString('data-member-id="77"', $html);
+        $this->assertStringContainsString('زيد كريم', $html);
+    }
+
+    public function test_the_show_page_button_is_hidden_without_the_edit_permission(): void
+    {
+        $this->actingAs($this->adminWithoutEditPermission());
+
+        $html = view('admin.dashboard.records_management.partials.delete_member_check', [
+            'memberId' => 77,
+            'memberName' => 'زيد كريم',
+            'memberIdentity' => self::ORPHAN_IDENTITY,
+        ])->render();
+
+        $this->assertStringNotContainsString('delete-member-check', $html);
+    }
+
+    public function test_the_show_page_offers_the_button_and_asks_before_it_deletes(): void
+    {
+        $view = file_get_contents(resource_path('views/admin/dashboard/records_management/show.blade.php'));
+        $memberBlock = $this->between($view, 'أفراد الأسرة', 'بيانات المتوفين');
+
+        $this->assertStringContainsString('partials.delete_member_check', $memberBlock, 'الزر يجب أن يظهر داخل بطاقة الفرد');
+        $this->assertStringContainsString('family-member-delete-preview', $view, 'المعالج يسأل نقطة المعاينة أولاً');
+        $this->assertStringContainsString('showCancelButton: true', $view, 'الحذف لا يقع بلا تأكيد صريح');
     }
 
     private function guardianFile(string $fileNumber, string $identity): int

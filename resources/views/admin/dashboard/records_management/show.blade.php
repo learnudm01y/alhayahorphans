@@ -720,6 +720,11 @@
                                             'personIdentity' => $member->person_id,
                                             'personName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
                                         ])
+                                        @include('admin.dashboard.records_management.partials.delete_member_check', [
+                                            'memberId' => $member->id,
+                                            'memberIdentity' => $member->person_id,
+                                            'memberName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
+                                        ])
                                     </div>
                                 </div>
                             </div>
@@ -1893,6 +1898,96 @@ document.addEventListener('DOMContentLoaded', function() {
         ev.preventDefault();
         if (btn.disabled) { return; }
         save(btn);
+    });
+})();
+
+// حذف فرد الأسرة: تُسأل نقطة المعاينة أولاً فلا يُعرض التأكيد إلا بعد معرفة مآل المرفقات
+(function() {
+    const PREVIEW_URL = @json(route('admin.records-management.family-member-delete-preview', ['id' => '__ID__']));
+    const DELETE_URL = @json(route('admin.records-management.delete-family-member', ['id' => '__ID__']));
+    const urlFor = function(base, id) { return base.replace('__ID__', id); };
+    const esc = function(value) {
+        const node = document.createElement('span');
+        node.textContent = (value === null || value === undefined) ? '' : String(value);
+        return node.innerHTML;
+    };
+
+    function describe(info) {
+        const count = Number(info.attachments || 0);
+        if (count === 0) {
+            return '<p>لا مرفقات مسجّلة لهذه الهوية، فلن يُحذف من الملفات شيء.</p>';
+        }
+        if (info.keep_attachments) {
+            const items = (info.reasons || []).map(function(line) {
+                return '<li>' + esc(line) + '</li>';
+            }).join('');
+            return '<p><strong>' + count + '</strong> مرفقات ستُحفظ لأن الهوية ما زالت مكرّرة في:</p><ul>' + items + '</ul>';
+        }
+        return '<p><strong class="text-danger">' + count
+            + '</strong> مرفقات ستُحذف مع الفرد: لا تكرار لهذه الهوية في الوفيات أو المعيلين أو الأفراد.</p>';
+    }
+
+    function remove(btn) {
+        btn.disabled = true;
+        fetch(urlFor(DELETE_URL, btn.getAttribute('data-member-id')), {
+            method: 'POST',
+            headers: {
+                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'Accept': 'application/json'
+            }
+        })
+        .then(function(response) { return response.json(); })
+        .then(function(out) {
+            btn.disabled = false;
+            if (!out.success) {
+                Swal.fire('خطأ!', out.message || 'حدث خطأ أثناء الحذف.', 'error');
+                return;
+            }
+            const card = btn.closest('.family-member-card');
+            if (card) { card.remove(); }
+            const kept = Number(out.attachments_kept || 0);
+            const gone = Number(out.attachments_deleted || 0);
+            let text = 'تم حذف فرد الأسرة.';
+            if (kept > 0) { text += ' حُفظت ' + kept + ' مرفقات.'; }
+            else if (gone > 0) { text += ' حُذفت ' + gone + ' مرفقات.'; }
+            Swal.fire('تم', text, 'success');
+        })
+        .catch(function() {
+            btn.disabled = false;
+            Swal.fire('خطأ!', 'تعذّر تنفيذ الحذف.', 'error');
+        });
+    }
+
+    document.addEventListener('click', function(ev) {
+        const btn = ev.target.closest ? ev.target.closest('button.delete-member-check') : null;
+        if (!btn || btn.disabled) { return; }
+        ev.preventDefault();
+
+        fetch(urlFor(PREVIEW_URL, btn.getAttribute('data-member-id')), {
+            headers: { 'Accept': 'application/json' }
+        })
+        .then(function(response) { return response.json(); })
+        .then(function(info) {
+            if (!info.success) {
+                Swal.fire('خطأ!', info.message || 'تعذّر فحص مرفقات الفرد.', 'error');
+                return;
+            }
+            Swal.fire({
+                title: 'حذف فرد الأسرة',
+                html: '<p>سيُحذف صف <strong>' + esc(btn.getAttribute('data-member-name'))
+                    + '</strong> (هوية ' + esc(btn.getAttribute('data-member-identity'))
+                    + ') من هذا الملف.</p>' + describe(info),
+                icon: info.keep_attachments ? 'info' : 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'نعم، احذف',
+                cancelButtonText: 'إلغاء'
+            }).then(function(result) {
+                if (result.isConfirmed) { remove(btn); }
+            });
+        })
+        .catch(function() {
+            Swal.fire('خطأ!', 'تعذّر فحص مرفقات الفرد.', 'error');
+        });
     });
 })();
 </script>

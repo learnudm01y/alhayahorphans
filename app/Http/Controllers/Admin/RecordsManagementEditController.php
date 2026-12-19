@@ -1399,6 +1399,38 @@ class RecordsManagementEditController extends Controller
     }
 
     /**
+     * معاينة ما سيحدث لمرفقات الفرد قبل حذفه: نفس قرار الحارس المستعمل في الحذف نفسه.
+     */
+    public function familyMemberDeletePreview($id)
+    {
+        $member = RePeople::find($id);
+        if (!$member) {
+            return response()->json(['success' => false, 'message' => 'فرد الأسرة غير موجود'], 404);
+        }
+
+        $identity = $this->normalizeIdentity($member->person_id);
+        $attachments = $identity !== ''
+            ? Attachment::where('person_identity_number', $member->person_id)->count()
+            : 0;
+        $reasons = $identity !== ''
+            ? PersonReferenceGuard::protectReasons(
+                $identity,
+                trim((string) $member->registration_id),
+                true,
+                (int) $member->id
+            )
+            : [];
+
+        return response()->json([
+            'success' => true,
+            'attachments' => $attachments,
+            'keep_attachments' => $attachments > 0 && $reasons !== [],
+            'reasons' => array_column($reasons, 'reason'),
+            'files' => PersonReferenceGuard::referencedFiles($reasons),
+        ]);
+    }
+
+    /**
      * حذف فرد الأسرة عبر AJAX
      */
     public function deleteFamilyMember(Request $request, $id)
