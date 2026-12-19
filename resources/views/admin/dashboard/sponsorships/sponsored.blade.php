@@ -2,6 +2,10 @@
 
 @push('styles')
 <style>
+    .sponsorship-import-summary {
+        white-space: pre-line;
+    }
+
     /* إزالة جميع الهوامش والحشو بشكل قاسي */
     #kt_app_content {
         padding: 0 !important;
@@ -248,6 +252,12 @@
     <div id="kt_app_content_container" class="app-container container-fluid">
         <!--begin::Card-->
         <div class="card">
+            <div id="sponsorship_background_import" class="alert alert-info m-5" role="status" hidden>
+                <strong>استيراد الكفالات في الخلفية</strong>
+                <div id="sponsorship_background_status" class="mt-2"></div>
+                <button type="button" id="sponsorship_import_result" class="btn btn-sm btn-light mt-3" hidden>عرض النتيجة</button>
+                <div class="small mt-2">يمكنك مغادرة الصفحة؛ تستمر العملية على السيرفر وتظهر حالتها عند العودة.</div>
+            </div>
             <!--begin::Card header-->
             <div class="card-header border-0 pt-6">
                 <div class="card-title">
@@ -484,6 +494,19 @@
                     </div>
                     <!--end::رفع الملف-->
 
+                    <fieldset class="mb-7">
+                        <legend class="fs-6 fw-semibold">تعديل اسم المكفول من ملف Excel</legend>
+                        <label class="form-check form-check-inline form-check-solid me-5">
+                            <input class="form-check-input" type="radio" name="update_sponsored_name" value="0" checked>
+                            <span class="form-check-label">لا تعدّل الأسماء</span>
+                        </label>
+                        <label class="form-check form-check-inline form-check-solid">
+                            <input class="form-check-input" type="radio" name="update_sponsored_name" value="1">
+                            <span class="form-check-label">نعم، عدّل اسم المكفول</span>
+                        </label>
+                        <div class="form-text">عند التفعيل يُحدّث الاسم في جميع كفالات الهوية وجدول الأفراد إن وُجد الفرد. لا يُعدّل السجل المدني، ولا يُستبدل الاسم باسم فارغ.</div>
+                    </fieldset>
+
                     <!--begin::Progress Bar-->
                     <div id="import_progress_container" style="display: none;">
                         <div class="progress" style="height: 30px;">
@@ -502,6 +525,15 @@
                         <h3 class="fw-bold text-gray-900 mb-5">نتائج الفحص</h3>
 
                         <div id="validation_results"></div>
+                        <div id="import_name_changes" class="mt-5" hidden>
+                            <h4>تغييرات الاسم المتوقعة</h4>
+                            <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                                <table class="table table-bordered">
+                                    <thead><tr><th>الهوية</th><th>الاسم الحالي في الأفراد</th><th>اسم الملف</th><th>الإجراء</th></tr></thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </div>
 
                         <div class="alert alert-success d-flex align-items-center mt-5" id="validation_success" style="display: none !important;">
                             <i class="ki-duotone ki-shield-tick fs-2x text-success me-4">
@@ -2785,8 +2817,124 @@
                 dropdownParent: $('#importExcelModal')
             });
 
+            let sponsorshipImportId = null;
+            let sponsorshipImportRequestId = null;
+            let sponsorshipImportResult = null;
+            let sponsorshipImportTimer = null;
+            let sponsorshipImportPending = false;
+            let sponsorshipImportNotified = false;
+
+            function showSponsorshipImportResult(response) {
+                const summary = response.summary;
+                const lines = [
+                    'إجمالي الصفوف: ' + summary.total,
+                    'كفالات جديدة: ' + summary.success,
+                    'كفالات مرتبطة بملفات: ' + (summary.linked || 0),
+                    'كفالات بدون ربط: ' + (summary.unlinked || 0),
+                    'كفالات موجودة مسبقًا: ' + (summary.skipped || 0),
+                    'كفالات تم تحديث حالتها: ' + (summary.status_updated || 0),
+                    'حسابات بنكية مضافة للكفالات الموجودة: ' + (summary.bank_accounts_added_for_skipped || 0),
+                    'أسماء تم تحديثها: ' + (summary.names_updated || 0),
+                    'أسماء لم تُحدّث لعدم وجود الفرد: ' + (summary.names_skipped || 0),
+                    'أخطاء تحديث الأسماء: ' + (summary.name_errors || 0),
+                    'الأخطاء: ' + summary.errors,
+                ];
+                if (response.errors?.length) {
+                    lines.push(...response.errors);
+                }
+                Swal.fire({
+                    icon: summary.errors > 0 ? 'warning' : 'success',
+                    title: 'اكتملت عملية الاستيراد',
+                    text: lines.join('\n'),
+                    customClass: { htmlContainer: 'text-start sponsorship-import-summary' },
+                    width: '650px',
+                }).then(cleanupModalBackdrop);
+            }
+
+            function pollSponsorshipImport(notify = false) {
+                clearTimeout(sponsorshipImportTimer);
+                $.ajax({
+                    url: '{{ route("admin.sponsorships.import-status") }}',
+                    data: sponsorshipImportId ? { import_id: sponsorshipImportId } : {},
+                    success: function(response) {
+                        const status = response.status;
+                        if (!status) {
+                            return;
+                        }
+                        sponsorshipImportId = status.import_id;
+                        sponsorshipImportPending = ['queued', 'running'].includes(status.stage);
+                        $('#sponsorship_background_import').prop('hidden', false);
+                        const processed = Number(status.processed || 0);
+                        const total = Number(status.total || 0);
+                        const messages = {
+                            queued: 'بانتظار الوركر', running: 'جارٍ الاستيراد: ' + processed + ' / ' + total + ' صف',
+                            completed: 'اكتملت عملية الاستيراد', failed: status.message || 'فشل الاستيراد',
+                        };
+                        $('#sponsorship_background_status, #import_status_text').text(messages[status.stage]);
+                        $('#import_progress_container').show();
+                        const percent = status.stage === 'completed' ? 100 : (total > 0 ? Math.min(98, Math.round(processed / total * 100)) : 0);
+                        $('#import_progress_bar').css('width', percent + '%').attr('aria-valuenow', percent);
+                        $('#import_progress_text').text(percent + '%');
+                        $('#check_file_btn, #import_submit_btn').prop('disabled', sponsorshipImportPending);
+                        $('#importExcelForm input, #importExcelForm select').prop('disabled', sponsorshipImportPending);
+                        if (sponsorshipImportPending) {
+                            sponsorshipImportTimer = setTimeout(() => pollSponsorshipImport(notify), 3000);
+                            return;
+                        }
+                        if (status.stage === 'completed') {
+                            sponsorshipImportResult = status.result;
+                            $('#sponsorship_import_result').prop('hidden', false);
+                            if (!sponsorshipImportNotified) {
+                                sponsorshipImportNotified = true;
+                                if ($.fn.DataTable.isDataTable('#sponsorships-table')) {
+                                    $('#sponsorships-table').DataTable().ajax.reload();
+                                }
+                                if (notify) {
+                                    $('#importExcelModal').modal('hide');
+                                    showSponsorshipImportResult(status.result);
+                                }
+                            }
+                        } else if (status.stage === 'failed' && notify && !sponsorshipImportNotified) {
+                            sponsorshipImportNotified = true;
+                            Swal.fire({ icon: 'error', title: 'فشل الاستيراد', text: status.message }).then(cleanupModalBackdrop);
+                        }
+                    },
+                    error: function(xhr) {
+                        if ([401, 403, 404, 422].includes(xhr.status)) {
+                            $('#sponsorship_background_import').prop('hidden', false);
+                            $('#sponsorship_background_status').text('تعذرت متابعة العملية. أعد فتح الصفحة بعد التحقق من تسجيل الدخول.');
+                            return;
+                        }
+                        $('#sponsorship_background_status').text('تعذر الاتصال؛ ستُستأنف متابعة العملية تلقائيًا.');
+                        sponsorshipImportTimer = setTimeout(() => pollSponsorshipImport(notify), 5000);
+                    },
+                });
+            }
+
+            $('#sponsorship_import_result').on('click', function() {
+                if (sponsorshipImportResult) {
+                    showSponsorshipImportResult(sponsorshipImportResult);
+                }
+            });
+            pollSponsorshipImport();
+
+            $('#importExcelForm').on('change', 'input, select', function() {
+                if (!sponsorshipImportPending) {
+                    $('#import_submit_btn').hide();
+                    $('#import_name_changes').prop('hidden', true);
+                }
+            });
+
             $('#importExcelForm').on('submit', function(e) {
                 e.preventDefault();
+                if (sponsorshipImportPending) {
+                    return;
+                }
+                sponsorshipImportId = null;
+                sponsorshipImportNotified = false;
+                sponsorshipImportResult = null;
+                $('#sponsorship_import_result').prop('hidden', true);
+                $('#import_name_changes').prop('hidden', true);
 
                 // التحقق من الحقول المطلوبة
                 if (!$('#import_sponsor_id').val() || !$('#import_sponsorship_type_id').val() ||
@@ -2807,6 +2955,7 @@
 
                 const formData = new FormData(this);
                 formData.append('check_only', '1'); // فحص فقط
+                $('#importExcelForm input, #importExcelForm select').prop('disabled', true);
 
                 // إظهار شريط التقدم
                 $('#import_progress_container').show();
@@ -2854,14 +3003,28 @@
                         return xhr;
                     },
                     success: function(response) {
+                        $('#importExcelForm input, #importExcelForm select').prop('disabled', false);
                         console.log(' Response received:', response);
+                        sponsorshipImportRequestId = response.import_id;
+                        const nameChanges = response.validation?.name_changes || [];
+                        const nameBody = $('#import_name_changes tbody').empty();
+                        nameChanges.forEach(change => {
+                            const row = $('<tr>');
+                            [change.identity, change.old_name || '-', change.new_name,
+                                change.member_found ? 'تحديث الكفالات والأفراد' : 'تجاهل الاسم: الفرد غير موجود'
+                            ].forEach(value => row.append($('<td>').text(value)));
+                            nameBody.append(row);
+                        });
+                        $('#import_name_changes').prop('hidden', nameChanges.length === 0);
 
                         // إكمال التقدم إلى 100%
                         updateProgress(100, 'اكتمل الفحص ✓');
                         $('#check_file_btn').prop('disabled', false);
 
                         setTimeout(() => {
-                            $('#import_progress_container').hide();
+                            if (!sponsorshipImportPending) {
+                                $('#import_progress_container').hide();
+                            }
                         }, 1000);
 
                         if (response.success) {
@@ -2877,6 +3040,7 @@
                         }
                     },
                     error: function(xhr) {
+                        $('#importExcelForm input, #importExcelForm select').prop('disabled', false);
                         console.error('❌ AJAX Error:', xhr);
                         console.error('Status:', xhr.status);
                         console.error('Response:', xhr.responseText);
@@ -4329,13 +4493,21 @@
 
             // تنفيذ الاستيراد الفعلي
             $('#import_submit_btn').on('click', function() {
+                if (sponsorshipImportPending || $(this).prop('disabled')) {
+                    return;
+                }
                 // استخدام الملف المخزن لتجنب الرفع المكرر
                 const cachedFile = window._cachedExcelFile;
                 const formData = new FormData($('#importExcelForm')[0]);
                 if (cachedFile) {
                     formData.set('excel_file', cachedFile, cachedFile.name);
                 }
-                // إزالة check_only لتنفيذ الاستيراد
+                if (sponsorshipImportRequestId) {
+                    formData.set('import_id', sponsorshipImportRequestId);
+                }
+                sponsorshipImportPending = true;
+                $('#check_file_btn').prop('disabled', true);
+                $('#importExcelForm input, #importExcelForm select').prop('disabled', true);
 
                 $('#import_progress_container').show();
                 $('#import_progress_bar').css('width', '0%');
@@ -4378,111 +4550,18 @@
                         return xhr;
                     },
                     success: function(response) {
-                        updateImportProgress(100, 'اكتمل الاستيراد ✓');
-
-                        // 🔧 DEBUG: طباعة الاستجابة للتحقق
-                        console.log('Import Response:', response);
-                        console.log('Summary:', response.summary);
-
-                        if (response.success) {
-                            $('#importExcelModal').modal('hide');
-
-                            // 🆕 بناء رسالة النتيجة بشكل واضح
-                            let resultHtml = `
-                                <div class="text-start">
-                                    <p><strong>📋 إجمالي السجلات في الملف:</strong> ${response.summary.total}</p>
-                                    <hr>
-                            `;
-
-                            // ✅ كفالات جديدة تم إدخالها
-                            if (response.summary.success > 0) {
-                                resultHtml += `
-                                    <div class="alert alert-success py-2">
-                                        <p class="mb-1"><strong>✅ كفالات جديدة تم إدخالها:</strong> ${response.summary.success}</p>
-                                        <small>
-                                            • مرتبطين بملفات موجودة: ${response.summary.linked || 0}<br>
-                                            • بدون ربط (سجلات جديدة): ${response.summary.unlinked || 0}
-                                        </small>
-                                    </div>
-                                `;
-                            }
-
-                            // ⏭️ كفالات تم تخطيها (موجودة مسبقاً)
-                            const skippedCount = response.summary.skipped || 0;
-                            const bankAccountsAdded = response.summary.bank_accounts_added_for_skipped || 0;
-                            const statusUpdatedCount = response.summary.status_updated || 0;
-
-                            if (skippedCount > 0) {
-                                resultHtml += `
-                                    <div class="alert alert-warning py-2">
-                                        <p class="mb-1"><strong>⏭️ كفالات موجودة مسبقاً (تم تخطيها):</strong> ${skippedCount}</p>
-                                        <small>هذه الكفالات مسجلة مسبقاً مع نفس الجمعية</small>
-                                `;
-
-                                if (statusUpdatedCount > 0) {
-                                    resultHtml += `
-                                        <hr class="my-2">
-                                        <p class="mb-0 text-success"><strong>🔄 كفالات تم تحديث حالتها:</strong> ${statusUpdatedCount}</p>
-                                        <small class="text-muted">تم تطبيق الحالة المحددة أثناء الرفع على هذه الكفالات</small>
-                                    `;
-                                }
-
-                                if (bankAccountsAdded > 0) {
-                                    resultHtml += `
-                                        <hr class="my-2">
-                                        <p class="mb-0 text-success"><strong>🏦 حسابات بنكية جديدة تم إضافتها:</strong> ${bankAccountsAdded}</p>
-                                        <small class="text-muted">تم إضافة بيانات بنكية جديدة للكفالات الموجودة</small>
-                                    `;
-                                }
-
-                                resultHtml += `</div>`;
-                            }
-
-                            // ❌ أخطاء
-                            if (response.summary.errors > 0) {
-                                resultHtml += `
-                                    <div class="alert alert-danger py-2">
-                                        <p class="mb-0"><strong>❌ أخطاء:</strong> ${response.summary.errors}</p>
-                                    </div>
-                                `;
-                            }
-
-                            // 📊 ملخص إذا لم يكن هناك كفالات جديدة ولا أخطاء
-                            if (response.summary.success === 0 && response.summary.errors === 0 && skippedCount > 0) {
-                                resultHtml += `
-                                    <div class="alert alert-info py-2 mt-2">
-                                        <strong>ℹ️ ملخص:</strong> جميع الكفالات في هذا الملف موجودة مسبقاً في النظام.
-                                        ${statusUpdatedCount > 0 ? `<br>تم تحديث الحالة لـ ${statusUpdatedCount} كفالة.` : ''}
-                                        ${bankAccountsAdded > 0 ? '<br>تم إضافة البيانات البنكية الجديدة فقط.' : ''}
-                                    </div>
-                                `;
-                            }
-
-                            resultHtml += `</div>`;
-
-                            Swal.fire({
-                                icon: skippedCount > 0 && response.summary.success === 0 ? 'info' : 'success',
-                                title: 'اكتملت عملية الاستيراد',
-                                html: resultHtml,
-                                width: '500px'
-                            }).then(() => {
-                                // تنظيف modal backdrop بعد إغلاق SweetAlert
-                                cleanupModalBackdrop();
-
-                                // إعادة تحميل الجدول
-                                if ($.fn.DataTable.isDataTable('#sponsorships-table')) {
-                                    $('#sponsorships-table').DataTable().ajax.reload();
-                                }
-                            });
-                        }
+                        sponsorshipImportId = response.import_id;
+                        sponsorshipImportPending = true;
+                        sponsorshipImportNotified = false;
+                        $('#check_file_btn').prop('disabled', true);
+                        $('#import_submit_btn').hide();
+                        updateImportProgress(0, 'بانتظار الوركر');
+                        pollSponsorshipImport(true);
                     },
                     error: function(xhr) {
-                        // 🔥 إيقاف التقدم التدريجي عند حدوث خطأ
-                        if (importProgressInterval) {
-                            clearInterval(importProgressInterval);
-                        }
-
-                        $('#import_submit_btn').prop('disabled', false);
+                        sponsorshipImportPending = false;
+                        $('#check_file_btn, #import_submit_btn').prop('disabled', false);
+                        $('#importExcelForm input, #importExcelForm select').prop('disabled', false);
                         $('#import_progress_container').hide();
 
                         Swal.fire({
@@ -4501,8 +4580,9 @@
                 $('#importExcelForm')[0].reset();
                 $('#import_progress_container').hide();
                 $('#validation_results_container').hide();
-                $('#check_file_btn').prop('disabled', false).show();
-                $('#import_submit_btn').prop('disabled', false).hide();
+                $('#check_file_btn').prop('disabled', sponsorshipImportPending).show();
+                $('#import_submit_btn').prop('disabled', sponsorshipImportPending).hide();
+                $('#import_name_changes').prop('hidden', true);
                 $('#import_sponsor_id, #import_sponsorship_type_id, #import_sponsorship_status_id').val('').trigger('change');
 
                 // تنظيف modal backdrop للتأكد

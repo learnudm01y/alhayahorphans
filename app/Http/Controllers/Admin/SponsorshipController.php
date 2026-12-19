@@ -17,6 +17,10 @@ use App\Models\BankName;
 use App\Models\GuardianBankAccount;
 use App\Models\Attachment;
 use App\Services\BankAccountValidationService;
+use App\Jobs\ImportSponsorshipsJob;
+use App\Services\ExportStatus;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use App\Helpers\NameSegmentation; // 🆕 خوارزمية تقسيم الأسماء العربية
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -2473,6 +2477,146 @@ class SponsorshipController extends Controller
      */
     public function import(Request $request)
     {
+        $request->validate([
+            'excel_file' => 'required|file|mimes:xlsx,xls|max:10240',
+            'sponsor_id' => 'required|integer|exists:sponsors,id',
+            'sponsorship_type_id' => 'required|integer|exists:type_of_guarantee,id',
+            'sponsorship_status_id' => 'required|integer|exists:sponsorship_statuses,id',
+            'update_sponsored_name' => 'nullable|boolean',
+            'check_only' => 'nullable|boolean',
+            'import_id' => 'nullable|uuid',
+        ]);
+        $userId = (int) $request->user()->getAuthIdentifier();
+        if ($request->boolean('check_only')) {
+            return $this->runImport($request, $userId);
+        }
+
+        $importId = $request->input('import_id') ?: (string) Str::uuid();
+        $options = $request->only(['sponsor_id', 'sponsorship_type_id', 'sponsorship_status_id']);
+        $options['update_sponsored_name'] = (int) $request->boolean('update_sponsored_name');
+        $fingerprint = hash('sha256', hash_file('sha256', $request->file('excel_file')->getPathname()) . json_encode($options));
+
+        try {
+            return Cache::lock('sponsorship_import_start:' . $userId, 15)->block(3, function () use ($request, $userId, $importId, $options, $fingerprint) {
+                $key = 'sponsorship_import:' . $importId;
+                $existing = ExportStatus::get($key);
+                if ($existing) {
+                    abort_unless((int) $existing['user_id'] === $userId, 403);
+                    abort_unless($existing['fingerprint'] === $fingerprint, 409, 'رقم العملية مستخدم لملف أو إعدادات مختلفة');
+                    return response()->json(['success' => true, 'import_id' => $importId, 'status' => $existing['stage']], 202);
+                }
+                $latestId = Cache::get('sponsorship_import_user:' . $userId);
+                $latest = $latestId ? ExportStatus::get('sponsorship_import:' . $latestId) : null;
+                if ($latest && in_array($latest['stage'], ['queued', 'running'], true)) {
+                    return response()->json(['success' => true, 'import_id' => $latestId, 'status' => $latest['stage']], 202);
+                }
+
+                $path = $request->file('excel_file')->storeAs('sponsorship-imports', $importId . '.' . $request->file('excel_file')->extension(), 'local');
+                if (!$path) {
+                    throw new \RuntimeException('تعذر حفظ ملف الاستيراد');
+                }
+                Cache::put($key, [
+                    'user_id' => $userId, 'import_id' => $importId, 'fingerprint' => $fingerprint,
+                    'stage' => 'queued', 'processed' => 0, 'total' => 0,
+                    'file_name' => $request->file('excel_file')->getClientOriginalName(),
+                    'message' => 'بانتظار الوركر', 'updated_at' => now()->toDateTimeString(),
+                ], 86400);
+                Cache::put('sponsorship_import_user:' . $userId, $importId, 86400);
+                try {
+                    ImportSponsorshipsJob::dispatch($path, $options, $importId, $userId)->onConnection('database');
+                } catch (\Throwable $e) {
+                    Storage::disk('local')->delete($path);
+                    ExportStatus::fail($key, 'تعذر إرسال مهمة الاستيراد إلى الوركر');
+                    throw $e;
+                }
+                return response()->json(['success' => true, 'import_id' => $importId, 'status' => 'queued'], 202);
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            return response()->json(['success' => false, 'message' => 'يجري بدء عملية استيراد أخرى، حاول متابعة حالتها'], 409);
+        }
+    }
+
+    public function importStatus(Request $request)
+    {
+        $request->validate(['import_id' => 'nullable|uuid']);
+        $userId = (int) $request->user()->getAuthIdentifier();
+        $importId = $request->input('import_id') ?: Cache::get('sponsorship_import_user:' . $userId);
+        $status = $importId ? ExportStatus::get('sponsorship_import:' . $importId) : null;
+        if (!$status) {
+            abort_if($request->filled('import_id'), 404);
+            return response()->json(['success' => true, 'status' => null]);
+        }
+        abort_unless((int) $status['user_id'] === $userId, 403);
+        unset($status['user_id'], $status['fingerprint']);
+        return response()->json(['success' => true, 'status' => $status]);
+    }
+
+    private function importedNameChanges(array $names, bool $apply, int $userId): array
+    {
+        $result = ['changes' => [], 'names_updated' => 0, 'names_skipped' => 0, 'name_errors' => []];
+        foreach ($names as $entry) {
+            $identity = $entry['identity'];
+            $canonical = ctype_digit($identity) ? (ltrim($identity, '0') ?: '0') : $identity;
+            $member = RePeople::where('person_id', $canonical)->first();
+            $oldName = $member ? trim(implode(' ', [$member->first_name, $member->second_name, $member->third_name, $member->last_name])) : '';
+            $result['changes'][] = [
+                'identity' => $identity, 'row' => $entry['row'], 'old_name' => $oldName,
+                'new_name' => $entry['name'], 'member_found' => $member !== null,
+            ];
+            if (!$member) {
+                $result['names_skipped']++;
+                continue;
+            }
+            if (!$apply) {
+                continue;
+            }
+            try {
+                $changed = DB::transaction(function () use ($entry, $identity, $canonical, $userId) {
+                    $segments = NameSegmentation::segment($entry['name']);
+                    $parts = [
+                        'first_name' => $segments['first_name'], 'second_name' => $segments['father_name'],
+                        'third_name' => $segments['grand_father_name'], 'last_name' => $segments['family_name'],
+                    ];
+                    $changed = false;
+                    foreach (RePeople::where('person_id', $canonical)->get() as $person) {
+                        if (array_intersect_key($person->getAttributes(), $parts) != $parts) {
+                            RePeople::whereKey($person->id)->update($parts);
+                            $changed = true;
+                        }
+                    }
+                    $identities = array_unique([$identity, $canonical, ctype_digit($canonical) ? str_pad($canonical, 9, '0', STR_PAD_LEFT) : $canonical]);
+                    foreach (Sponsorship::whereIn('identity_number', $identities)->get() as $sponsorship) {
+                        $updates = [];
+                        if ($sponsorship->orphan_name !== $entry['name']) {
+                            $updates['orphan_name'] = $entry['name'];
+                        }
+                        $guardianKey = trim((string) $sponsorship->guardian_identity_number);
+                        $guardianKey = ctype_digit($guardianKey) ? (ltrim($guardianKey, '0') ?: '0') : $guardianKey;
+                        if ($guardianKey === $canonical && $sponsorship->guardian_name !== $entry['name']) {
+                            $updates['guardian_name'] = $entry['name'];
+                        }
+                        if ($updates) {
+                            $sponsorship->fill($updates);
+                            $sponsorship->addUpdater($userId);
+                            $changed = true;
+                        }
+                    }
+                    return $changed;
+                });
+                if ($changed) {
+                    $result['names_updated']++;
+                    Log::info('Sponsorship import name updated', ['identity' => $identity, 'old_name' => $oldName, 'new_name' => $entry['name'], 'user_id' => $userId]);
+                }
+            } catch (\Throwable $e) {
+                Log::error('Sponsorship import name update failed', ['identity' => $identity, 'exception' => $e]);
+                $result['name_errors'][] = 'تعذر تحديث الاسم في الصف ' . $entry['row'];
+            }
+        }
+        return $result;
+    }
+
+    public function runImport(Request $request, int $userId, ?\Closure $progress = null)
+    {
         try {
             // التحقق من صحة الملف أولاً
             $request->validate([
@@ -2512,7 +2656,7 @@ class SponsorshipController extends Controller
 
             // إذا كانت هناك أخطاء في التحقق، إرجاعها للمستخدم
             if (!empty($validationErrors)) {
-                return back()->with('error', implode('<br>', $validationErrors));
+                return response()->json(['success' => false, 'message' => implode('; ', $validationErrors)], 422);
             }
 
             Log::info('🎯 بدء عملية فحص/استيراد الكفالات من Excel', [
@@ -2531,6 +2675,9 @@ class SponsorshipController extends Controller
 
             // إزالة صف الرؤوس والبحث عن الأعمدة حسب الاسم
             $headers = array_shift($rows);
+            if ($progress) {
+                $progress(0, count($rows), 0, 0);
+            }
 
             // إنشاء map للأعمدة بناءً على الأسماء (normalize لمطابقة أفضل)
             $columnMap = [];
@@ -2571,6 +2718,7 @@ class SponsorshipController extends Controller
             $personsToCreate = []; // قائمة الأشخاص الذين يحتاجون للإنشاء
             $incompleteBankData = []; // 🆕 قائمة الصفوف التي بها بيانات بنك ناقصة
             $existingActiveAccounts = []; // 🆕 قائمة الحسابات البنكية النشطة التي ستتأثر (سيتم تحويلها إلى 0)
+            $importedNames = [];
 
             foreach ($rows as $index => $row) {
                 $rowNumber = $index + 2;
@@ -2599,6 +2747,11 @@ class SponsorshipController extends Controller
                 $bankName = ($bankNameIndex !== null) ? trim($row[$bankNameIndex] ?? '') : '';
                 $phoneNumber = ($phoneNumberIndex !== null) ? trim($row[$phoneNumberIndex] ?? '') : '';
                 $altPhoneNumber = ($altPhoneNumberIndex !== null) ? trim($row[$altPhoneNumberIndex] ?? '') : '';
+
+                if ($request->boolean('update_sponsored_name') && $sponsoredIdentity !== '' && $sponsoredName !== '') {
+                    $nameKey = ctype_digit($sponsoredIdentity) ? (ltrim($sponsoredIdentity, '0') ?: '0') : $sponsoredIdentity;
+                    $importedNames[$nameKey] = ['identity' => $sponsoredIdentity, 'name' => $sponsoredName, 'row' => $rowNumber];
+                }
 
                 // Log first 3 rows
                 if ($index < 3) {
@@ -3434,7 +3587,9 @@ class SponsorshipController extends Controller
 
                         // حفظ التغييرات فقط إذا كان هناك تغيير فعلي
                         if ($phoneChanged) {
-                            $guardian->save();
+                            if (!$request->boolean('check_only')) {
+                                $guardian->save();
+                            }
                             Log::info('📞 تحديث أرقام الهاتف للمعيل:', [
                                 'guardian_identity' => $identity,
                                 'guardian_name' => $personData['name'],
@@ -3551,7 +3706,8 @@ class SponsorshipController extends Controller
             }
 
             // إذا كان الطلب للفحص فقط، إرجاع النتائج مع قائمة الأشخاص المفقودين والمعيلين من السجل المدني
-            if ($request->has('check_only')) {
+            if ($request->boolean('check_only')) {
+                $namePreview = $this->importedNameChanges($importedNames, false, $userId);
                 // 🆕 فصل الأشخاص الذين لم يُعثر عليهم في السجل المدني (سيستخدم NameSegmentation)
                 $guardiansFromCivilRegistry = [];
                 $guardiansFromSegmentation = [];
@@ -3604,8 +3760,10 @@ class SponsorshipController extends Controller
                 return response()->json([
                     'success' => true,
                     'message' => 'تم فحص الملف بنجاح',
+                    'import_id' => (string) Str::uuid(),
                     'validation' => [
                         'total_rows' => count($rows),
+                        'name_changes' => $namePreview['changes'],
                         'existing_persons' => $existingPersons, // 🆕 الأشخاص الموجودون مسبقاً في قاعدة البيانات
                         'missing_persons' => $missingPersons, // قائمة الأشخاص غير الموجودين نهائياً
                         'guardians_to_create' => $guardiansFromCivilRegistry, // 🆕 المعيلين من السجل المدني
@@ -3646,7 +3804,7 @@ class SponsorshipController extends Controller
             if (!empty($guardiansToCreate)) {
                 foreach ($guardiansToCreate as $guardianIdentity => $guardianData) {
                     try {
-                        $createdGuardian = $this->createGuardianFromCivilRegistry($guardianData);
+                        $createdGuardian = $this->createGuardianFromCivilRegistry($guardianData, $userId);
                         if ($createdGuardian) {
                             $createdGuardians[$guardianIdentity] = $createdGuardian;
                             Log::info('✅ تم إنشاء المعيل من السجل المدني', [
@@ -3669,7 +3827,7 @@ class SponsorshipController extends Controller
             if (!empty($deceasedToCreate)) {
                 foreach ($deceasedToCreate as $deceasedIdentity => $deceasedData) {
                     try {
-                        $createdDeceasedRecord = $this->createDeceasedFromCivilRegistry($deceasedData);
+                        $createdDeceasedRecord = $this->createDeceasedFromCivilRegistry($deceasedData, $userId);
                         if ($createdDeceasedRecord) {
                             $createdDeceased[$deceasedIdentity] = $createdDeceasedRecord;
                             Log::info('✅ تم إنشاء المتوفي من السجل المدني', [
@@ -3779,7 +3937,7 @@ class SponsorshipController extends Controller
 
                 $errorMessage .= "</ul></div>";
 
-                return back()->with('error', $errorMessage);
+                return response()->json(['success' => false, 'message' => strip_tags($errorMessage)], 422);
             }
 
             // الخطوة 2: بدء عملية الاستيراد الفعلية
@@ -4349,7 +4507,7 @@ class SponsorshipController extends Controller
                     $sponsorship->sponsorship_status_id = $request->sponsorship_status_id ?: 4;
                     // ✅ حفظ نوع الشخص بالإنجليزية (تحويل من العربية)
                     $sponsorship->person_type = $this->convertPersonTypeToEnglish($personType);
-                    $sponsorship->created_by = auth()->id();
+                    $sponsorship->created_by = $userId;
                     $sponsorship->save();
 
                     // 🆕 تسجيل معلومات الكفالة للمتوفين
@@ -4534,7 +4692,7 @@ class SponsorshipController extends Controller
                     // ✅ تحديث جدول reserved_codes لتمييز الأرقام المستخدمة
                     // 🎯 displayFileNumber: الرقم الذي تم توليده وحفظه في internal_file_number
                     if ($displayFileNumber && function_exists('markCodeAsUsed')) {
-                        markCodeAsUsed($displayFileNumber, auth()->id(), 'استيراد كفالة من Excel - صف ' . $rowNumber);
+                        markCodeAsUsed($displayFileNumber, $userId, 'استيراد كفالة من Excel - صف ' . $rowNumber);
                     }
 
                     $successCount++;
@@ -4565,8 +4723,15 @@ class SponsorshipController extends Controller
                         'error' => $e->getMessage(),
                         'trace' => $e->getTraceAsString()
                     ]);
+                } finally {
+                    if ($progress && (($index + 1) % 10 === 0 || $index + 1 === count($rows))) {
+                        $progress($index + 1, count($rows), $successCount, $errorCount);
+                    }
                 }
             }
+            $nameResult = $this->importedNameChanges($importedNames, true, $userId);
+            $errors = array_merge($errors, $nameResult['name_errors']);
+            $errorCount += count($nameResult['name_errors']);
 
             // إعداد النتيجة
             $result = [
@@ -4577,6 +4742,9 @@ class SponsorshipController extends Controller
                     'success' => $successCount,
                     'errors' => $errorCount,
                     'skipped' => $skippedCount, // 🆕 عدد السجلات المتخطية (مكررة)
+                    'names_updated' => $nameResult['names_updated'],
+                    'names_skipped' => $nameResult['names_skipped'],
+                    'name_errors' => count($nameResult['name_errors']),
                     'bank_accounts_added_for_skipped' => $bankAccountsAddedForSkipped, // 🆕 حسابات بنكية مضافة للكفالات المكررة
                     'status_updated' => $statusUpdatedCount, // 🆕 عدد الكفالات التي تم تحديث حالتها
                     'linked' => $linkedCount, // 🆕 عدد السجلات المرتبطة
@@ -4943,7 +5111,7 @@ class SponsorshipController extends Controller
      * @param array $guardianData بيانات المعيل (من السجل المدني أو من Excel مع تقسيم الاسم)
      * @return \App\Models\Data|null سجل المعيل المُنشأ أو null في حالة الفشل
      */
-    private function createGuardianFromCivilRegistry(array $guardianData)
+    private function createGuardianFromCivilRegistry(array $guardianData, int $userId)
     {
         // التحقق من توفر البيانات (إما من السجل المدني أو من تقسيم الاسم)
         $hasCivilData = !empty($guardianData['civil_registry']);
@@ -5045,7 +5213,7 @@ class SponsorshipController extends Controller
 
             // تحديث جدول reserved_codes لتمييز الرقم كمستخدم
             if (function_exists('markCodeAsUsed')) {
-                markCodeAsUsed($fileIdNumber, auth()->id(), 'guardian_created_from_civil_registry');
+                markCodeAsUsed($fileIdNumber, $userId, 'guardian_created_from_civil_registry');
             }
 
             Log::info('✅ تم إنشاء المعيل بنجاح', [
@@ -5213,7 +5381,7 @@ class SponsorshipController extends Controller
      * @param array $deceasedData بيانات المتوفي (من السجل المدني أو من Excel مع تقسيم الاسم)
      * @return \App\Models\DeadPepole|null سجل المتوفي المُنشأ أو null في حالة الفشل
      */
-    private function createDeceasedFromCivilRegistry(array $deceasedData)
+    private function createDeceasedFromCivilRegistry(array $deceasedData, int $userId)
     {
         // التحقق من توفر البيانات (إما من السجل المدني أو من تقسيم الاسم أو من اسم Excel)
         $hasCivilData = !empty($deceasedData['civil_registry']);
@@ -5349,7 +5517,7 @@ class SponsorshipController extends Controller
 
             // تحديث جدول reserved_codes لتمييز الرقم كمستخدم
             if (function_exists('markCodeAsUsed')) {
-                markCodeAsUsed($fileIdNumber, auth()->id(), $deceasedType . '_created_from_civil_registry');
+                markCodeAsUsed($fileIdNumber, $userId, $deceasedType . '_created_from_civil_registry');
             }
 
             Log::info('✅ تم إنشاء المتوفي بنجاح', [
