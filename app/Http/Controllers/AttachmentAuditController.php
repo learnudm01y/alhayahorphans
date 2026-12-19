@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Data;
 use App\Models\Sponsorship;
 use App\Services\AttachmentAuditService;
+use App\Services\AttachmentTrashService;
 use App\Services\GuardianDuplicateMergeService;
 use App\Services\GuardianFileService;
 use App\Support\DeceasedExportStyles;
@@ -34,9 +35,12 @@ class AttachmentAuditController extends Controller
     /**
      * الصفحة الرئيسية
      */
-    public function index()
+    public function index(AttachmentTrashService $trashService)
     {
-        return view('admin.dashboard.attachment-audit.index');
+        return view('admin.dashboard.attachment-audit.index', [
+            'faceDeletionEnabled' => $trashService->deletionEnabled(),
+            'faceTrashRetentionDays' => max(1, (int) config('face_matching.trash_retention_days', 30)),
+        ]);
     }
 
     /**

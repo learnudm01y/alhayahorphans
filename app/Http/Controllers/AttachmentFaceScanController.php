@@ -18,7 +18,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class AttachmentFaceScanController extends Controller
 {
-    public function store(Request $request, FaceScanService $scans): JsonResponse
+    public function store(Request $request, FaceScanService $scans, AttachmentTrashService $trash): JsonResponse
     {
         if (!Schema::hasTable('attachment_face_scans')) {
             return response()->json(['success' => false, 'message' => 'هجرة فحص الوجوه غير مشغلة بعد.'], 503);
@@ -33,9 +33,14 @@ class AttachmentFaceScanController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
+        $retentionDays = max(1, (int) config('face_matching.trash_retention_days', 30));
+        $message = $trash->deletionEnabled()
+            ? 'بدأ الفحص. المطابقات المؤكدة تُنقل تلقائياً إلى السلة وقابلة للاسترجاع ' . $retentionDays . ' يوماً.'
+            : 'بدأ الفحص التجريبي. لن يُحذف أي مرفق.';
+
         return response()->json([
             'success' => true,
-            'message' => 'بدأ الفحص التجريبي. لن يُحذف أي مرفق.',
+            'message' => $message,
             'data' => $this->scanData($scan),
         ], 202);
     }

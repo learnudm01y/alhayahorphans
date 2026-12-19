@@ -4,9 +4,17 @@
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
                 <div>
                     <h5 class="fw-bold text-primary mb-1"><i class="fas fa-user-check me-2"></i>فحص تطابق الوجوه</h5>
-                    <p class="text-muted mb-0">للصور من النوع نفسه وللشخص نفسه فقط. هذه النسخة للفحص والمعايرة، ولا تنفذ أي حذف.</p>
+                    @if ($faceDeletionEnabled)
+                        <p class="text-muted mb-0">للصور من النوع نفسه وللشخص نفسه فقط. المطابقات المؤكدة تُنقل تلقائياً إلى سلة فحص الوجوه وقابلة للاسترجاع {{ $faceTrashRetentionDays }} يوماً؛ الصور على تخزين خارجي لا تُمس.</p>
+                    @else
+                        <p class="text-muted mb-0">للصور من النوع نفسه وللشخص نفسه فقط. وضع الفحص والمعايرة: تُسجَّل النتائج دون نقل أو حذف (الحذف معطّل: <code>FACE_MATCH_DELETION_ENABLED</code> أو جدول السلة غير متوفر).</p>
+                    @endif
                 </div>
-                <span class="badge bg-light-primary text-primary">Dry run</span>
+                @if ($faceDeletionEnabled)
+                    <span class="badge bg-light-warning text-warning">حذف تلقائي إلى السلة</span>
+                @else
+                    <span class="badge bg-light-primary text-primary">Dry run</span>
+                @endif
             </div>
 
             <div class="alert alert-info py-2">
@@ -249,8 +257,8 @@ $(document).ready(function() {
         Swal.fire({
             title: 'تأكيد تطابق الوجهين؟',
             text: newest
-                ? 'ستُنقل الصورة الأحدث إلى سلة المحذوفات وتبقى الأقدم. الاسترجاع متاح 30 يوماً، ولن يُحذف أي ملف نهائياً الآن.'
-                : 'ستُنقل الصورة الأقدم إلى سلة المحذوفات وتبقى الأحدث. الاسترجاع متاح 30 يوماً، ولن يُحذف أي ملف نهائياً الآن.',
+                ? 'ستُنقل الصورة الأحدث إلى سلة المحذوفات وتبقى الأقدم. الاسترجاع متاح {{ $faceTrashRetentionDays }} يوماً، ولن يُحذف أي ملف نهائياً الآن.'
+                : 'ستُنقل الصورة الأقدم إلى سلة المحذوفات وتبقى الأحدث. الاسترجاع متاح {{ $faceTrashRetentionDays }} يوماً، ولن يُحذف أي ملف نهائياً الآن.',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: newest ? 'نعم، انقل الأحدث' : 'نعم، انقل الأقدم',
