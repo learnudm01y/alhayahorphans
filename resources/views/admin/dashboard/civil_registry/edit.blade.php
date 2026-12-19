@@ -61,6 +61,7 @@
                             <div class="col-md-4">
                                 <label class="form-label"> دولة الميلاد</label>
                                 <select name="CI_BIRTH_CD" class="form-control">
+                                    <option value="" @if(empty($person->CI_BIRTH_CD)) selected @endif>غير محدد</option>
                                     @foreach($CI_BIRTH_CD as $CI_BIRTH_CD_1)
                                         <option value="{{ $CI_BIRTH_CD_1->id }}"
                                             @if($person->CI_BIRTH_CD == $CI_BIRTH_CD_1->id) selected @endif>
@@ -72,6 +73,7 @@
                             <div class="col-md-4">
                                 <label class="form-label"> منطقة الميلاد</label>
                                 <select name="CI_BIRTH_TB_CD" class="form-control">
+                                    <option value="" @if(empty($person->CI_BIRTH_TB_CD)) selected @endif>غير محدد</option>
                                     @foreach($CI_BIRTH_TB_CD as $CI_BIRTH_TB_CD_1)
                                         <option value="{{ $CI_BIRTH_TB_CD_1->id }}"
                                             @if($person->CI_BIRTH_TB_CD == $CI_BIRTH_TB_CD_1->id) selected @endif>
@@ -110,6 +112,7 @@
                             <div class="col-md-4">
                                 <label class="form-label">المدينة</label>
                                 <select name="CITY" class="form-control">
+                                    <option value="" @if(empty($person->CITY)) selected @endif>غير محدد</option>
                                     @foreach($city as $city_1)
                                         <option value="{{ $city_1->id }}"
                                             @if($person->CITY == $city_1->id) selected @endif>

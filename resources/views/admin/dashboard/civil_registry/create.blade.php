@@ -51,7 +51,7 @@
                                     </div>
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">اسم الأم</label>
-                                        <input type="text" name="MOTHER_NAME1" class="form-control" required>
+                                        <input type="text" name="MOTHER_NAME1" class="form-control" value="">
                                     </div>
                                 </div>
                             </div>
@@ -62,7 +62,8 @@
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label">دولة الميلاد</label>
-                                <select name="CI_BIRTH_CD" class="form-control" required>
+                                <select name="CI_BIRTH_CD" class="form-control">
+                                    <option value="" selected>غير محدد</option>
                                     @foreach($CI_BIRTH_CD as $birth)
                                         <option value="{{ $birth->id }}">{{ $birth->ci_birth_cd }}</option>
                                     @endforeach
@@ -70,7 +71,8 @@
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label">منطقة الميلاد</label>
-                                <select name="CI_BIRTH_TB_CD" class="form-control" required>
+                                <select name="CI_BIRTH_TB_CD" class="form-control">
+                                    <option value="" selected>غير محدد</option>
                                     @foreach($CI_BIRTH_TB_CD as $birth_tb)
                                         <option value="{{ $birth_tb->id }}">{{ $birth_tb->CI_BIRTH_TB_CD }}</option>
                                     @endforeach
@@ -100,7 +102,8 @@
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label">المدينة</label>
-                                <select name="CITY" class="form-control" required>
+                                <select name="CITY" class="form-control">
+                                    <option value="" selected>غير محدد</option>
                                     @foreach($city as $c)
                                         <option value="{{ $c->id }}">{{ $c->city }}</option>
                                     @endforeach

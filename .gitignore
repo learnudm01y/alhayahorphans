@@ -134,3 +134,4 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/document-enhancement-browser.mjs
 /scripts/__pycache__/
 !/tests/Feature/GuardianToCivilRegistryTest.php
+!/tests/Feature/CivilRegistryFreeFieldsTest.php
