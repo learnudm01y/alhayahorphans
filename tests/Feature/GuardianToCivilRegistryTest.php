@@ -77,6 +77,15 @@ class GuardianToCivilRegistryTest extends TestCase
             $table->string('data_marital_status')->nullable();
             $table->timestamps();
         });
+        Schema::create('ci_personal_cd', function (Blueprint $table): void {
+            $table->id();
+            $table->string('CI_PERSONAL_CD')->nullable();
+            $table->timestamps();
+        });
+        // التسمات كما هي في الإنتاج: الترقيم يختلف عن قائمة نموذج السجل المدني
+        foreach ([0 => 'غير معرف', 1 => 'أرمل', 2 => 'متزوج', 3 => 'مطلق', 4 => 'اعزب', 5 => 'متروك/مهجور', 6 => 'متعدد الزوجات'] as $id => $label) {
+            DB::table('ci_personal_cd')->insert(['id' => $id, 'CI_PERSONAL_CD' => $label]);
+        }
         $this->createPermissionSchema();
         Schema::connection('civilregistry')->create('persons', function (Blueprint $table): void {
             $table->id('ID');
@@ -266,13 +275,60 @@ class GuardianToCivilRegistryTest extends TestCase
 
         foreach ($targets as $target) {
             $this->assertStringNotContainsString('CITY=', $target);
-            $this->assertStringNotContainsString('CI_PERSONAL_CD=', $target);
             $this->assertStringNotContainsString('CI_DEAD_DT=', $target);
             $this->assertStringNotContainsString('CI_BIRTH_CD=', $target);
+            $this->assertStringNotContainsString('CI_BIRTH_TB_CD=', $target);
             $this->assertStringNotContainsString('MOTHER_NAME', $target);
+            $this->assertStringNotContainsString('STREET=', $target);
+            $this->assertStringNotContainsString('HOUSE_NO=', $target);
         }
 
         $this->assertStringContainsString('/edit', $targets[1]);
+    }
+
+    public function test_the_guardian_status_crosses_as_a_registry_code_not_the_app_id(): void
+    {
+        $recordId = $this->guardian(['data_marital_status' => '1']);
+
+        $target = $this->get(route('admin.records-management.guardian-to-civil-registry', $recordId))
+            ->headers
+            ->get('Location');
+
+        $this->assertStringContainsString('CI_PERSONAL_CD=4', $target);
+    }
+
+    public function test_a_status_the_registry_form_has_no_option_for_stays_blank(): void
+    {
+        foreach (['0', '5', '6', null] as $status) {
+            $recordId = $this->guardian(['data_marital_status' => $status]);
+
+            $target = $this->get(route('admin.records-management.guardian-to-civil-registry', $recordId))
+                ->headers
+                ->get('Location');
+
+            $this->assertStringNotContainsString('CI_PERSONAL_CD=', $target, 'status '.var_export($status, true));
+        }
+    }
+
+    public function test_the_create_form_selects_the_carried_social_status(): void
+    {
+        $this->get('/admin/civil-registry/create?CI_PERSONAL_CD=4')
+            ->assertOk()
+            ->assertSee('<option value="4" selected>أرمل</option>', false);
+    }
+
+    public function test_the_edit_form_prefers_the_carried_status_over_the_recorded_one(): void
+    {
+        $rowId = $this->registryRow(['CI_PERSONAL_CD' => 1]);
+
+        $this->get('/admin/civil-registry/'.$rowId.'/edit?CI_PERSONAL_CD=4')
+            ->assertOk()
+            ->assertSee('<option value="4"', false);
+
+        $html = $this->get('/admin/civil-registry/'.$rowId.'/edit?CI_PERSONAL_CD=4')->getContent();
+        // مفصولتان بالاسم: خيار الجنس يحمل القيمة 1 أيضًا
+        $this->assertMatchesRegularExpression('/<option value="4"[^>]*selected[^>]*>\s*أرمل/u', $html);
+        $this->assertDoesNotMatchRegularExpression('/<option value="1"[^>]*selected[^>]*>\s*أعزب/u', $html);
     }
 
     public function test_the_button_needs_a_numeric_guardian_identity(): void

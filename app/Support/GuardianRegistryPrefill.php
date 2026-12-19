@@ -16,7 +16,35 @@ class GuardianRegistryPrefill
         'CI_FAMILY_ARB',
         'CI_BIRTH_DT',
         'CI_SEX_CD',
+        'CI_PERSONAL_CD',
     ];
+
+    /**
+     * الحالة الاجتماعية تُنقل بالتسمية لا بالرقم: ترقيم جدول التطبيق يخالف ترقيم النموذج
+     * (1 أرمل هناك مقابل 1 أعزب هنا)، ولا مقابل لغير معرف ومتروك ومتعدد الزوجات.
+     */
+    private const MARITAL_CODES = [
+        'ارمل' => 4,
+        'متزوج' => 2,
+        'مطلق' => 3,
+        'اعزب' => 1,
+    ];
+
+    public static function maritalCode($label): ?int
+    {
+        $normalized = self::normalizeArabic($label);
+
+        return self::MARITAL_CODES[$normalized] ?? null;
+    }
+
+    private static function normalizeArabic($value): string
+    {
+        $value = (string) preg_replace('/[\x{064B}-\x{0652}\x{0640}]/u', '', (string) $value);
+        $value = strtr($value, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ة' => 'ه', 'ى' => 'ي', 'ء' => '']);
+        $value = (string) preg_replace('/\s+/u', '', $value);
+
+        return mb_strtolower(trim($value));
+    }
 
     /** @return array<string, string> قيم نصّية فقط، بلا مفاتيح فارغة */
     public static function fromRequest(): array

@@ -1415,6 +1415,10 @@ class RecordsManagementEditController extends Controller
         }
 
         // الحقل الفارغ يبقى فارغاً: لا يخترع النموذج اسماً نيابة عن المشرف
+        $maritalCode = \App\Support\GuardianRegistryPrefill::maritalCode(
+            optional($data->maritalStatus)->CI_PERSONAL_CD
+        );
+
         $prefill = array_filter([
             'CI_FIRST_ARB' => trim((string) $data->data_first_name),
             'CI_FATHER_ARB' => trim((string) $data->data_father_name),
@@ -1422,6 +1426,7 @@ class RecordsManagementEditController extends Controller
             'CI_FAMILY_ARB' => trim((string) $data->data_family_name),
             'CI_BIRTH_DT' => $this->normalizeCivilDate($data->data_birth_date),
             'CI_SEX_CD' => in_array((int) $data->data_gender, [1, 2], true) ? (string) (int) $data->data_gender : null,
+            'CI_PERSONAL_CD' => $maritalCode !== null ? (string) $maritalCode : null,
         ], static function ($value): bool {
             return $value !== null && $value !== '';
         });

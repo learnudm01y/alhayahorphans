@@ -93,7 +93,7 @@
                                 <select name="CI_PERSONAL_CD" class="form-control">
                                     @foreach($socialStatuses as $status)
                                         <option value="{{ $status->id }}"
-                                            @if($person->CI_PERSONAL_CD == $status->id) selected @endif>
+                                            @if((int) ($prefill['CI_PERSONAL_CD'] ?? $person->CI_PERSONAL_CD) == $status->id) selected @endif>
                                             {{ $status->CI_PERSONAL_CD ?? $status->id }}
                                         </option>
                                     @endforeach

@@ -87,7 +87,7 @@
                                 <label class="form-label">الحالة الاجتماعية</label>
                                 <select name="CI_PERSONAL_CD" class="form-control" required>
                                     @foreach($socialStatuses as $status)
-                                        <option value="{{ $status->id }}">{{ $status->CI_PERSONAL_CD }}</option>
+                                        <option value="{{ $status->id }}"{{ ($prefill['CI_PERSONAL_CD'] ?? '') === (string) $status->id ? ' selected' : '' }}>{{ $status->CI_PERSONAL_CD }}</option>
                                     @endforeach
                                 </select>
                             </div>
