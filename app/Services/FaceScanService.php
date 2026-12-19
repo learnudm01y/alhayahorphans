@@ -9,6 +9,7 @@ use App\Models\AttachmentFaceResult;
 use App\Models\AttachmentFaceScan;
 use App\Models\AttachmentFaceScanEvent;
 use App\Models\AttachmentFaceScanGroup;
+use App\Support\FaceMatchingSettings;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,9 +39,9 @@ class FaceScanService
                 'status' => 'queued',
                 'person_identity_number' => $person !== '' ? $person : null,
                 'model_version' => config('face_matching.model_version'),
-                'auto_threshold' => config('face_matching.auto_threshold'),
-                'review_threshold' => config('face_matching.review_threshold'),
-                'expires_at' => now()->addDays(max(1, (int) config('face_matching.result_ttl_days', 7))),
+                'auto_threshold' => FaceMatchingSettings::autoThreshold(),
+                'review_threshold' => FaceMatchingSettings::reviewThreshold(),
+                'expires_at' => now()->addDays(FaceMatchingSettings::resultTtlDays()),
             ]);
             $this->event($scan, 'started', $userId);
         } finally {
@@ -230,7 +231,7 @@ class FaceScanService
     private function processGroup(AttachmentFaceScan $scan, AttachmentFaceScanGroup $group): void
     {
         $group->increment('attempts');
-        $limit = max(1, min(20, (int) config('face_matching.images_per_run', 5)));
+        $limit = FaceMatchingSettings::imagesPerRun();
         $attachments = $this->groupAttachments($group)
             ->where('attachments.id', '>', $group->last_attachment_id)
             ->orderBy('attachments.id')

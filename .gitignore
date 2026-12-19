@@ -114,6 +114,7 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/DriveFolderLockTest.php
 !/tests/Feature/ExcelFamilyMemberUpdateTest.php
 !/tests/Feature/FaceReviewActionTest.php
+!/tests/Feature/FaceScanSettingsTest.php
 !/tests/Feature/FaceScanTest.php
 !/tests/Feature/FaceScanWordingTest.php
 !/tests/Feature/FaceTrashTest.php

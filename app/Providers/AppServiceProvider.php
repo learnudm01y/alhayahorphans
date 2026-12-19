@@ -18,6 +18,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->scoped(\App\Support\FaceMatchingSettings::class);
+
         // Register file management services with error handling
         $this->app->singleton(FileOrganizationService::class, function ($app) {
             return new FileOrganizationService();

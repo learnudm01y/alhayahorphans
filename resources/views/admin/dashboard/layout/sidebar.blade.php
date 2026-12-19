@@ -73,6 +73,7 @@
             'OpenSpeedTest',
             'عرض قسم التشخيص',
             'أخطاء البوابة',
+            'إدارة إعدادات فحص الوجوه',
         ];
 
         $smsSectionPermissions = [
@@ -814,6 +815,16 @@
                     </a>
                 </div>
                 @endcanany
+                @can('إدارة إعدادات فحص الوجوه')
+                <div class="menu-item">
+                    <a class="menu-link" href="{{ route('admin.face-scan-settings.index') }}">
+                        <span class="menu-bullet">
+                            <i class="fas fa-user-check"></i>
+                        </span>
+                        <span class="menu-title"> إعدادات فحص الوجوه </span>
+                    </a>
+                </div>
+                @endcan
                 <!--begin:Backup-->
                 <div class="menu-item">
                     <a class="menu-link" href="{{ route('admin.backup.index') }}">

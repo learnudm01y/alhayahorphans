@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Services\FaceScanService;
+use App\Support\FaceMatchingSettings;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -27,6 +28,7 @@ class ProcessAttachmentFaceScanJob implements ShouldQueue
 
     public function handle(FaceScanService $scans): void
     {
+        FaceMatchingSettings::flush();
         $scans->run($this->scanId);
     }
 

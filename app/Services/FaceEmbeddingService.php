@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Attachment;
 use App\Models\AttachmentFaceEmbedding;
+use App\Support\FaceMatchingSettings;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
@@ -34,7 +35,7 @@ class FaceEmbeddingService
         }
 
         try {
-            $settings = config('face_matching.process');
+            $settings = FaceMatchingSettings::process();
             $process = new Process([
                 (string) config('face_matching.node_binary', 'node'),
                 base_path('scripts/face-embed.js'),

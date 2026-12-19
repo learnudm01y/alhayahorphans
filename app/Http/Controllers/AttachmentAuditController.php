@@ -39,7 +39,7 @@ class AttachmentAuditController extends Controller
     {
         return view('admin.dashboard.attachment-audit.index', [
             'faceDeletionEnabled' => $trashService->deletionEnabled(),
-            'faceTrashRetentionDays' => max(1, (int) config('face_matching.trash_retention_days', 30)),
+            'faceTrashRetentionDays' => \App\Support\FaceMatchingSettings::trashRetentionDays(),
         ]);
     }
 

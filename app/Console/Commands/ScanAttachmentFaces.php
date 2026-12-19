@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Attachment;
 use App\Services\FaceEmbeddingService;
 use App\Services\FaceMatchingService;
+use App\Support\FaceMatchingSettings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -56,7 +57,7 @@ class ScanAttachmentFaces extends Command
         ], 0);
         $processing = array_fill_keys(['ready_new', 'ready_cached', 'skipped_new', 'skipped_cached', 'failed'], 0);
         $duplicateGroups = [];
-        $sampleSize = max(1, (int) config('face_matching.calibration_sample_size', 100));
+        $sampleSize = FaceMatchingSettings::calibrationSampleSize();
         $perClass = max(1, intdiv($sampleSize, 3));
         $calibration = ['auto' => [], 'review' => [], 'different' => []];
         $seen = ['auto' => 0, 'review' => 0, 'different' => 0];
@@ -144,8 +145,8 @@ class ScanAttachmentFaces extends Command
             'deletion_performed' => false,
             'model_version' => config('face_matching.model_version'),
             'thresholds' => [
-                'auto' => config('face_matching.auto_threshold'),
-                'review' => config('face_matching.review_threshold'),
+                'auto' => FaceMatchingSettings::autoThreshold(),
+                'review' => FaceMatchingSettings::reviewThreshold(),
             ],
             'similarity_note' => 'display_similarity قيمة مشتقة من المسافة للعرض فقط وليست احتمالاً للتطابق.',
             'stats' => array_merge($stats, $processing),

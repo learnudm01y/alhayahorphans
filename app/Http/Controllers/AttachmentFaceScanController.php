@@ -33,7 +33,7 @@ class AttachmentFaceScanController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        $retentionDays = max(1, (int) config('face_matching.trash_retention_days', 30));
+        $retentionDays = \App\Support\FaceMatchingSettings::trashRetentionDays();
         $message = $trash->deletionEnabled()
             ? 'بدأ الفحص. المطابقات المؤكدة تُنقل تلقائياً إلى السلة وقابلة للاسترجاع ' . $retentionDays . ' يوماً.'
             : 'بدأ الفحص التجريبي. لن يُحذف أي مرفق.';

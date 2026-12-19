@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Attachment;
 use App\Models\AttachmentTrash;
+use App\Support\FaceMatchingSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -16,7 +17,7 @@ class AttachmentTrashService
 
     public function deletionEnabled(): bool
     {
-        return (bool) config('face_matching.deletion_enabled', false)
+        return FaceMatchingSettings::deletionEnabled()
             && Schema::hasTable('attachment_trash');
     }
 
@@ -71,7 +72,7 @@ class AttachmentTrashService
                     'reason' => mb_substr($reason, 0, 64),
                     'status' => 'trashed',
                     'trashed_at' => now(),
-                    'restore_deadline_at' => now()->addDays(max(1, (int) config('face_matching.trash_retention_days', 30))),
+                    'restore_deadline_at' => now()->addDays(FaceMatchingSettings::trashRetentionDays()),
                 ]);
 
                 Attachment::whereKey($attachment->id)->delete();

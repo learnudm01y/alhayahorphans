@@ -2,14 +2,16 @@
 
 namespace App\Services;
 
+use App\Support\FaceMatchingSettings;
+
 class FaceMatchingService
 {
     public function __construct(
         private ?float $autoThreshold = null,
         private ?float $reviewThreshold = null,
     ) {
-        $this->autoThreshold ??= (float) config('face_matching.auto_threshold', 0.44);
-        $this->reviewThreshold ??= (float) config('face_matching.review_threshold', 0.55);
+        $this->autoThreshold ??= FaceMatchingSettings::autoThreshold();
+        $this->reviewThreshold ??= FaceMatchingSettings::reviewThreshold();
     }
 
     public function analyze(iterable $attachments): array

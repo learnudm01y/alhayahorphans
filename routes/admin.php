@@ -52,6 +52,7 @@ use App\Http\Controllers\Admin\DeathsController;
 use App\Http\Controllers\Admin\SmsController;
 use App\Http\Controllers\Admin\SmsGroupController;
 use App\Http\Controllers\Admin\SmsSettingsController;
+use App\Http\Controllers\Admin\FaceScanSettingsController;
 use App\Http\Controllers\Admin\SmsTemplateController;
 use App\Http\Controllers\Admin\WhatsAppApplicationsController;
 use App\Http\Controllers\Admin\WhatsAppKnowledgeController;
@@ -796,6 +797,20 @@ Route::get('sponsors/{sponsor}/field-settings-check', [App\Http\Controllers\Admi
 
 // Test Documents Display
 Route::get('/test-documents-direct', function() { return view('test-documents-direct'); });
+
+/* ============================================================
+ * إعدادات فحص تطابق الوجوه (أدوات النظام)
+ * المسار: /admin/system-tools/face-scan-settings — أسماء المسارات: admin.face-scan-settings.*
+ * ============================================================ */
+Route::group(['prefix' => 'admin/system-tools/face-scan-settings', 'as' => 'admin.face-scan-settings.'], function () {
+    Route::get('/', [FaceScanSettingsController::class, 'index'])
+        ->middleware('permission:إدارة إعدادات فحص الوجوه')
+        ->name('index');
+
+    Route::post('/', [FaceScanSettingsController::class, 'update'])
+        ->middleware('permission:إدارة إعدادات فحص الوجوه')
+        ->name('update');
+});
 
 /* ============================================================
  * الرسائل النصية (NSMS REST v2)
