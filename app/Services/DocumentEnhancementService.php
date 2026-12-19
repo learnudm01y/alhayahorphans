@@ -17,6 +17,8 @@ use Illuminate\Support\Str;
 class DocumentEnhancementService
 {
     private const SUPPORTED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'tif', 'tiff'];
+    private const ENHANCEMENT_PROFILES = ['conservative', 'scanner'];
+    private const QUAD_OPTIONS = ['off', 'auto'];
 
     public function enqueue(array $attachmentIds, array $driveUploads = []): void
     {
@@ -169,6 +171,8 @@ class DocumentEnhancementService
                 '--input', $source, '--output', $output,
                 '--tesseract', (string) config('document_enhancement.tesseract_binary'),
                 '--max-side', '3200', '--max-pixels', '24000000', '--osd-timeout', '15',
+                '--profile', $this->profile(),
+                '--quad', $this->quad(),
             ]);
             $metadata = json_decode($result->output(), true);
             if (!$result->successful() || !is_array($metadata)
@@ -250,6 +254,22 @@ class DocumentEnhancementService
                 'document_enhancement_metadata' => json_encode(['reason' => 'processing-failed']),
             ]);
         }
+    }
+
+    /**
+     * Which python enhancement profile to run. A value outside the list keeps the historical
+     * "conservative" behaviour, so a stray .env entry cannot change how documents are rendered.
+     */
+    private function profile(): string
+    {
+        $profile = (string) config('document_enhancement.profile');
+        return in_array($profile, self::ENHANCEMENT_PROFILES, true) ? $profile : 'conservative';
+    }
+
+    private function quad(): string
+    {
+        $quad = (string) config('document_enhancement.quad');
+        return in_array($quad, self::QUAD_OPTIONS, true) ? $quad : 'off';
     }
 
     private function finishUnchanged(int $attachmentId, string $sourcePath, array $metadata): void

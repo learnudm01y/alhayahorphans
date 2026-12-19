@@ -23,6 +23,24 @@ else:
 
 MAX_JPEG_BYTES = 250 * 1024
 FORMATS = {"JPEG", "PNG", "WEBP", "TIFF", "BMP"}
+PROFILES = {"conservative", "scanner"}
+DWARPOPT = {"off", "auto"}
+QUADOPT = {"off", "auto"}
+SHEET_EDGE_PAPER = 0.35
+
+# The optional stages live beside this script; sys.path[0] is only the script directory
+# when it runs as a program, so add it for callers that import this file by path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import document_enhance_scanner as scanner
+except ImportError:
+    scanner = None
+try:
+    import document_enhance_quadnet as quadnet
+except ImportError:
+    quadnet = None
+finally:
+    del sys.path[0]
 
 
 class DocumentError(Exception):
@@ -167,6 +185,29 @@ def paper_like(rgb, minimum=0.76):
             and float(np.percentile(gray, 70)) > max(105.0, bright * 0.62))
 
 
+def warm_paper_gains(rgb):
+    """Channel gains that neutralise a paper colour cast, or None.
+
+    A dim capture under tungsten light carries an orange cast so strong that no
+    pixel passes the neutral saturation test, which makes every paper gate downstream
+    reject the page. The cast itself is measurable: the bright cluster of the frame is
+    the paper, so equalising its channels recovers a page the other stages can read.
+    """
+    small = smaller(rgb, 800)
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
+    mask = gray >= max(np.percentile(gray, 70), 105)
+    if float(mask.mean()) < 0.20:
+        return None
+    medians = np.median(small[mask], axis=0).astype(np.float32)
+    # Only dim paper is worth neutralising: a bright cluster that is already near
+    # exposure carries its own colour, which belongs to the subject (a blue card,
+    # a printed sleeve) and must survive untouched.
+    if not 10 <= float(np.ptp(medians)) <= 95 or not 105 <= float(medians.mean()) <= 175:
+        return None
+    gains = np.clip(medians.mean() / medians, 0.75, 1.45).astype(np.float32)
+    return gains if float(np.max(np.abs(gains - 1))) > 0.06 else None
+
+
 def ordered_quad(points):
     points = np.asarray(points, dtype=np.float32).reshape(4, 2)
     center = points.mean(axis=0)
@@ -289,6 +330,44 @@ def perspective(rgb, quad, max_side):
     matrix = cv2.getPerspectiveTransform(expanded.astype(np.float32), destination)
     return cv2.warpPerspective(rgb, matrix, (out_width, out_height), flags=cv2.INTER_CUBIC,
                                borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255))
+
+
+def fit_quad(quad, width, height, expand=1.025):
+    """Shrink a quad about its centre until perspective() can accept it.
+
+    perspective() expands the sheet by 2.5 % and refuses a quad that would need pixels from outside
+    the frame. A learned sheet frequently fills a close-up photo, so its corners touch the border and
+    the crop would be lost for want of a pixel; an interior quad is returned untouched.
+    """
+    quad = np.asarray(quad, np.float64)
+    center = quad.mean(axis=0)
+    offsets = quad - center
+    reach = offsets * expand
+    limit = np.array([width - 1.0, height - 1.0], np.float64)
+    room = np.where(reach > 0, limit - center, -center)
+    ratios = np.where(reach == 0, np.inf, room / np.where(reach == 0, 1.0, reach))
+    margin = 1.0 - 1.5 / max(width, height)  # the acceptance test is strict, so keep a pixel clear
+    return (center + offsets * min(1.0, float(ratios.min()) * margin)).astype(np.float32)
+
+
+def beyond_sheet(rgb, quad, factor=1.04):
+    """How much of the band just outside a quad still reads as paper.
+
+    A printed border sits on the sheet it encloses, so the band beyond it is more of the same page,
+    while a real sheet edge is followed by desk, floor or shadow. The corner network locks onto
+    printed frames often enough that cropping on its word alone has cut letterheads and stamps.
+    """
+    paper = paper_pixels(rgb)
+    height, width = paper.shape
+    quad = np.asarray(quad, np.float64) * np.array([width / float(rgb.shape[1]),
+                                                    height / float(rgb.shape[0])])
+    center = quad.mean(axis=0)
+    inner = np.zeros((height, width), np.uint8)
+    outer = np.zeros((height, width), np.uint8)
+    cv2.fillPoly(inner, [np.round(quad).astype(np.int32)], 1)
+    cv2.fillPoly(outer, [np.round(center + (quad - center) * factor).astype(np.int32)], 1)
+    ring = (outer == 1) & (inner == 0)
+    return float(paper[ring].mean()) if np.count_nonzero(ring) else 0.0
 
 
 def osd_rotation(rgb, binary, timeout):
@@ -449,7 +528,39 @@ def level_paper(rgb):
     return np.clip(candidate, 0, 255).astype(np.uint8), True
 
 
-def photometric(rgb, evidence, rectified=False):
+def paper_anchor(values):
+    """Local paper level behind a luminance plane, ignoring thin ink strokes."""
+    closed = cv2.morphologyEx(values, cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41)))
+    return cv2.GaussianBlur(closed, (0, 0), 6)
+
+
+def flatten_cast(rgb, soft=14, hard=34, ink=0.65):
+    """Drive a hazy page bimodal against its own local paper level.
+
+    A monotone lift can never reach scanner whiteness: past about 35 L of lift it starts
+    eating anti-aliased strokes. Classifying by deficit does separate them, because a fold
+    shadow sits only ~9 under the paper beside it while a stroke sits 60+ under. So shading
+    is treated as paper and ink is treated as ink, which means the page can get darker and
+    more legible at the same time as it gets whiter.
+
+    Deficit alone is not enough: a faint stroke and a broad shadow can sit the same depth
+    under their paper. A 15px closing bridges a stroke but not a fold, so the residual
+    against that finer anchor identifies real strokes and holds them out of the lift.
+    """
+    luminance = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    plane = luminance[:, :, 0]
+    deficit = np.maximum(paper_anchor(plane) - plane, 0)
+    fine = cv2.morphologyEx(plane, cv2.MORPH_CLOSE,
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+    stroke = np.clip((np.maximum(fine - plane, 0) - 8) / 22, 0, 1)
+    ramp = np.clip((hard - deficit) / (hard - soft), 0, 1)
+    paperish = ramp * ramp * (3 - 2 * ramp) * (1 - stroke)
+    luminance[:, :, 0] = plane + (255 - plane) * paperish - deficit * (1 - paperish) * ink
+    return cv2.cvtColor(np.clip(luminance, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
+def photometric(rgb, evidence, rectified=False, warm_cast=False):
     leveled, normalized = level_paper(rgb)
     raw_paper = paper_like(rgb, 0.72)
     paper = raw_paper or (rectified and normalized and paper_like(leveled, 0.72))
@@ -490,9 +601,7 @@ def photometric(rgb, evidence, rectified=False):
         # Bilateral filtering removes fine paper/JPEG noise without washing
         # across ink edges. The local paper anchor then supplies the white point.
         filtered = cv2.bilateralFilter(luminance, 7, 22, 7).astype(np.float32)
-        anchor = cv2.morphologyEx(filtered, cv2.MORPH_CLOSE,
-                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41)))
-        anchor = cv2.GaussianBlur(anchor, (0, 0), 6)
+        anchor = paper_anchor(filtered)
         deficit = np.maximum(anchor - filtered - 9, 0)
         fine_anchor = cv2.morphologyEx(filtered, cv2.MORPH_CLOSE,
                                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
@@ -551,6 +660,15 @@ def photometric(rgb, evidence, rectified=False):
         if np.mean(np.abs(adjustment)) >= 0.4:
             work += adjustment
             operations.append("scene_sharpen")
+    if warm_cast and "paper_whitening" in operations:
+        # Neutralising a heavy cast leaves a flat grey haze where the fold and the
+        # page edge were, which no global curve can remove without also lifting the
+        # light end of every stroke. LAB needs 8-bit planes, and work is still
+        # float32 until the rounding below.
+        flattened = flatten_cast(np.clip(work, 0, 255).astype(np.uint8))
+        if float(np.mean(np.abs(flattened.astype(np.int16) - np.clip(work, 0, 255)))) > 1.0:
+            work = flattened.astype(np.float32)
+            operations.append("paper_flattening")
     np.rint(work, out=work)
     np.clip(work, 0, 255, out=work)
     return work.astype(np.uint8), operations
@@ -596,9 +714,21 @@ def write_output(path, data):
 
 
 def enhance(input_path, output_path, tesseract="tesseract", max_side=3200,
-            max_pixels=24_000_000, osd_timeout=15):
+            max_pixels=24_000_000, osd_timeout=15, profile="conservative", dewarp=None,
+            quad=None):
     if not DEPENDENCIES_AVAILABLE:
         raise DocumentError("missing_dependencies")
+    if profile not in PROFILES or (dewarp is not None and dewarp not in DWARPOPT) \
+            or (quad is not None and quad not in QUADOPT):
+        raise DocumentError("invalid_arguments")
+    if profile == "scanner" and scanner is None:
+        raise DocumentError("scanner_unavailable")
+    # A curved page can only be flattened by the scanner profile; "auto" inside that profile
+    # still declines whenever the traced edges turn out straight.
+    dewarp = ("auto" if profile == "scanner" else "off") if dewarp is None else dewarp
+    # The corner network is a fallback only, and it is off unless it is asked for, so a server
+    # without ncnn or without the pinned blobs keeps the behaviour it has always had.
+    quad = "off" if quad is None else quad
     if (not 256 <= max_side <= 3200 or not 1 <= max_pixels <= 24_000_000
             or not math.isfinite(osd_timeout) or not 0 < osd_timeout <= 30
             or not tesseract or "\x00" in tesseract):
@@ -627,31 +757,64 @@ def enhance(input_path, output_path, tesseract="tesseract", max_side=3200,
         operations.append("letterbox_trim")
     if min(rgb.shape[:2]) < 240:
         return unchanged("too_small")
+    warm_cast = False
+    if float(paper_pixels(rgb).mean()) < 0.08:
+        gains = warm_paper_gains(rgb)
+        if gains is not None:
+            rgb = np.clip(rgb.astype(np.float32) * gains[None, None, :], 0, 255).astype(np.uint8)
+            operations.append("cast_removal")
+            warm_cast = True
     evidence = text_evidence(rgb)
     if evidence["reason"]:
         return unchanged(evidence["reason"])
-    quad, ambiguous = find_sheet(rgb, evidence)
-    if quad is None and not ambiguous:
+    sheet, ambiguous = find_sheet(rgb, evidence)
+    from_network = False
+    if sheet is None and not ambiguous:
         leveled, _ = level_paper(rgb)
         if leveled is not rgb:
             # Low-light photos hide the sheet edge in shadow; look again on a
             # levelled copy (the same analysis scale as the photometric pass).
             probe = smaller(leveled, 800)
-            quad, ambiguous = find_sheet(probe, text_evidence(probe), require_text_inside=False)
-            if quad is not None:
-                quad = quad * np.array([rgb.shape[1] / probe.shape[1],
-                                        rgb.shape[0] / probe.shape[0]], np.float32)
+            sheet, ambiguous = find_sheet(probe, text_evidence(probe), require_text_inside=False)
+            if sheet is not None:
+                sheet = sheet * np.array([rgb.shape[1] / probe.shape[1],
+                                          rgb.shape[0] / probe.shape[0]], np.float32)
+    if sheet is None and not ambiguous and quad == "auto" and quadnet is not None:
+        # The heuristics need a visible border; the network only needs a learned page shape, so it
+        # gets the sheet when both edge passes decline. Ambiguity is left alone: two plausible
+        # borders are a decision the pixels make better than a heat map.
+        sheet, detection = quadnet.detect(rgb)
+        if sheet is not None:
+            sheet = fit_quad(sheet, rgb.shape[1], rgb.shape[0])
+            if beyond_sheet(rgb, sheet) > SHEET_EDGE_PAPER:
+                sheet, reason = None, "page_continues"
+            else:
+                from_network, reason = True, None
+        else:
+            reason = detection.get("reason")
+        if reason not in (None, "engine_unavailable"):
+            warnings.append(f"quad_net_{reason}")
     if ambiguous:
         warnings.append("geometry_ambiguous")
     layout = has_text_layout(evidence)
     rectified = False
-    if quad is not None:
-        corrected = perspective(rgb, quad, max_side)
+    if sheet is not None:
+        geometry = None
+        corrected = None
+        if dewarp == "auto":
+            profiles = scanner.estimate_edge_profiles(rgb, sheet)
+            if profiles is not None:
+                corrected = scanner.dewarp(rgb, sheet, profiles, max_side)
+                geometry = "dewarp" if corrected is not None else None
+        if corrected is None:
+            corrected = perspective(rgb, sheet, max_side)
         if corrected is not None:
             # Perspective can prevent text-line grouping until the page is rectified.
             rgb = corrected
             rectified = True
-            operations.append("perspective")
+            if from_network:
+                operations.append("quad_net")
+            operations.append(geometry or "perspective")
             layout = has_text_layout(text_evidence(rgb))
         elif not layout:
             warnings.append("geometry_uncertain")
@@ -672,12 +835,18 @@ def enhance(input_path, output_path, tesseract="tesseract", max_side=3200,
         # Geometry stays untouched without a confirmed text layout; colour and
         # illumination can still be corrected safely in place.
         warnings.append("layout_uncertain")
-    rgb, adjustments = photometric(rgb, evidence, rectified)
+    rgb, adjustments = photometric(rgb, evidence, rectified, warm_cast)
     operations.extend(adjustments)
+    if profile == "scanner" and layout:
+        # The MakeACopy chain is a finishing look, so it runs last: it cannot be undone by
+        # the tuned colour stages, but it can still be declined by them, and a page without
+        # a confirmed text layout never reaches it at all.
+        rgb, scanner_operations = scanner.enhance_document(rgb)
+        operations.extend(scanner_operations)
     if not operations:
         if layout:
             return unchanged("no_confident_improvement")
-        return unchanged("uncertain_geometry" if quad is not None else "uncertain_text_layout")
+        return unchanged("uncertain_geometry" if sheet is not None else "uncertain_text_layout")
     data, size, resized, quality = encode_jpeg(rgb, max_side)
     if resized or max(original_size) > max_side:
         operations.append("resize")
@@ -697,8 +866,12 @@ def main(argv=None):
         parser.add_argument("--max-side", type=int, default=3200)
         parser.add_argument("--max-pixels", type=int, default=24_000_000)
         parser.add_argument("--osd-timeout", type=float, default=15)
+        parser.add_argument("--profile", default="conservative")
+        parser.add_argument("--dewarp", default=None)
+        parser.add_argument("--quad", default=None)
         args = parser.parse_args(argv)
-        result = enhance(args.input, args.output, args.tesseract, args.max_side, args.max_pixels, args.osd_timeout)
+        result = enhance(args.input, args.output, args.tesseract, args.max_side, args.max_pixels,
+                         args.osd_timeout, args.profile, args.dewarp, args.quad)
         code = 0
     except DocumentError as error:
         result, code = {"status": "failed", "reason": str(error)}, 1

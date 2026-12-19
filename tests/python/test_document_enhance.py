@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -118,6 +119,11 @@ class DocumentTests(unittest.TestCase):
         self.assertLessEqual(self.output.stat().st_size, 5_000_000)
 
     @classmethod
+    def dim_page(cls, factor=0.35):
+        """A whole page under-exposed to a third of paper white, as a bad phone flash gives it."""
+        return np.rint(cls.page().astype(np.float32) * factor).astype(np.uint8)
+
+    @classmethod
     def desk_photo(cls, background=130, seed=5):
         canvas = np.full((1250, 1000, 3), background, np.uint8)
         canvas = np.clip(canvas + np.random.default_rng(seed).integers(-7, 8, canvas.shape),
@@ -151,6 +157,116 @@ class DocumentTests(unittest.TestCase):
         self.assertGreaterEqual(float(np.percentile(gray, 90)), 250)
         paper = after[30:80, 100:650].reshape(-1, 3)
         self.assertLess(float(np.ptp(np.median(paper, axis=0))), 6)
+
+    @classmethod
+    def warm_cast_photo(cls):
+        """A dim phone capture whose paper carries a strong orange cast.
+
+        The channel scales reproduce the measured paper of the real capture
+        (170, 145, 113) so the fixture sits inside the dim-paper window.
+        """
+        page = cls.page().astype(np.float32) * np.array([0.685, 0.585, 0.456], np.float32)
+        return np.clip(page, 0, 255).astype(np.uint8)
+
+    @classmethod
+    def folded_warm_cast_photo(cls):
+        """The warm capture again, but with a broad vertical fold and a dark corner.
+
+        Both are shading rather than ink: the fold is ~55 L under the paper beside it and
+        ~55 px wide, so the 15px closing cannot bridge it the way it bridges a stroke. That
+        asymmetry is the only thing separating it from faint text at the same depth.
+        """
+        rgb = cls.warm_cast_photo().astype(np.float32)
+        h, w = rgb.shape[:2]
+        xs = np.linspace(0, 1, w, dtype=np.float32)
+        fold = np.exp(-((xs - 0.36) / 0.035) ** 2)
+        ys, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        corner = np.clip(1 - np.hypot(xx / w, ys / h - 1) / 0.5, 0, 1) ** 2
+        shade = 1 - 0.22 * fold[None, :, None] - 0.26 * corner[:, :, None]
+        return np.clip(rgb * shade, 0, 255).astype(np.uint8)
+
+    def test_warm_cast_photo_is_neutralised_then_whitened(self):
+        photo = self.warm_cast_photo()
+        self.assertLess(float(doc.paper_pixels(photo).mean()), 0.08)
+        result = self.process(photo)
+        self.assertEqual(result["status"], "enhanced")
+        self.assertIn("cast_removal", result["operations"])
+        self.assertIn("paper_whitening", result["operations"])
+        after = self.output_array()
+        gray = after.mean(axis=2)
+        self.assertGreaterEqual(float(np.percentile(gray, 90)), 250)
+        paper = after[30:80, 100:650].reshape(-1, 3)
+        self.assertLess(float(np.ptp(np.median(paper, axis=0))), 8)
+        strokes = after[150:820, 65:715].astype(np.float32)
+        self.assertLess(float(np.percentile(strokes.mean(axis=2), 2)), 110)
+
+    def test_fold_and_corner_shading_flatten_without_erasing_faint_text(self):
+        photo = self.folded_warm_cast_photo()
+        result = self.process(photo)
+        self.assertEqual(result["status"], "enhanced")
+        self.assertIn("paper_flattening", result["operations"])
+        self.assertEqual(result["operations"].count("paper_flattening"), 1)
+        before = photo.mean(axis=2).astype(np.float32)
+        after = self.output_array().mean(axis=2).astype(np.float32)
+        # The fold column has to stop being a dip in an otherwise blank paper row.
+        fold = 281
+        band = slice(20, 70)
+        dip_before = float(np.median(before[band, fold + 90:fold + 150])
+                           - np.median(before[band, fold - 8:fold + 8]))
+        dip_after = float(np.median(after[band, fold + 90:fold + 150])
+                          - np.median(after[band, fold - 8:fold + 8]))
+        self.assertGreater(dip_before, 15)
+        self.assertLess(abs(dip_after), 4)
+        corner = slice(940, 995), slice(5, 60)
+        self.assertLess(float(np.median(before[corner])), 215)
+        self.assertGreaterEqual(float(np.median(after[corner])), 250)
+        # The raw capture sits entirely under 150, so haze is measured against the
+        # whitening-only output: without the stage 3.7% of the page stays mid-tone,
+        # with it 0.5%.
+        self.assertLess(float(((after >= 150) & (after <= 250)).mean()), 0.02)
+        self.assertLess(float(np.percentile(after[150:820, 65:715], 2)), 110)
+        faint = self.page()[845:875, :, 0] < 210
+        before_contrast = float(np.mean(np.broadcast_to(before[830, :], faint.shape)[faint]
+                               - before[845:875, :][faint]))
+        after_contrast = float(np.mean(np.broadcast_to(after[830, :], faint.shape)[faint]
+                              - after[845:875, :][faint]))
+        self.assertGreater(before_contrast, 12)
+        self.assertGreater(after_contrast, before_contrast * 0.7)
+
+    def test_flatten_cast_lifts_broad_shading_without_reducing_stroke_contrast(self):
+        """The gate's contract: shading is paper, strokes stay ink, contrast never falls.
+
+        A 45px-wide fold and a 2px stroke can sit the same depth under their paper, so the
+        only honest test is that local contrast survives the lift rather than guessing at
+        a threshold that separates them.
+        """
+        page = self.page().astype(np.float32)
+        xs = np.linspace(0, 1, page.shape[1], dtype=np.float32)
+        shade = 1 - 0.22 * np.exp(-((xs - 0.4) / 0.045) ** 2)[None, :, None]
+        hazy = np.clip(page * shade, 0, 255).astype(np.uint8)
+        before = hazy.mean(axis=2).astype(np.float32)
+        after = doc.flatten_cast(hazy).mean(axis=2).astype(np.float32)
+
+        def span(g):
+            return float(np.percentile(g, 90) - np.percentile(g, 10))
+
+        fold, band = 312, slice(20, 70)
+        self.assertGreater(float(np.median(before[band, fold + 120:fold + 190])
+                                 - np.median(before[band, fold - 10:fold + 10])), 25)
+        self.assertLess(abs(float(np.median(after[band, fold + 120:fold + 190])
+                                  - np.median(after[band, fold - 10:fold + 10]))), 4)
+        glyphs = slice(183, 199), slice(70, 400)
+        self.assertGreater(span(before[glyphs]), 60)
+        self.assertGreaterEqual(span(after[glyphs]), span(before[glyphs]))
+
+    def test_neutral_scan_is_untouched_by_cast_removal(self):
+        dim = np.clip(self.page().astype(np.float32) * 0.55 + np.array([0, 2, 8], np.float32),
+                      0, 255).astype(np.uint8)
+        self.assertGreaterEqual(float(doc.paper_pixels(dim).mean()), 0.08)
+        result = self.process(dim)
+        self.assertEqual(result["status"], "enhanced")
+        self.assertNotIn("cast_removal", result["operations"])
+        self.assertNotIn("paper_flattening", result["operations"])
 
     @classmethod
     def letterboxed_scene(cls):
@@ -538,6 +654,550 @@ class DocumentTests(unittest.TestCase):
                 self.assertEqual(result["status"], "enhanced")
                 self.assertIn(warning, result["warnings"])
                 self.assertFalse(any(op.startswith("rotate_") for op in result["operations"]))
+
+
+    # ---- scanner profile (ported from MakeACopy, Apache-2.0) --------------------
+
+    @classmethod
+    def curved_sheet(cls, amplitude=30, background=118, inset=60):
+        """A bowed sheet on a desk, with the quad of its straight corner chords.
+
+        The half-sine displaces every row by the same amount, which is the cylindrical
+        case the dewarp model is built for: both horizontal edges bulge downward by
+        `amplitude` at the centre and meet their chords at the corners. A black rule near
+        the foot of the page gives the tests something unambiguous to trace.
+        """
+        page = cls.page()
+        height, width = page.shape[:2]
+        cv2.line(page, (0, 930), (width - 1, 930), (4, 4, 4), 6)
+        pad = amplitude + 14
+        canvas = np.full((height + 2 * pad, width + 2 * inset, 3), background, np.uint8)
+        xs, ys = np.meshgrid(np.arange(canvas.shape[1], dtype=np.float32),
+                             np.arange(canvas.shape[0], dtype=np.float32))
+        bow = amplitude * np.sin(np.pi * np.clip(xs - inset, 0, width - 1) / (width - 1))
+        sheet = cv2.remap(page, xs - inset, ys - pad - bow, cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=(background,) * 3)
+        quad = np.float32([[inset, pad], [inset + width - 1, pad],
+                           [inset + width - 1, pad + height - 1], [inset, pad + height - 1]])
+        return sheet, quad
+
+    @staticmethod
+    def rule_rows(rgb):
+        """Row of the printed rule, sampled per column, for curvature measurement."""
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        height, width = gray.shape
+        start, stop = int(height * 0.88), int(height * 0.99)
+        step = max(1, width // 40)
+        return np.array([start + int(np.argmin(gray[start:stop, x]))
+                         for x in range(int(width * 0.12), int(width * 0.88), step)], float)
+
+    def test_whiten_paper_lifts_shaded_paper_to_white(self):
+        page = self.shadow_page()
+        lifted = doc.scanner.whiten_paper(page)
+        self.assertEqual(lifted.shape, page.shape)
+        self.assertEqual(lifted.dtype, np.uint8)
+        self.assertGreaterEqual(float(np.percentile(lifted[25, :, 0], 90)), 250)
+        self.assertLess(int(lifted[130:152, :, 0].min()), 150)
+
+    def test_whiten_paper_neutralises_a_colour_cast(self):
+        dim = np.full((600, 600, 3), (180, 190, 215), np.uint8)
+        lifted = doc.scanner.whiten_paper(dim)
+        np.testing.assert_array_equal(lifted, np.full(dim.shape, 255, np.uint8))
+
+    def test_blacken_ink_darkens_midtones_without_brightening(self):
+        strip = np.tile(np.arange(256, dtype=np.uint8), (8, 1))
+        mapped = doc.scanner.blacken_ink(np.dstack([strip] * 3))[0, :, 0].astype(int)
+        self.assertTrue(bool(np.all(mapped <= np.arange(256))))
+        self.assertLess(mapped[8], 8)
+        self.assertLess(mapped[160], 150)
+        self.assertGreater(mapped[255], 250)
+
+    def test_unsharp_adds_definition_without_touching_flat_paper(self):
+        flat = np.full((200, 200, 3), 240, np.uint8)
+        np.testing.assert_array_equal(doc.scanner.unsharp(flat), flat)
+        soft = cv2.GaussianBlur(self.page(), (0, 0), 1.6)
+
+        def definition(image):
+            return cv2.Laplacian(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), cv2.CV_32F).var()
+
+        self.assertGreater(definition(doc.scanner.unsharp(soft)), definition(soft) * 1.15)
+
+    def test_enhance_document_reports_only_the_steps_that_changed(self):
+        enhanced, operations = doc.scanner.enhance_document(self.page())
+        self.assertTrue(operations)
+        self.assertTrue(set(operations) <= {"paper_lift", "ink_curve", "unsharp"})
+        _, second = doc.scanner.enhance_document(enhanced)
+        self.assertNotIn("paper_lift", second)
+
+    def test_edge_profiles_recover_a_known_bow(self):
+        sheet, quad = self.curved_sheet()
+        profiles = doc.scanner.estimate_edge_profiles(sheet, quad)
+        self.assertIsNotNone(profiles)
+        expected = 30.0 / (quad[1][0] - quad[0][0])
+        for profile in profiles:
+            self.assertEqual(len(profile), 33)
+            self.assertAlmostEqual(float(profile[0]), 0.0, delta=0.006)
+            self.assertAlmostEqual(float(profile[16]), expected, delta=0.006)
+
+    def test_edge_profiles_need_a_visible_page_edge(self):
+        plain = self.page()
+        quad = np.float32([[0, 0], [plain.shape[1] - 1, 0],
+                           [plain.shape[1] - 1, plain.shape[0] - 1], [0, plain.shape[0] - 1]])
+        self.assertIsNone(doc.scanner.estimate_edge_profiles(plain, quad))
+
+    def test_dewarp_straightens_a_bowed_page(self):
+        sheet, quad = self.curved_sheet()
+        self.assertGreater(float(np.ptp(self.rule_rows(sheet))), 20)
+        rectified = doc.scanner.dewarp(sheet, quad, doc.scanner.estimate_edge_profiles(sheet, quad), 3200)
+        self.assertIsNotNone(rectified)
+        self.assertLess(float(np.ptp(self.rule_rows(rectified))), 6)
+        self.assertLess(float(np.std(self.rule_rows(rectified))), 2.0)
+
+    def test_dewarp_declines_when_there_is_nothing_to_straighten(self):
+        sheet, quad = self.curved_sheet(amplitude=0)
+        self.assertIsNone(doc.scanner.dewarp(sheet, quad, (None, None), 3200))
+        flat = np.full(33, 0.0005)
+        self.assertIsNone(doc.scanner.dewarp(sheet, quad, (flat, flat.copy()), 3200))
+
+    def test_curved_sheet_is_dewarped_instead_of_only_rectified(self):
+        sheet, quad = self.curved_sheet()
+        with mock.patch.object(doc, "find_sheet", return_value=(quad, False)):
+            straight = self.process(sheet)
+            self.assertNotIn("dewarp", straight["operations"])
+            self.assertGreater(float(np.ptp(self.rule_rows(self.output_array()))), 20)
+            self.output.unlink()
+            curved = self.process(sheet, profile="scanner")
+        self.assertIn("dewarp", curved["operations"])
+        self.assertLess(float(np.ptp(self.rule_rows(self.output_array()))), 12)
+
+    def test_scanner_profile_lifts_a_dim_page_the_default_declines(self):
+        dim = self.dim_page()
+        self.assertEqual(self.process(dim, osd=(0, "osd_unavailable"))["status"], "unchanged")
+        self.output.unlink(missing_ok=True)
+        result = self.process(dim, osd=(0, "osd_unavailable"), profile="scanner")
+        self.assertEqual(result["status"], "enhanced")
+        self.assertEqual([op for op in result["operations"] if op in ("paper_lift", "ink_curve", "unsharp")],
+                         ["paper_lift", "ink_curve", "unsharp"])
+        after = self.output_array()
+        self.assertGreaterEqual(float(np.percentile(after[25, :, 0], 90)), 250)
+        faint = self.page()[845:875, :, 0] < 210
+        background = np.broadcast_to(after[830, :, 0], faint.shape).astype(float)
+        self.assertGreater(float(np.mean(background[faint] - after[845:875, :, 0][faint].astype(float))), 40)
+
+    def test_whiten_paper_leaves_a_dark_card_at_its_own_tone(self):
+        page = np.full((600, 600, 3), 220, np.uint8)
+        page[180:420, 150:450] = 88
+        gray = cv2.cvtColor(doc.scanner.whiten_paper(page), cv2.COLOR_RGB2GRAY)
+        self.assertGreaterEqual(float(np.percentile(gray[20:60, :], 90)), 250)
+        self.assertLess(float(np.percentile(gray[200:400, 170:430], 95)), 150)
+
+    def test_whiten_paper_leaves_a_broad_grey_panel_at_its_own_tone(self):
+        page = np.full((600, 600, 3), 220, np.uint8)
+        page[120:480, 120:480] = 152
+        gray = cv2.cvtColor(doc.scanner.whiten_paper(page), cv2.COLOR_RGB2GRAY)
+        self.assertGreaterEqual(float(np.percentile(gray[20:60, :], 90)), 250)
+        self.assertLess(float(np.percentile(gray[200:400, 200:400], 90)), 200)
+
+    def test_whiten_paper_flattens_a_broad_shadow_dip(self):
+        canvas = np.full((600, 600, 3), 224, np.uint8)
+        ys, xs = np.mgrid[0:600, 0:600].astype(np.float32)
+        shade = 1 - 0.42 * np.exp(-(((xs - 300) / 150) ** 2 + ((ys - 300) / 260) ** 2))
+        page = np.rint(canvas * shade[..., None]).astype(np.uint8)
+        center = slice(240, 360)
+        self.assertLess(float(np.percentile(page[center, center, 0], 50)), 175)
+        gray = cv2.cvtColor(doc.scanner.whiten_paper(page), cv2.COLOR_RGB2GRAY)
+        self.assertGreaterEqual(float(np.percentile(gray, 90)), 250)
+        self.assertGreaterEqual(float(np.percentile(gray[center, center], 50)), 245)
+        self.assertGreaterEqual(float(np.percentile(gray[center, center], 5)), 235)
+
+    def test_scanner_profile_keeps_photo_regions_out_of_paper_white(self):
+        before = self.dim_page()
+        before[100:260, 450:700] = (35, 40, 45)
+        result = self.process(before, osd=(0, "osd_unavailable"), profile="scanner")
+        self.assertIn("paper_lift", result["operations"])
+        output = cv2.cvtColor(self.output_array(), cv2.COLOR_RGB2GRAY)
+        self.assertGreaterEqual(float(np.percentile(output[930, 450:700], 90)), 250)
+        self.assertLess(float(np.percentile(output[110:150, 460:690], 95)), 140)
+
+    def test_scanner_profile_keeps_a_grey_panel_off_paper_white(self):
+        page = self.page()
+        page[900:985, 200:580] = (158, 156, 152)
+        result = self.process(page, osd=(0, "osd_unavailable"), profile="scanner")
+        self.assertIn("paper_lift", result["operations"])
+        output = cv2.cvtColor(self.output_array(), cv2.COLOR_RGB2GRAY)
+        self.assertGreaterEqual(float(np.percentile(output[20:60, :], 90)), 250)
+        self.assertLess(float(np.percentile(output[905:980, 240:540], 90)), 215)
+
+    def test_scanner_profile_on_a_flat_sheet_still_uses_perspective(self):
+        result = self.process(self.desk_photo(), profile="scanner")
+        self.assertIn("perspective", result["operations"])
+        self.assertNotIn("dewarp", result["operations"])
+
+    def test_scanner_chain_needs_a_confirmed_text_layout(self):
+        result = self.process(cv2.GaussianBlur(self.page(), (0, 0), 10), profile="scanner")
+        self.assertFalse({"paper_lift", "ink_curve", "unsharp"} & set(result["operations"]))
+
+    def test_conservative_profile_is_the_default_for_every_input(self):
+        for name in ("page", "shadow_page", "desk_photo"):
+            with self.subTest(fixture=name):
+                self.output.unlink(missing_ok=True)
+                first = self.process(getattr(self, name)())
+                default = self.output.read_bytes() if self.output.exists() else None
+                self.output.unlink(missing_ok=True)
+                second = self.process(getattr(self, name)(), profile="conservative")
+                self.assertEqual(second["status"], first["status"])
+                self.assertEqual(second["operations"], first["operations"])
+                written = self.output.read_bytes() if self.output.exists() else None
+                self.assertEqual(written, default)
+
+    def test_scanner_and_dewarp_are_accepted_and_validated(self):
+        for argv in (["--profile", "aggressive"], ["--dewarp", "sometimes"]):
+            with self.subTest(flag=argv):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    code = doc.main(["--input", str(SCRIPT), "--output",
+                                     str(self.root / "unused.jpg")] + argv)
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(output.getvalue()),
+                                 {"status": "failed", "reason": "invalid_arguments"})
+        for argv in (["--profile", "scanner"], ["--profile", "conservative", "--dewarp", "off"]):
+            with self.subTest(accepted=argv):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    doc.main(["--input", str(SCRIPT), "--output", str(self.root / "unused.jpg")] + argv)
+                self.assertNotEqual(json.loads(output.getvalue())["reason"], "invalid_arguments")
+
+    def test_scanner_profile_fails_structurally_without_the_module(self):
+        self.save(self.shadow_page())
+        with mock.patch.object(doc, "scanner", None), self.assertRaises(doc.DocumentError) as caught:
+            doc.enhance(self.source, self.output, profile="scanner")
+        self.assertEqual(str(caught.exception), "scanner_unavailable")
+
+
+@unittest.skipUnless(AVAILABLE, "OpenCV, NumPy and Pillow are required")
+class QuadNetTests(unittest.TestCase):
+    """DocQuadNet corner heat-maps as the sheet fallback when ``find_sheet`` declines.
+
+    ncnn and the model blobs are optional at run time, so every gate is proved with synthetic
+    heat-maps here; only the last test needs the real network and it skips without it. The
+    page fixtures are borrowed from the raster suite rather than duplicated.
+    """
+
+    # Peak cells for a page that fills the frame of a 400x200 image, and the cell centres decode
+    # reports for them (heat-map index + 0.5), in the model's TL TR BR BL order.
+    PEAKS = ((17.0, 1.0), (47.0, 1.0), (47.0, 63.0), (17.0, 63.0))
+    CENTRES = ((17.5, 1.5), (47.5, 1.5), (47.5, 63.5), (17.5, 63.5))
+
+    def setUp(self):
+        self.module = doc.quadnet
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name).resolve()
+        self.source = self.root / "private-original.png"
+        self.output = self.root / "derivative.jpg"
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    @staticmethod
+    def channel(x, y, amplitude=8.0, spread=1.4, floor=0.0):
+        """One 64x64 heat-map channel: ``floor + amplitude * exp(-d^2 / 2 spread^2)``."""
+        columns, rows = np.meshgrid(np.arange(64, dtype=np.float32), np.arange(64, dtype=np.float32))
+        return (floor + amplitude * np.exp(-(((columns - x) ** 2 + (rows - y) ** 2)
+                                            / (2 * spread ** 2)))).astype(np.float32)
+
+    def maps(self, corners, **kwargs):
+        """(4, 64, 64) heat-maps peaking at the given points, in the model's TL TR BR BL order."""
+        return np.stack([self.channel(*corner, **kwargs) for corner in corners])
+
+    def save(self, rgb):
+        Image.fromarray(rgb).save(self.source)
+        return self.source.read_bytes()
+
+    def render(self, rgb, **kwargs):
+        self.save(rgb)
+        with mock.patch.object(doc, "osd_rotation", return_value=(0, None)):
+            result = doc.enhance(self.source, self.output, **kwargs)
+        self.assertEqual(set(result),
+                         {"status", "reason", "operations", "warnings", "width", "height"})
+        return result
+
+    # --- letterbox: the network sees a centred black-padded 256 square ------------
+
+    def test_letterbox_fits_the_long_side_and_pads_with_black(self):
+        rgb = np.full((400, 200, 3), 255, np.uint8)
+        canvas, scale, offset = self.module.letterbox(rgb)
+        self.assertEqual(canvas.shape, (256, 256, 3))
+        self.assertAlmostEqual(scale, 0.64)
+        self.assertEqual(offset, (64, 0))
+        self.assertEqual(int(canvas[128, 10, 0]), 0)
+        self.assertEqual(int(canvas[128, 100, 0]), 255)
+
+    # --- heat-map decode: peak -> sub-pixel point in 64-space ---------------------
+
+    def test_refine_locates_a_peak_between_heat_map_cells(self):
+        """A peak is reported as a cell centre, so a vertex at 23.4 comes back as 23.9."""
+        truth = (23.4, 41.8)
+        heat = self.channel(*truth, amplitude=6.0, spread=1.8)
+        x, y, peak = self.module.refine(heat)
+        self.assertAlmostEqual(x, truth[0] + 0.5, delta=0.05)
+        self.assertAlmostEqual(y, truth[1] + 0.5, delta=0.05)
+        self.assertAlmostEqual(float(peak), float(heat.max()))
+
+    def test_refine_falls_back_to_a_centroid_when_the_peak_is_degenerate(self):
+        corner = np.zeros((64, 64), np.float32)
+        corner[0:3, 0:3] = 4.0  # argmax sits on the border, so there is nothing to fit a parabola to
+        x, y, peak = self.module.refine(corner)
+        self.assertAlmostEqual(float(peak), 4.0)
+        self.assertAlmostEqual(x, 1.5, delta=0.3)
+        self.assertAlmostEqual(y, 1.5, delta=0.3)
+
+    def test_decode_keeps_the_model_corner_order_and_weakest_confidence(self):
+        points, confidence = self.module.decode(self.maps(self.PEAKS))
+        np.testing.assert_allclose(points, np.asarray(self.CENTRES, np.float32), atol=0.05)
+        self.assertAlmostEqual(confidence, float(1.0 / (1.0 + math.exp(-8.0))), places=3)
+
+    def test_decode_confidence_is_the_weakest_of_the_four_peaks(self):
+        maps = self.maps(self.PEAKS)
+        _, full = self.module.decode(maps)
+        maps[2] = self.channel(*self.PEAKS[2], amplitude=1.0, floor=-4.0)
+        points, weak = self.module.decode(maps)
+        np.testing.assert_allclose(points, np.asarray(self.CENTRES, np.float32), atol=0.1)
+        self.assertGreater(full, 0.9)
+        self.assertLess(weak, 0.12)
+
+    # --- gates: when the network's answer must not be trusted ---------------------
+
+    def test_quad_maps_heat_map_corners_back_onto_the_image(self):
+        rgb = np.full((400, 200, 3), 240, np.uint8)
+        sheet, info = self.module.quad(rgb, self.maps(self.PEAKS))
+        self.assertIsNone(info.get("reason"), info)
+        self.assertGreater(info["confidence"], 0.9)
+        np.testing.assert_allclose(sheet, [[9.375, 9.375], [196.875, 9.375],
+                                           [196.875, 396.875], [9.375, 396.875]], atol=0.2)
+
+    def test_quad_declines_a_weak_detection(self):
+        rgb = np.full((400, 200, 3), 240, np.uint8)
+        sheet, info = self.module.quad(rgb, self.maps(self.PEAKS, amplitude=1.0, floor=-4.0))
+        self.assertIsNone(sheet)
+        self.assertEqual(info["reason"], "low_confidence")
+
+    def test_quad_declines_crossed_corners(self):
+        rgb = np.full((400, 200, 3), 240, np.uint8)
+        crossed = (self.PEAKS[0], self.PEAKS[2], self.PEAKS[1], self.PEAKS[3])
+        sheet, info = self.module.quad(rgb, self.maps(crossed))
+        self.assertIsNone(sheet)
+        self.assertEqual(info["reason"], "invalid_quad")
+
+    def test_quad_declines_a_sheet_that_is_too_small_to_work_on(self):
+        rgb = np.full((400, 200, 3), 240, np.uint8)
+        scrap = ((29.0, 29.0), (33.0, 29.0), (33.0, 33.0), (29.0, 33.0))
+        sheet, info = self.module.quad(rgb, self.maps(scrap))
+        self.assertIsNone(sheet)
+        self.assertEqual(info["reason"], "sheet_too_small")
+
+    def test_detect_reports_an_unavailable_engine_instead_of_failing(self):
+        rgb = np.full((400, 200, 3), 240, np.uint8)
+        with mock.patch.object(self.module, "heatmaps", return_value=None):
+            sheet, info = self.module.detect(rgb)
+        self.assertIsNone(sheet)
+        self.assertEqual(info["reason"], "engine_unavailable")
+
+    # --- the blobs are optional, and never used unless they are exactly what we pinned
+
+    def test_a_blob_that_does_not_match_the_pin_disables_the_model(self):
+        for blob in ("param", "bin"):
+            with self.subTest(blob=blob), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                for name in ("param", "bin"):
+                    (directory / f"docquadnet256_trained_opset17.ncnn.{name}").write_bytes(
+                        b"pinned" if name == blob else b"correct")
+                paths = tuple(directory / f"docquadnet256_trained_opset17.ncnn.{name}"
+                              for name in ("param", "bin"))
+                with mock.patch.object(self.module, "PINS", {
+                        "param": hashlib.sha256(b"correct").hexdigest(),
+                        "bin": hashlib.sha256(b"correct").hexdigest()}):
+                    self.assertFalse(self.module.verify(paths))
+
+    def test_missing_blobs_disable_the_model_without_an_error(self):
+        missing = (self.root / "absent.param", self.root / "absent.bin")
+        self.assertFalse(self.module.verify(missing))
+
+    def test_build_gives_up_when_ncnn_cannot_be_imported(self):
+        with mock.patch.dict(sys.modules, {"ncnn": None}):
+            self.assertIsNone(self.module.build(self.module.paths()))
+
+    def test_usable_is_false_without_an_importable_engine_and_verified_blobs(self):
+        with mock.patch.object(self.module, "verify", return_value=False):
+            self.assertFalse(self.module.usable())
+
+    # --- wiring into enhance(): a fallback only, and only when the heuristics decline
+
+    def test_quad_net_supplies_a_sheet_that_find_sheet_declined(self):
+        photo = DocumentTests.desk_photo()
+        target = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        seen = []
+        original = doc.perspective
+
+        def spy(rgb, quad, max_side):
+            seen.append(np.asarray(quad, np.float32).copy())
+            return original(rgb, quad, max_side)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            stack.enter_context(mock.patch.object(doc, "perspective", side_effect=spy))
+            stack.enter_context(mock.patch.object(self.module, "detect",
+                                                  return_value=(target, {"confidence": 0.91})))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        self.assertIn("quad_net", result["operations"])
+        self.assertIn("perspective", result["operations"])
+        self.assertEqual(len(seen), 1)
+        np.testing.assert_allclose(seen[0], target, atol=1.0)
+
+    def test_an_ambiguous_sheet_is_not_resolved_with_the_quad_net(self):
+        photo = DocumentTests.desk_photo()
+        target = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, True)))
+            detect = stack.enter_context(mock.patch.object(self.module, "detect",
+                                                           return_value=(target, {})))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        detect.assert_not_called()
+        self.assertIn("geometry_ambiguous", result["warnings"])
+
+    def test_quad_off_never_consults_the_model(self):
+        photo = DocumentTests.desk_photo()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            detect = stack.enter_context(mock.patch.object(self.module, "detect"))
+            self.save(photo)
+            for kwargs in ({}, {"quad": "off"}):
+                self.output.unlink(missing_ok=True)
+                doc.enhance(self.source, self.output, **kwargs)
+        detect.assert_not_called()
+
+    def test_quad_net_is_reported_only_when_the_geometry_actually_changed(self):
+        photo = DocumentTests.desk_photo()
+        target = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            stack.enter_context(mock.patch.object(self.module, "detect",
+                                                  return_value=(target, {"confidence": 0.9})))
+            stack.enter_context(mock.patch.object(doc, "perspective", return_value=None))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        self.assertNotIn("quad_net", result["operations"])
+
+    def test_a_network_quad_at_the_frame_border_still_rectifies(self):
+        """The network fills a close-up photo, so its corners touch the edge and cannot be expanded."""
+        photo = DocumentTests.desk_photo()
+        border = np.float32([[8, 6], [991, 6], [991, 1243], [8, 1243]])
+        seen = []
+        original = doc.perspective
+
+        def spy(rgb, quad, max_side):
+            seen.append(np.asarray(quad, np.float32).copy())
+            return original(rgb, quad, max_side)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            stack.enter_context(mock.patch.object(doc, "perspective", side_effect=spy))
+            stack.enter_context(mock.patch.object(self.module, "detect",
+                                                  return_value=(border, {"confidence": 0.95})))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        self.assertIn("quad_net", result["operations"])
+        self.assertIn("perspective", result["operations"])
+        expanded = seen[0].mean(axis=0) + (seen[0] - seen[0].mean(axis=0)) * 1.025
+        self.assertTrue(np.all(expanded[:, 0] < photo.shape[1]))
+        self.assertTrue(np.all(expanded[:, 1] < photo.shape[0]))
+        self.assertLess(float(np.abs(seen[0] - border).max()), 12.0)
+
+    def test_fit_quad_leaves_an_interior_quad_alone(self):
+        interior = np.float32([[100, 100], [800, 100], [800, 1000], [100, 1000]])
+        np.testing.assert_allclose(doc.fit_quad(interior, 1000, 1250), interior, atol=1e-3)
+
+    # --- the network can find a printed border instead of the sheet, which cuts letterheads and stamps
+
+    def test_beyond_sheet_reads_the_band_outside_the_quad(self):
+        photo = DocumentTests.desk_photo()
+        printed_frame = np.float32([[180, 190], [820, 190], [820, 1060], [180, 1060]])
+        page = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        self.assertGreater(doc.beyond_sheet(photo, printed_frame), 0.9)
+        self.assertLess(doc.beyond_sheet(photo, page), 0.1)
+
+    def test_a_quad_surrounded_by_more_paper_is_not_cropped(self):
+        """A printed frame inside a big sheet: the paper continues past every edge, so nothing is cut."""
+        photo = DocumentTests.desk_photo()
+        frame = np.float32([[180, 190], [820, 190], [820, 1060], [180, 1060]])
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            stack.enter_context(mock.patch.object(self.module, "detect",
+                                                  return_value=(frame, {"confidence": 0.93})))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        self.assertNotIn("quad_net", result["operations"])
+        self.assertNotIn("perspective", result["operations"])
+        self.assertIn("quad_net_page_continues", result["warnings"])
+        after = cv2.imdecode(np.frombuffer(self.output.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(after.shape[:2], photo.shape[:2])
+
+    def test_a_quad_at_a_real_sheet_edge_still_crops(self):
+        photo = DocumentTests.desk_photo()
+        target = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(doc, "osd_rotation", return_value=(0, None)))
+            stack.enter_context(mock.patch.object(doc, "find_sheet", return_value=(None, False)))
+            stack.enter_context(mock.patch.object(self.module, "detect",
+                                                  return_value=(target, {"confidence": 0.95})))
+            self.save(photo)
+            result = doc.enhance(self.source, self.output, quad="auto")
+        self.assertIn("quad_net", result["operations"])
+        self.assertNotIn("quad_net_page_continues", result["warnings"])
+
+    def test_the_quad_flag_is_validated_like_the_other_switches(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = doc.main(["--input", str(SCRIPT), "--output", str(self.root / "unused.jpg"),
+                             "--quad", "sometimes"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output.getvalue()),
+                         {"status": "failed", "reason": "invalid_arguments"})
+        with self.assertRaises(doc.DocumentError) as caught:
+            doc.enhance(str(SCRIPT), str(self.root / "unused.jpg"), quad="sometimes")
+        self.assertEqual(str(caught.exception), "invalid_arguments")
+
+    def test_the_pinned_network_locates_a_sheet_the_edge_rules_cannot_see(self):
+        """The accuracy gate: the real blobs on a dim desk photo whose border vanishes in shadow."""
+        if not self.module.usable():
+            self.skipTest("ncnn and the pinned blobs are required for the network itself")
+        photo = DocumentTests.desk_photo()
+        target = np.float32([[110, 125], [889, 125], [889, 1124], [110, 1124]])
+        self.assertEqual(doc.find_sheet(photo, doc.text_evidence(photo)), (None, False))
+        sheet, info = self.module.detect(photo)
+        self.assertIsNotNone(sheet, f"declined: {info}")
+        diagonal = float(np.hypot(*(target[2] - target[0])))
+        error = float(np.sqrt(((sheet - target) ** 2).sum(1)).mean()) / diagonal * 100.0
+        self.assertLess(error, 3.0, f"corner error {error:.2f}% of the diagonal")
+        self.assertGreater(info["confidence"], 0.5)
+
+    def test_the_network_crops_a_dim_desk_photo_end_to_end(self):
+        """Wiring plus the real blobs: the page comes back framed, not full-frame."""
+        if not self.module.usable():
+            self.skipTest("ncnn and the pinned blobs are required for the network itself")
+        photo = DocumentTests.desk_photo()
+        with mock.patch.object(doc, "find_sheet", return_value=(None, False)):
+            result = self.render(photo, quad="auto")
+        self.assertIn("quad_net", result["operations"])
+        self.assertIn("perspective", result["operations"])
+        self.assertAlmostEqual(result["width"] / float(result["height"]), 780.0 / 1000.0, delta=0.06)
 
 
 @unittest.skipUnless(AVAILABLE, "OpenCV, NumPy and Pillow are required")

@@ -489,6 +489,85 @@ class DocumentEnhancementTest extends TestCase
         $this->assertWorkRemoved();
     }
 
+    public function test_the_configured_enhancement_profile_reaches_the_python_arguments(): void
+    {
+        $attachment = $this->queuedAttachment();
+        $job = $this->job($attachment);
+        config(['document_enhancement.profile' => 'scanner']);
+        $this->fakeProcess(json_encode($this->metadata(), JSON_THROW_ON_ERROR), $this->enhancedBytes,
+            during: function (PendingProcess $process): void {
+                $this->assertSame('scanner', $this->argument($process, '--profile'));
+            });
+        $job->handle($this->documents);
+        $this->assertSame('enhanced', $attachment->fresh()->document_enhancement_status);
+    }
+
+    public static function unknownProfiles(): iterable
+    {
+        foreach ([null, '', 'aggressive', 'scanner --input elsewhere'] as $configured) {
+            yield var_export($configured, true) => [$configured];
+        }
+    }
+
+    #[DataProvider('unknownProfiles')]
+    public function test_an_unconfigured_enhancement_profile_falls_back_to_conservative(?string $configured): void
+    {
+        $attachment = $this->queuedAttachment();
+        $job = $this->job($attachment);
+        config(['document_enhancement.profile' => $configured]);
+        $this->fakeProcess(json_encode($this->metadata(), JSON_THROW_ON_ERROR), $this->enhancedBytes,
+            during: function (PendingProcess $process) use ($configured): void {
+                $this->assertSame('conservative', $this->argument($process, '--profile'),
+                    'Profile '.var_export($configured, true).' must not reach python as configured.');
+            });
+        $job->handle($this->documents);
+    }
+
+    public function test_the_quad_net_switch_is_off_until_it_is_configured(): void
+    {
+        $attachment = $this->queuedAttachment();
+        $job = $this->job($attachment);
+        $this->fakeProcess(json_encode($this->metadata(), JSON_THROW_ON_ERROR), $this->enhancedBytes,
+            during: function (PendingProcess $process): void {
+                $this->assertSame('off', $this->argument($process, '--quad'));
+            });
+        $job->handle($this->documents);
+        $this->assertSame('enhanced', $attachment->fresh()->document_enhancement_status);
+    }
+
+    public function test_the_configured_quad_net_switch_reaches_the_python_arguments(): void
+    {
+        $attachment = $this->queuedAttachment();
+        $job = $this->job($attachment);
+        config(['document_enhancement.quad' => 'auto']);
+        $this->fakeProcess(json_encode($this->metadata(), JSON_THROW_ON_ERROR), $this->enhancedBytes,
+            during: function (PendingProcess $process): void {
+                $this->assertSame('auto', $this->argument($process, '--quad'));
+            });
+        $job->handle($this->documents);
+    }
+
+    public static function unknownQuadOptions(): iterable
+    {
+        foreach ([null, '', 'always', 'auto --input elsewhere'] as $configured) {
+            yield var_export($configured, true) => [$configured];
+        }
+    }
+
+    #[DataProvider('unknownQuadOptions')]
+    public function test_an_unconfigured_quad_net_switch_falls_back_to_off(?string $configured): void
+    {
+        $attachment = $this->queuedAttachment();
+        $job = $this->job($attachment);
+        config(['document_enhancement.quad' => $configured]);
+        $this->fakeProcess(json_encode($this->metadata(), JSON_THROW_ON_ERROR), $this->enhancedBytes,
+            during: function (PendingProcess $process) use ($configured): void {
+                $this->assertSame('off', $this->argument($process, '--quad'),
+                    'Quad option '.var_export($configured, true).' must not reach python as configured.');
+            });
+        $job->handle($this->documents);
+    }
+
     private function driveJob(Attachment $attachment): \App\Jobs\ProcessRcloneUploadJob
     {
         if (!Schema::hasTable('google_drive_uploads')) {

@@ -1,3 +1,7 @@
 numpy>=2.2,<3
 opencv-python-headless>=4.12,<6
 Pillow>=11.3,<14
+# DOCUMENT_ENHANCEMENT_QUAD=auto additionally needs the corner network. It is commented out so no
+# environment gains it by surprise: install it only beside the pinned blobs under
+# storage/app/models/docquad, which the enhancement script refuses to load without a digest match.
+# ncnn==1.0.20261020
