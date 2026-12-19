@@ -2344,11 +2344,28 @@ class GeneralRegistrationController extends Controller
             }
 
             if (!empty($skippedAttachments)) {
-                Log::warning('⚠️ مرفقات لم تُحفظ في الطلب', [
-                    'file_id_number' => $fileIdNumber,
-                    'skipped_count' => count($skippedAttachments),
-                    'reasons' => array_count_values(array_column($skippedAttachments, 'reason')),
-                ]);
+                // التكرار قرار تصميمي لا فقد: البصمة طابقت مرفقًا محفوظًا، والوثيقة موجودة.
+                // يفصل عن الفعل الحقيقي (قرص/ملف غير مقروء/تحويل فاشل) حتى لا يُستدعى
+                // موظف الجمعية لإرجاع المكفول لرفع ملفات هم عنده أصلًا.
+                $reasonCounts = array_count_values(array_column($skippedAttachments, 'reason'));
+                $dedupeKeys = ['duplicate_in_request' => 1, 'duplicate_in_db' => 1];
+                $dedupeCounts = array_intersect_key($reasonCounts, $dedupeKeys);
+                $lossCounts = array_diff_key($reasonCounts, $dedupeKeys);
+
+                if ($dedupeCounts !== []) {
+                    Log::notice('⚠️ مرفقات مكرّرة لم تُضف', [
+                        'file_id_number' => $fileIdNumber,
+                        'skipped_count' => array_sum($dedupeCounts),
+                        'reasons' => $dedupeCounts,
+                    ]);
+                }
+                if ($lossCounts !== []) {
+                    Log::warning('⚠️ مرفقات لم تُحفظ في الطلب', [
+                        'file_id_number' => $fileIdNumber,
+                        'skipped_count' => array_sum($lossCounts),
+                        'reasons' => $lossCounts,
+                    ]);
+                }
             }
 
 

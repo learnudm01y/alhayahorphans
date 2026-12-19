@@ -2984,7 +2984,8 @@ $groupedFields = $sorted;
             ];
 
             foreach ($fieldsData as $fieldKey => $fieldValue) {
-                $cleanFieldKey = str_replace('field_', '', $fieldKey);
+                // البادئة تُزال من الرأس فقط، وإلا اقتُلعت 'field_' من وسط المفتاح فبُنِي اسم عمود لا وجود له.
+                $cleanFieldKey = str_starts_with($fieldKey, 'field_') ? substr($fieldKey, 6) : $fieldKey;
 
                 // 🆕 للمتوفين: تخزين حقول السكن في portal_general_registration_field_values
                 if ($isDeceased && in_array($fieldKey, $housingFieldKeys)) {
@@ -3535,11 +3536,11 @@ $groupedFields = $sorted;
             }
 
             if (!empty($unmappedFieldKeys)) {
-                Log::warning('UPDATE_SPONSORSHIP_UNMAPPED_FIELDS', [
+                // ليست فقدًا: القيمة محفوظة في portal_general_registration_field_values، وغياب عمود النسخ في data قرار — لهذا معلوماتي لا تحذير (الإنتاج LOG_LEVEL=warning فلا يزاحم الحوادث الحقيقية في ذيل اللوغ).
+                Log::info('UPDATE_SPONSORSHIP_UNMAPPED_FIELDS', [
                     'sponsorship_id' => $sponsorship->id,
                     'unmapped_count' => count($unmappedFieldKeys),
                     'unmapped_keys_sample' => array_slice($unmappedFieldKeys, 0, 30),
-                    'note' => 'هذه الحقول وصلت من الفورم لكن لا يوجد عمود مطابق لها في جدول data أو لم يتم دعمها في mapping.',
                 ]);
             }
 
