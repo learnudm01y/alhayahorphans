@@ -243,6 +243,10 @@
                     'personIdentity' => $data->data_id_number,
                     'personName' => trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? '')),
                 ])
+                @include('admin.dashboard.records_management.partials.guardian_to_civil_registry', [
+                    'recordId' => $data->id,
+                    'personIdentity' => $data->data_id_number,
+                ])
                 <form action="{{ route('admin.records.management.delete', $data->id) }}" method="POST" style="display:inline;" onsubmit="return confirm('هل أنت متأكد من حذف السجل؟');">
                     @csrf
                     @method('DELETE')

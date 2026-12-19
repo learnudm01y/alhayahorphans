@@ -1,7 +1,16 @@
 @extends('admin.dashboard.toolbars.index')
 
 @section('content')
+@php
+    // قيم معيل السجل تصل عبر رابط زر «بيانات المعيل إلى السجل المدني»: تتقدّم على المحفوظ ولا تُحفظ تلقائياً
+    $prefill = \App\Support\GuardianRegistryPrefill::fromRequest();
+@endphp
 <div class="container-fluid py-4">
+    @if($prefill !== [])
+        <div class="alert alert-info py-2">
+            عُرضت {{ count($prefill) }} خانة من بيانات معيل الملف فوق المحفوظ — راجعها قبل الحفظ.
+        </div>
+    @endif
     <div class="row justify-content-center">
         <div class="col-lg-12"> <!-- تم تكبير العرض من col-lg-10 إلى col-lg-12 -->
             <div class="card shadow-lg border-0">
@@ -24,19 +33,19 @@
                                 <div class="row g-4">
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">الاسم الأول</label>
-                                        <input type="text" name="CI_FIRST_ARB" class="form-control" value="{{ $person->CI_FIRST_ARB }}">
+                                        <input type="text" name="CI_FIRST_ARB" class="form-control" value="{{ $prefill['CI_FIRST_ARB'] ?? $person->CI_FIRST_ARB }}">
                                     </div>
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">اسم الأب</label>
-                                        <input type="text" name="CI_FATHER_ARB" class="form-control" value="{{ $person->CI_FATHER_ARB }}">
+                                        <input type="text" name="CI_FATHER_ARB" class="form-control" value="{{ $prefill['CI_FATHER_ARB'] ?? $person->CI_FATHER_ARB }}">
                                     </div>
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">اسم الجد</label>
-                                        <input type="text" name="CI_GRAND_FATHER_ARB" class="form-control" value="{{ $person->CI_GRAND_FATHER_ARB }}">
+                                        <input type="text" name="CI_GRAND_FATHER_ARB" class="form-control" value="{{ $prefill['CI_GRAND_FATHER_ARB'] ?? $person->CI_GRAND_FATHER_ARB }}">
                                     </div>
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">اسم العائلة</label>
-                                        <input type="text" name="CI_FAMILY_ARB" class="form-control" value="{{ $person->CI_FAMILY_ARB }}">
+                                        <input type="text" name="CI_FAMILY_ARB" class="form-control" value="{{ $prefill['CI_FAMILY_ARB'] ?? $person->CI_FAMILY_ARB }}">
                                     </div>
                                     <div class="col-md-2 flex-grow-1">
                                         <label class="form-label">اسم الأم</label>
@@ -47,7 +56,7 @@
                             {{-- بيانات الميلاد --}}
                             <div class="col-md-4">
                                 <label class="form-label">تاريخ الميلاد</label>
-                                <input type="date" name="CI_BIRTH_DT" class="form-control" value="{{ \Carbon\Carbon::parse($person->CI_BIRTH_DT)->format('Y-m-d') }}">
+                                <input type="date" name="CI_BIRTH_DT" class="form-control" value="{{ $prefill['CI_BIRTH_DT'] ?? \Carbon\Carbon::parse($person->CI_BIRTH_DT)->format('Y-m-d') }}">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label"> دولة الميلاد</label>
@@ -75,8 +84,8 @@
                             <div class="col-md-4">
                                 <label class="form-label">الجنس</label>
                                 <select name="CI_SEX_CD" class="form-control">
-                                    <option value="1" @if($person->CI_SEX_CD == 1) selected @endif>ذكر</option>
-                                    <option value="2" @if($person->CI_SEX_CD == 2) selected @endif>أنثى</option>
+                                    <option value="1" @if((int) ($prefill['CI_SEX_CD'] ?? $person->CI_SEX_CD) === 1) selected @endif>ذكر</option>
+                                    <option value="2" @if((int) ($prefill['CI_SEX_CD'] ?? $person->CI_SEX_CD) === 2) selected @endif>أنثى</option>
                                 </select>
                             </div>
                             <div class="col-md-4">

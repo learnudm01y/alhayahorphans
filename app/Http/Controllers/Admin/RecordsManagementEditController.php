@@ -1399,6 +1399,47 @@ class RecordsManagementEditController extends Controller
     }
 
     /**
+     * توجيه بيانات المعيل إلى السجل المدني: نموذج إضافة عند غيابه، وتسجيله القائم عند وجوده.
+     * القراءة فقط هنا — الكتابة تبقى داخل نموذج السجل المدني بعد مراجعة المشرف.
+     */
+    public function guardianToCivilRegistry($id)
+    {
+        $data = Data::find($id);
+        if (!$data) {
+            return redirect()->back()->with('error', 'السجل غير موجود');
+        }
+
+        $identity = $this->normalizeIdentity($data->data_id_number);
+        if (!preg_match('/^\d{1,20}$/', $identity)) {
+            return redirect()->back()->with('error', 'رقم هوية المعيل غير صالح للإرسال إلى السجل المدني');
+        }
+
+        // الحقل الفارغ يبقى فارغاً: لا يخترع النموذج اسماً نيابة عن المشرف
+        $prefill = array_filter([
+            'CI_FIRST_ARB' => trim((string) $data->data_first_name),
+            'CI_FATHER_ARB' => trim((string) $data->data_father_name),
+            'CI_GRAND_FATHER_ARB' => trim((string) $data->data_grand_father_name),
+            'CI_FAMILY_ARB' => trim((string) $data->data_family_name),
+            'CI_BIRTH_DT' => $this->normalizeCivilDate($data->data_birth_date),
+            'CI_SEX_CD' => in_array((int) $data->data_gender, [1, 2], true) ? (string) (int) $data->data_gender : null,
+        ], static function ($value): bool {
+            return $value !== null && $value !== '';
+        });
+
+        $person = DB::connection('civilregistry')->table('persons')
+            ->where('CI_ID_NUM', (int) $identity)
+            ->first();
+
+        if ($person) {
+            return redirect()
+                ->route('civil-registry.edit', array_merge(['id' => $person->ID], $prefill));
+        }
+
+        return redirect()
+            ->route('civil-registry.create', array_merge($prefill, ['CI_ID_NUM' => $identity]));
+    }
+
+    /**
      * معاينة ما سيحدث لمرفقات الفرد قبل حذفه: نفس قرار الحارس المستعمل في الحذف نفسه.
      */
     public function familyMemberDeletePreview($id)

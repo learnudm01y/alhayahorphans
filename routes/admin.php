@@ -195,6 +195,11 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
         ->middleware('permission:تعديل سجل')
         ->name('records-management.family-member-delete-preview');
 
+    // بيانات المعيل إلى السجل المدني: يفتح النموذج المعبّأ، ولا يكتب في السجل المدني
+    Route::get('records-management/guardian-to-civil-registry/{id}', [RecordsManagementEditController::class, 'guardianToCivilRegistry'])
+        ->middleware('permission:إضافة مواطن')
+        ->name('records-management.guardian-to-civil-registry');
+
     // نقل فرد الأسرة إلى معيل آخر: استعلام اسم المعيل ثم التنفيذ
     Route::get('records-management/lookup-guardian', [RecordsManagementEditController::class, 'lookupGuardian'])
         ->middleware('permission:تعديل سجل')
