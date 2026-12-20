@@ -81,9 +81,6 @@ class BulkExportSponsorshipForms implements ShouldQueue
     private const RCLONE_REPORT_TIMEOUT = 600;    // رفع تقرير الإكسل
     private const RUN_LOCK_TTL = 3600;            // يُجدَّد مع كل تقدّم، فينتهي وحده لو توقف التشغيل
 
-    /** كاش لنتيجة hasTable لتجنب تكرار الاستعلام لكل كفالة */
-    private ?bool $hasAdditionalDeceasedTable = null;
-
     /**
      * @param int      $sponsorId           معرف الجمعية
      * @param int|null $sponsorshipStatusId معرف حالة الكفالة (اختياري)
@@ -523,14 +520,14 @@ class BulkExportSponsorshipForms implements ShouldQueue
                             }
                         }
 
-                        $relatedIdentities = $this->relatedAttachmentIdentities($sponsorship);
+                        $relatedIdentities = self::relatedAttachmentIdentities($sponsorship);
                         $attachments = Attachment::whereIn('person_identity_number', $relatedIdentities)
                             ->orderBy('id')
                             ->get()
                             ->unique('id');
 
                         foreach ($attachments as $attachment) {
-                            $sourcePath = $this->resolveAttachmentPath($attachment->file_path);
+                            $sourcePath = self::resolveAttachmentPath($attachment->file_path);
                             if (!$sourcePath) {
                                 $recordFailed = true;
                                 Log::warning('BulkExportSponsorshipForms: Attachment file is missing from public archive', [
@@ -543,7 +540,7 @@ class BulkExportSponsorshipForms implements ShouldQueue
 
                             if ($this->exportAttachments) {
                                 $originalName = basename(str_replace('\\', '/', (string) ($attachment->stored_file_name ?: $sourcePath)));
-                                $safeName = $this->sanitizeExportName($originalName);
+                                $safeName = self::sanitizeExportName($originalName);
                                 $targetPath = $personDir . DIRECTORY_SEPARATOR . $attachment->id . '_' . $safeName;
 
                                 if (!copy($sourcePath, $targetPath)) {
@@ -1002,8 +999,15 @@ class BulkExportSponsorshipForms implements ShouldQueue
         return $query;
     }
 
-    private function relatedAttachmentIdentities(Sponsorship $sponsorship): array
+    /**
+     * هويات المرفقات المرتبطة بالكفالة (المكفول/المعيل/الآباء المتوفون/الأسرة).
+     * تُستعمل أيضاً من زر «تصدير المرفقات إلى الدرايف» في شاشة المكفولين.
+     */
+    public static function relatedAttachmentIdentities(Sponsorship $sponsorship): array
     {
+        /** كاش لنتيجة hasTable لتجنب تكرار الاستعلام لكل كفالة */
+        static $hasAdditionalDeceasedTable = null;
+
         $identities = array_filter([
             trim((string) $sponsorship->identity_number),
             trim((string) $sponsorship->guardian_identity_number),
@@ -1031,7 +1035,7 @@ class BulkExportSponsorshipForms implements ShouldQueue
                 $identities[] = trim((string) ($deceased->mother_id ?? ''));
             }
 
-            if ($this->hasAdditionalDeceasedTable ??= DB::getSchemaBuilder()->hasTable('additional_deceased')) {
+            if ($hasAdditionalDeceasedTable ??= DB::getSchemaBuilder()->hasTable('additional_deceased')) {
                 $identities = array_merge(
                     $identities,
                     DB::table('additional_deceased')
@@ -1049,7 +1053,7 @@ class BulkExportSponsorshipForms implements ShouldQueue
         })));
     }
 
-    private function resolveAttachmentPath(?string $filePath): ?string
+    public static function resolveAttachmentPath(?string $filePath): ?string
     {
         $relativePath = ltrim(str_replace('\\', '/', (string) $filePath), '/');
 
@@ -1087,7 +1091,7 @@ class BulkExportSponsorshipForms implements ShouldQueue
         }
     }
 
-    private function sanitizeExportName(string $name): string
+    public static function sanitizeExportName(string $name): string
     {
         $name = preg_replace('/[<>:"\/\\\\|?*\x00-\x1F]/u', '_', $name);
         $name = trim((string) $name, '. ');

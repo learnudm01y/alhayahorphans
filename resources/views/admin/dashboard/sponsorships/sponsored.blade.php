@@ -2457,6 +2457,63 @@
                 });
             });
 
+            // تصدير مرفقات المكفول إلى Google Drive بنفس مسار التصدير الجماعي
+            $(document).on('click', '.export-attachments-drive', function() {
+                const btn = $(this);
+                const sponsorshipId = btn.data('id');
+                const name = String(btn.data('name') || '').trim();
+
+                const safeName = $('<div>').text(name || String(sponsorshipId)).html();
+
+                Swal.fire({
+                    title: 'تصدير المرفقات إلى Google Drive؟',
+                    html: '<strong>' + safeName + '</strong><br>تُرفع مرفقات المكفول إلى مجلده في الدرايف بنفس مسار التصدير.',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonColor: '#3085d6',
+                    cancelButtonColor: '#6c757d',
+                    confirmButtonText: 'نعم، صدّر المرفقات',
+                    cancelButtonText: 'إلغاء'
+                }).then((result) => {
+                    if (!result.isConfirmed) {
+                        return;
+                    }
+
+                    btn.prop('disabled', true);
+
+                    $.ajax({
+                        url: `/admin/sponsorships/${sponsorshipId}/export-attachments-drive`,
+                        type: 'POST',
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        },
+                        data: {
+                            _token: '{{ csrf_token() }}'
+                        },
+                        success: function(response) {
+                            Swal.fire(
+                                response.success ? 'تم' : 'لم تُنفَّذ العملية',
+                                response.message,
+                                response.success ? 'success' : 'warning'
+                            );
+                        },
+                        error: function(xhr) {
+                            let message = 'تعذّر التصدير، أعد المحاولة.';
+                            if (xhr.responseJSON && xhr.responseJSON.message) {
+                                message = xhr.responseJSON.message;
+                            } else if (xhr.status === 403) {
+                                message = 'لا صلاحية لهذا الحساب.';
+                            }
+                            Swal.fire('خطأ', message, 'error');
+                        },
+                        complete: function() {
+                            btn.prop('disabled', false);
+                        }
+                    });
+                });
+            });
+
             // Regenerate File Number
             $(document).on('click', '.regenerate-file-number', function() {
                 const btn = $(this);

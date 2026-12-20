@@ -300,6 +300,9 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::get('sponsorships/{id}/data-form', [SponsorshipController::class, 'downloadDataForm'])
         ->middleware('permission:عرض قسم الكفالات|عرض المكفولين')
         ->name('sponsorships.data-form');
+    Route::post('sponsorships/{id}/export-attachments-drive', [SponsorshipController::class, 'exportAttachmentsToDrive'])
+        ->middleware('permission:عرض قسم الكفالات|عرض المكفولين')
+        ->name('sponsorships.export-attachments-drive');
     Route::get('sponsorships/unsponsored', [SponsorshipController::class, 'unsponsored'])
         ->middleware('permission:عرض قسم الكفالات|عرض غير المكفولين')
         ->name('sponsorships.unsponsored');

@@ -37,7 +37,7 @@ class SponsorshipsDataTable extends DataTable
                 return DeceasedIdentityIndex::cell($row->identity_number, DeceasedIdentityIndex::fullLabels());
             })
             ->editColumn('orphan_name', function ($row) {
-                return $row->orphan_name ?: '-';
+                return view('admin.dashboard.sponsorships.partials.name-with-drive-export', compact('row'))->render();
             })
             ->editColumn('guardian_name', function ($row) {
                 return $row->guardian_name ?: '-';
@@ -350,7 +350,7 @@ class SponsorshipsDataTable extends DataTable
             ->addColumn('actions', function ($row) {
                 return view('admin.dashboard.sponsorships.partials.actions', compact('row'))->render();
             })
-            ->rawColumns(['sponsor_name', 'sponsorship_status', 'sponsorship_status_dropdown', 'remaining_days', 'bank_account_numbers', 'actions', 'identity_number', 'guardian_identity', 'account_holder_id'])
+            ->rawColumns(['sponsor_name', 'sponsorship_status', 'sponsorship_status_dropdown', 'remaining_days', 'bank_account_numbers', 'actions', 'identity_number', 'guardian_identity', 'account_holder_id', 'orphan_name'])
             ->filter(function ($query) {
                 self::applyRequestFilters($query);
                 self::applyDeathStatusFilter($query);

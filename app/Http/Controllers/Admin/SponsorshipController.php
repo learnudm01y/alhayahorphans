@@ -1571,6 +1571,146 @@ class SponsorshipController extends Controller
     }
 
     /**
+     * تصدير مرفقات المكفول إلى Google Drive بنفس آلية التصدير الجماعي:
+     * {الجهة}/{الاسم}_{الهوية}/{attachment_id}_{stored_file_name}
+     */
+    public function exportAttachmentsToDrive($id)
+    {
+        $sponsorship = Sponsorship::findOrFail($id);
+        $sponsor = $sponsorship->sponsor;
+
+        if (!$sponsor) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا توجد جهة داعمة مرتبطة بهذا المكفول.',
+            ], 422);
+        }
+
+        if (!$sponsor->google_drive_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'الرفع إلى Google Drive غير مفعّل لهذه الجهة الداعمة.',
+            ], 422);
+        }
+
+        $rclonePath = config('services.rclone.path', env('RCLONE_PATH'));
+        $rcloneRemote = config('services.rclone.remote_name', env('RCLONE_REMOTE_NAME'));
+        if (!$rclonePath || !$rcloneRemote) {
+            return response()->json([
+                'success' => false,
+                'message' => 'إعدادات Rclone غير مكتملة على الخادم.',
+            ], 500);
+        }
+
+        $identities = \App\Jobs\BulkExportSponsorshipForms::relatedAttachmentIdentities($sponsorship);
+        if ($identities === []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا توجد هويات مسجلة لهذا المكفول لاستخراج مرفقاتها.',
+            ], 422);
+        }
+
+        $attachments = Attachment::whereIn('person_identity_number', $identities)
+            ->orderBy('id')
+            ->get()
+            ->unique('id');
+
+        if ($attachments->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا توجد مرفقات محفوظة لهذا المكفول.',
+            ], 422);
+        }
+
+        // نفس شجرة التصدير الجماعي: مجلد مؤقت يحوي {الاسم}_{الهوية} ثم يُرفع ثم يُحذف
+        $treeDir = storage_path('app/attachments-export/single-' . $sponsorship->id . '-' . Str::random(8));
+        $personDir = $treeDir . DIRECTORY_SEPARATOR . \App\Support\DriveOrphanName::folderName($sponsorship);
+
+        try {
+            if (!mkdir($personDir, 0775, true) && !is_dir($personDir)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'تعذّر إنشاء مجلد التصدير المؤقت على الخادم.',
+                ], 500);
+            }
+
+            $exported = 0;
+            $missing = [];
+
+            foreach ($attachments as $attachment) {
+                $sourcePath = \App\Jobs\BulkExportSponsorshipForms::resolveAttachmentPath($attachment->file_path);
+                if (!$sourcePath) {
+                    $missing[] = $attachment->id;
+                    continue;
+                }
+
+                $originalName = basename(str_replace('\\', '/', (string) ($attachment->stored_file_name ?: $sourcePath)));
+                $safeName = \App\Jobs\BulkExportSponsorshipForms::sanitizeExportName($originalName);
+                $targetPath = $personDir . DIRECTORY_SEPARATOR . $attachment->id . '_' . $safeName;
+
+                if (!copy($sourcePath, $targetPath)) {
+                    $missing[] = $attachment->id;
+                    continue;
+                }
+
+                $exported++;
+            }
+
+            if ($exported === 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'لا يوجد ملف مرفقات موجود على الخادم لتصديره.',
+                ], 422);
+            }
+
+            $uploadResult = app(\App\Services\RcloneGoogleDriveService::class)->uploadTree(
+                $treeDir,
+                trim((string) $sponsor->sponsor_name) ?: \App\Support\DriveOrphanName::FALLBACK_ORG,
+                null,
+                900
+            );
+
+            if (!$uploadResult['success']) {
+                Log::error('Sponsorship attachments Google Drive export failed', [
+                    'sponsorship_id' => $sponsorship->id,
+                    'sponsor_id' => $sponsor->id,
+                    'exported' => $exported,
+                    'missing' => count($missing),
+                    'error' => $uploadResult['message'] ?? 'Unknown error',
+                ]);
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'فشل رفع المرفقات إلى Google Drive: ' . ($uploadResult['message'] ?? 'خطأ غير معروف'),
+                ], 500);
+            }
+
+            Log::info('Sponsorship attachments exported to Google Drive', [
+                'sponsorship_id' => $sponsorship->id,
+                'sponsor_id' => $sponsor->id,
+                'exported' => $exported,
+                'missing' => count($missing),
+                'remote_path' => $uploadResult['remote_path'],
+            ]);
+
+            $message = sprintf('تم تصدير %d مرفقاً إلى Google Drive.', $exported);
+            if ($missing !== []) {
+                $message .= sprintf(' تُخطّي %d مرفقاً لعدم وجود ملفه على الخادم.', count($missing));
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'exported' => $exported,
+                'missing' => count($missing),
+                'remote_path' => $uploadResult['remote_path'],
+            ]);
+        } finally {
+            \Illuminate\Support\Facades\File::deleteDirectory($treeDir);
+        }
+    }
+
+    /**
      * Display unsponsored people - Shows unified people table
      */
     public function unsponsored(UnifiedPeopleDataTable $dataTable)
