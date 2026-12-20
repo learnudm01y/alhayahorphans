@@ -335,6 +335,43 @@ class ShowGeneralRegisrationController extends Controller
     }
 
     /**
+     * صاحب مرفق مسار التسجيل القديم (attachments[docTypeId][] بلا شخص):
+     * نطاق نوع الوثيقة يحدد الشخص كما في صفحة التحديث — المتوفى ثم فرد
+     * الأسرة ثم المعيل ثم المكفول. عند تعدّد الأشخاص في النطاق (أب وأم
+     * متوفيان أو عدة أفراد) لا تمييز في هذا المسار، فيُرجع null ويبقى
+     * الحفظ بهوية المكفول كما كان.
+     */
+    private function resolveLegacyAttachmentOwner($documentType, array $people): ?array
+    {
+        foreach (['deceased', 'family', 'basic', 'sponsored'] as $scope) {
+            if (!$this->documentTypeMatchesScope($documentType, $scope)) {
+                continue;
+            }
+
+            $matches = array_values(array_filter(
+                $people,
+                fn (array $person) => ($person['scope'] ?? '') === $scope
+            ));
+
+            if (count($matches) === 1) {
+                return $matches[0];
+            }
+
+            if (count($matches) > 1) {
+                Log::warning('LEGACY_ATTACHMENT_OWNER_AMBIGUOUS', [
+                    'doc_type' => (string) ($documentType->pref ?: $documentType->id),
+                    'scope' => $scope,
+                    'identities' => array_column($matches, 'identity'),
+                ]);
+
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * هل المرفق إجباري في نطاق هذه البطاقة؟ المرجع أعمدة الإلزام في
      * admin/DocumentType_name (*_required)، وبطاقات المكفول إجبارية دائماً
      * لعدم وجود عمود خاص بها.
@@ -1026,15 +1063,22 @@ class ShowGeneralRegisrationController extends Controller
             }
             $covered[(string) ($stagedUpload['person_key'] ?? '')][(string) $stagedUpload['doc_type_id']] = true;
         }
-        // نموذج أقدم يرسل files[] بلا شخص: تُحسب لبطاقة المكفول كما في السابق
-        foreach (array_keys($validAttachments) as $docTypeId) {
-            $covered['sponsored'][(string) $docTypeId] = true;
-        }
-
         $people = $this->buildUpdateAttachmentPeople($sponsorship, $request, $this->attachmentFamilyMembers($sponsorship), [
             'deceased_doc_count' => count($buckets['deceased'] ?? []),
             'show_mother_death_fields' => !$this->motherIsAlive($sponsorship, $request),
         ]);
+
+        // نموذج أقدم يرسل files[] بلا شخص: تُحسب لبطاقة المكفول كما في السابق،
+        // وتُضاف لبطاقة صاحبها حسب نطاق نوع الوثيقة كما عند الحفظ.
+        foreach (array_keys($validAttachments) as $docTypeId) {
+            $covered['sponsored'][(string) $docTypeId] = true;
+
+            $legacyDocType = \App\Models\DocumentType::find($docTypeId);
+            $legacyOwner = $legacyDocType ? $this->resolveLegacyAttachmentOwner($legacyDocType, $people) : null;
+            if ($legacyOwner !== null) {
+                $covered[(string) $legacyOwner['key']][(string) $docTypeId] = true;
+            }
+        }
 
         // قسم أفراد الأسرة مطفأ في إعدادات الجمعية = بطاقاتهم غير ظاهرة أصلاً
         $showFamilyMembersSection = !isset($fieldSettings->field_family_members_section)
@@ -4345,6 +4389,13 @@ $groupedFields = $sorted;
 
                 $uploadedCount = 0;
 
+                // أصحاب المرفقات بنفس مصادر صفحة التحديث، لتنسب مرفقات هذا
+                // المسار القديم لكل صاحبها (المكفول/المعيل/المتوفى/فرد الأسرة).
+                $attachmentPeople = $this->buildUpdateAttachmentPeople($sponsorship, $request, $this->attachmentFamilyMembers($sponsorship), [
+                    'deceased_doc_count' => count($this->groupDocumentTypesByScope($this->getEnabledDocumentTypes($sponsorship->sponsor_id), $sponsorship->sponsor_id)['deceased'] ?? []),
+                    'show_mother_death_fields' => !$this->motherIsAlive($sponsorship, $request),
+                ]);
+
                 $progressBytesTotal = 0;
                 foreach ($validAttachments as $progressFiles) {
                     foreach ((array) $progressFiles as $progressFile) {
@@ -4419,6 +4470,8 @@ $groupedFields = $sorted;
                         }
 
                         $saveLocalForDoc = in_array((int)$docTypeId, $saveLocalDocIds);
+                        $legacyOwner = $this->resolveLegacyAttachmentOwner($documentType, $attachmentPeople);
+                        $ownerIdentity = (string) ($legacyOwner['identity'] ?? $sponsorship->identity_number);
 
                         $fileIndex = 0;
                         foreach ((array)$files as $file) {
@@ -4428,7 +4481,7 @@ $groupedFields = $sorted;
                             $driveFileName = DriveAttachmentName::make(
                                 $orphanName,
                                 $fileIdNumberAttach,
-                                $sponsorship->identity_number,
+                                $ownerIdentity,
                                 $documentType->description ?: $documentTypeName
                             );
 
@@ -4446,7 +4499,7 @@ $groupedFields = $sorted;
 
                             if (!$uploadResult['success']) {
                                 Log::error('RCLONE_UPLOAD_FAILED', [
-                                    'identity' => $sponsorship->identity_number,
+                                    'identity' => $ownerIdentity,
                                     'document_type' => $documentTypeName,
                                     'error' => $uploadResult['message'] ?? 'Unknown error',
                                 ]);
@@ -4455,12 +4508,12 @@ $groupedFields = $sorted;
 
                             // حفظ محلي + DB فقط إذا كان مفعّلاً لهذا النوع من الوثائق
                             if ($saveLocalForDoc) {
-                                $existingLocalCount = Attachment::where('person_identity_number', $sponsorship->identity_number)
+                                $existingLocalCount = Attachment::where('person_identity_number', $ownerIdentity)
                                     ->where('file_type', $docTypeId)
                                     ->count();
                                 $localSerial = $existingLocalCount > 0 ? '_' . ($existingLocalCount + 1) : '';
                                 $localTimestamp = date('Ymd_His');
-                                $localFileName = "{$documentTypeName}_{$fileIdNumberAttach}_{$sponsorship->identity_number}_{$localTimestamp}{$localSerial}.{$extension}";
+                                $localFileName = "{$documentTypeName}_{$fileIdNumberAttach}_{$ownerIdentity}_{$localTimestamp}{$localSerial}.{$extension}";
                                 $localFolder = 'uploads/' . $fileIdNumberAttach;
                                 $localPath = $file->storeAs($localFolder, $localFileName, 'public');
 
@@ -4468,7 +4521,7 @@ $groupedFields = $sorted;
                                 $storedFileName = $localFileName;
 
                                 Attachment::create([
-                                    'person_identity_number' => $sponsorship->identity_number,
+                                    'person_identity_number' => $ownerIdentity,
                                     'stored_file_name' => $storedFileName,
                                     'file_path' => $filePath,
                                     'file_type' => $docTypeId,
@@ -4478,20 +4531,20 @@ $groupedFields = $sorted;
                                 $uploadedCount++;
 
                                 Log::info('ATTACHMENT_SAVED_LOCAL', [
-                                    'identity' => $sponsorship->identity_number,
+                                    'identity' => $ownerIdentity,
                                     'doc_type' => $documentTypeName,
                                     'local_path' => $filePath,
                                 ]);
                             } else {
                                 Log::info('ATTACHMENT_SKIPPED_NO_SAVE_LOCAL', [
-                                    'identity' => $sponsorship->identity_number,
+                                    'identity' => $ownerIdentity,
                                     'doc_type' => $documentTypeName,
                                     'rclone_remote_path' => $uploadResult['remote_path'] ?? null,
                                 ]);
                             }
 
                             Log::info('ATTACHMENT_UPLOADED_VIA_RCLONE', [
-                                'identity' => $sponsorship->identity_number,
+                                'identity' => $ownerIdentity,
                                 'doc_type' => $documentTypeName,
                                 'saved_local' => $saveLocalForDoc,
                             ]);
@@ -4524,12 +4577,15 @@ $groupedFields = $sorted;
                             $fileType = $documentType->pref ?: 'وثيقة';
 
                             // اسم الملف: pref_رقم_الملف_رقم_الهوية + رقم تسلسلي لتجنب الكتابة فوق القديم
-                            $existingCount = Attachment::where('person_identity_number', $sponsorship->identity_number)
+                            $legacyOwner = $this->resolveLegacyAttachmentOwner($documentType, $attachmentPeople);
+                            $ownerIdentity = (string) ($legacyOwner['identity'] ?? $sponsorship->identity_number);
+
+                            $existingCount = Attachment::where('person_identity_number', $ownerIdentity)
                                 ->where('file_type', $fileType)
                                 ->count();
                             $serial = $existingCount > 0 ? '_' . ($existingCount + 1) : '';
                             $timestamp = date('Ymd_His');
-                            $newFileName = "{$fileType}_{$fileIdNumberAttach}_{$sponsorship->identity_number}_{$timestamp}{$serial}.{$extension}";
+                            $newFileName = "{$fileType}_{$fileIdNumberAttach}_{$ownerIdentity}_{$timestamp}{$serial}.{$extension}";
                             $folder = 'uploads/' . $fileIdNumberAttach;
 
                             if ($folder === 'public' || $folder === 'public/') {
@@ -4542,7 +4598,7 @@ $groupedFields = $sorted;
 
                             // حفظ في قاعدة البيانات
                             Attachment::create([
-                                'person_identity_number' => $sponsorship->identity_number,
+                                'person_identity_number' => $ownerIdentity,
                                 'stored_file_name' => $newFileName,
                                 'file_path' => 'storage/' . $path,
                                 'file_type' => $docTypeId,
@@ -4552,7 +4608,7 @@ $groupedFields = $sorted;
                             $uploadedCount++;
 
                             Log::info('ATTACHMENT_UPLOADED_LOCAL', [
-                                'identity' => $sponsorship->identity_number,
+                                'identity' => $ownerIdentity,
                                 'doc_type' => $documentType->description,
                                 'filename' => $newFileName,
                                 'folder' => $folder,
@@ -4613,6 +4669,8 @@ $groupedFields = $sorted;
                     }
 
                     // معالجة كل ملف
+                    $legacyOwner = $this->resolveLegacyAttachmentOwner($documentType, $attachmentPeople);
+                    $ownerIdentity = (string) ($legacyOwner['identity'] ?? $sponsorship->identity_number);
                     $fileIndex = 0;
                     foreach ((array)$files as $file) {
                         $fileIndex++;
@@ -4625,7 +4683,7 @@ $groupedFields = $sorted;
                         $filename = DriveAttachmentName::make(
                             $orphanName,
                             $localFileNumber === '' ? null : str_pad($localFileNumber, 6, '0', STR_PAD_LEFT),
-                            $sponsorship->identity_number,
+                            $ownerIdentity,
                             ($documentType->description ?: 'وثيقة') . ($fileIndex === 1 ? '' : '_' . $fileIndex),
                             $extension
                         );
@@ -4643,7 +4701,7 @@ $groupedFields = $sorted;
                         $webViewLink = $uploadResult['webViewLink'] ?? "https://drive.google.com/file/d/{$fileId}/view";
 
                         Attachment::create([
-                            'person_identity_number' => $sponsorship->identity_number,
+                            'person_identity_number' => $ownerIdentity,
                             'stored_file_name' => $filename,
                             'file_path' => $webViewLink,
                             'file_type' => $docTypeId,
@@ -4652,7 +4710,7 @@ $groupedFields = $sorted;
                         $uploadedCount++;
 
                         Log::info('ATTACHMENT_UPLOADED_TO_GOOGLE_DRIVE', [
-                            'identity' => $sponsorship->identity_number,
+                            'identity' => $ownerIdentity,
                             'doc_type' => $documentType->description,
                             'filename' => $filename,
                             'drive_file_id' => $fileId,
