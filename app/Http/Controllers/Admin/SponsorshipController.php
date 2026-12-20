@@ -1473,7 +1473,7 @@ class SponsorshipController extends Controller
      */
     public function sponsored(SponsorshipsDataTable $dataTable)
     {
-        $sponsors = Sponsor::all();
+        $sponsors = Sponsor::orderBy('sponsor_name')->get();
         $sponsorshipTypes = TypeOfGuarantee::all();
         $sponsorshipStatuses = SponsorshipStatus::all();
         $bankNames = BankName::all();
@@ -2551,6 +2551,24 @@ class SponsorshipController extends Controller
                     'health_description' => ['title' => 'وصف الحالة الصحية', 'callback' => function($s) use ($childFormService) {
                         return $childFormService->healthDescriptionFor($s) ?: '-';
                     }],
+                    'deceased_father_name' => ['title' => 'اسم الأب المتوفى', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedFatherNameFor($s) ?: '-';
+                    }],
+                    'deceased_father_id' => ['title' => 'هوية الأب', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedFatherIdFor($s) ?: '-';
+                    }],
+                    'deceased_father_death_date' => ['title' => 'تاريخ وفاة الأب', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedFatherDeathDateFor($s) ?: '-';
+                    }],
+                    'deceased_father_death_reason' => ['title' => 'سبب وفاة الأب', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedFatherDeathReasonFor($s) ?: '-';
+                    }],
+                    'deceased_mother_death_date' => ['title' => 'تاريخ وفاة الأم', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedMotherDeathDateFor($s) ?: '-';
+                    }],
+                    'deceased_mother_death_reason' => ['title' => 'سبب وفاة الأم', 'callback' => function($s) use ($childFormService) {
+                        return $childFormService->deceasedMotherDeathReasonFor($s) ?: '-';
+                    }],
                 ];
 
                 // ✅ تحديد الأعمدة المراد تصديرها بناءً على الأعمدة المرئية
@@ -2572,10 +2590,20 @@ class SponsorshipController extends Controller
                     $columnsToExport = $allColumns;
                 }
 
-                // الحقلان الصحيان ليسا عمودين في جدول الكفالات، فيُلحقان دائماً في النهاية.
-                foreach (['health_status', 'health_description'] as $healthColumn) {
-                    unset($columnsToExport[$healthColumn]);
-                    $columnsToExport[$healthColumn] = $allColumns[$healthColumn];
+                // هذه الحقول ليست أعمدة في جدول الكفالات، فتُلحق دائماً في النهاية.
+                $appendedColumns = [
+                    'health_status',
+                    'health_description',
+                    'deceased_father_name',
+                    'deceased_father_id',
+                    'deceased_father_death_date',
+                    'deceased_father_death_reason',
+                    'deceased_mother_death_date',
+                    'deceased_mother_death_reason',
+                ];
+                foreach ($appendedColumns as $appendedColumn) {
+                    unset($columnsToExport[$appendedColumn]);
+                    $columnsToExport[$appendedColumn] = $allColumns[$appendedColumn];
                 }
 
                 Log::info('📊 عدد الأعمدة للتصدير', ['count' => count($columnsToExport)]);

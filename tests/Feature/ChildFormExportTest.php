@@ -154,12 +154,14 @@ class ChildFormExportTest extends TestCase
             $table->string('father_last_name')->nullable();
             $table->string('father_id')->nullable();
             $table->date('father_death_date')->nullable();
+            $table->unsignedBigInteger('father_death_reason')->nullable();
             $table->string('mother_first_name')->nullable();
             $table->string('mother_second_name')->nullable();
             $table->string('mother_third_name')->nullable();
             $table->string('mother_last_name')->nullable();
             $table->string('mother_id')->nullable();
             $table->date('mother_death_date')->nullable();
+            $table->unsignedBigInteger('mother_death_reason')->nullable();
             $table->timestamps();
         });
 
@@ -188,6 +190,11 @@ class ChildFormExportTest extends TestCase
         });
 
         Schema::create('health_statuses', function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->string('description')->nullable();
+        });
+
+        Schema::create('death_reasons', function (Blueprint $table): void {
             $table->bigIncrements('id');
             $table->string('description')->nullable();
         });
@@ -617,7 +624,7 @@ class ChildFormExportTest extends TestCase
         $this->assertNull($this->healthDescriptionValue());
     }
 
-    public function test_full_export_appends_health_columns_last_even_when_visible_columns_are_filtered(): void
+    public function test_full_export_appends_derived_columns_last_even_when_visible_columns_are_filtered(): void
     {
         $adminModel = $this->seedFullExportRouteContext();
         $this->seedHealthStatuses();
@@ -640,11 +647,104 @@ class ChildFormExportTest extends TestCase
         unlink($temp);
 
         $this->assertSame(
-            ['إسم المؤسسة الكافلة', 'الحالة الصحية', 'وصف الحالة الصحية'],
+            [
+                'إسم المؤسسة الكافلة',
+                'الحالة الصحية',
+                'وصف الحالة الصحية',
+                'اسم الأب المتوفى',
+                'هوية الأب',
+                'تاريخ وفاة الأب',
+                'سبب وفاة الأب',
+                'تاريخ وفاة الأم',
+                'سبب وفاة الأم',
+            ],
             $this->extraHeaders($ss)
         );
         $this->assertSame('مريض مزمن', $this->cell($ss, 'AA3'));
         $this->assertSame('يستخدم نظارة', $this->cell($ss, 'AB3'));
+        $this->assertSame('-', $this->cell($ss, 'AC3'));
+    }
+
+    public function test_deceased_father_and_mother_data_resolves_from_dead_people_record(): void
+    {
+        DB::table('sponsorships')->insert([
+            'identity_number' => '1234567890',
+            'internal_file_number' => '100',
+            'relation_id_number' => '200',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('death_reasons')->insert([
+            ['id' => 1, 'description' => 'مرض'],
+            ['id' => 2, 'description' => 'حادث'],
+        ]);
+        DB::table('dead_people')->insert([
+            're_file_id' => '200',
+            'father_first_name' => 'خالد',
+            'father_second_name' => 'يوسف',
+            'father_third_name' => 'سليم',
+            'father_last_name' => 'حسن',
+            'father_id' => '111222333',
+            'father_death_date' => '2020-05-12',
+            'father_death_reason' => 2,
+            'mother_first_name' => 'سعاد',
+            'mother_second_name' => 'محمد',
+            'mother_third_name' => 'سالم',
+            'mother_last_name' => 'حسن',
+            'mother_id' => '777666555',
+            'mother_death_date' => '2022-01-03',
+            'mother_death_reason' => 1,
+        ]);
+
+        [$service, $sponsorship] = $this->exportContext();
+
+        $this->assertSame('خالد يوسف سليم حسن', $service->deceasedFatherNameFor($sponsorship));
+        $this->assertSame('111222333', $service->deceasedFatherIdFor($sponsorship));
+        $this->assertSame('2020-05-12', $service->deceasedFatherDeathDateFor($sponsorship));
+        $this->assertSame('حادث', $service->deceasedFatherDeathReasonFor($sponsorship));
+        $this->assertSame('2022-01-03', $service->deceasedMotherDeathDateFor($sponsorship));
+        $this->assertSame('مرض', $service->deceasedMotherDeathReasonFor($sponsorship));
+    }
+
+    public function test_deceased_parent_fields_are_null_without_dead_people_record(): void
+    {
+        DB::table('sponsorships')->insert([
+            'identity_number' => '1234567890',
+            'internal_file_number' => '100',
+            'relation_id_number' => '200',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        [$service, $sponsorship] = $this->exportContext();
+
+        $this->assertNull($service->deceasedFatherNameFor($sponsorship));
+        $this->assertNull($service->deceasedFatherIdFor($sponsorship));
+        $this->assertNull($service->deceasedFatherDeathDateFor($sponsorship));
+        $this->assertNull($service->deceasedFatherDeathReasonFor($sponsorship));
+        $this->assertNull($service->deceasedMotherDeathDateFor($sponsorship));
+        $this->assertNull($service->deceasedMotherDeathReasonFor($sponsorship));
+    }
+
+    public function test_zero_father_id_is_not_an_identity(): void
+    {
+        DB::table('sponsorships')->insert([
+            'identity_number' => '1234567890',
+            'internal_file_number' => '100',
+            'relation_id_number' => '200',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('dead_people')->insert([
+            're_file_id' => '200',
+            'father_first_name' => 'خالد',
+            'father_id' => '0',
+        ]);
+
+        [$service, $sponsorship] = $this->exportContext();
+
+        $this->assertSame('خالد', $service->deceasedFatherNameFor($sponsorship));
+        $this->assertNull($service->deceasedFatherIdFor($sponsorship));
     }
 
     public function test_dead_people_row_with_zero_mother_id_is_not_death_evidence(): void

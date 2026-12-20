@@ -59,6 +59,7 @@ class ChildFormExportService
     private array $relations = [];
     private array $bankNames = [];
     private array $healthStatuses = [];
+    private array $deathReasons = [];
 
     /**
      * بناء ملف Excel بصيغة استمارة الطفل (القالب A–Y) مع أعمدة إضافية بعد Y.
@@ -195,6 +196,80 @@ class ChildFormExportService
     }
 
     /**
+     * اسم الأب المتوفى الرباعي من سجل الوفيات.
+     */
+    public function deceasedFatherNameFor($sponsorship): ?string
+    {
+        $dead = $this->deadPeopleFor($sponsorship);
+
+        return $this->formatFullName(
+            $dead->father_first_name ?? null,
+            $dead->father_second_name ?? null,
+            $dead->father_third_name ?? null,
+            $dead->father_last_name ?? null
+        );
+    }
+
+    /**
+     * هوية الأب المتوفى؛ الصفر قيمته الافتراضية في القاعدة وليس هوية.
+     */
+    public function deceasedFatherIdFor($sponsorship): ?string
+    {
+        return $this->nonZeroIdentityOrNull($this->deadPeopleFor($sponsorship)?->father_id ?? null);
+    }
+
+    public function deceasedFatherDeathDateFor($sponsorship): ?string
+    {
+        return $this->deathDateText($this->deadPeopleFor($sponsorship)?->father_death_date ?? null);
+    }
+
+    public function deceasedFatherDeathReasonFor($sponsorship): ?string
+    {
+        return $this->deathReasonText($this->deadPeopleFor($sponsorship)?->father_death_reason ?? null);
+    }
+
+    public function deceasedMotherDeathDateFor($sponsorship): ?string
+    {
+        return $this->deathDateText($this->deadPeopleFor($sponsorship)?->mother_death_date ?? null);
+    }
+
+    public function deceasedMotherDeathReasonFor($sponsorship): ?string
+    {
+        return $this->deathReasonText($this->deadPeopleFor($sponsorship)?->mother_death_reason ?? null);
+    }
+
+    private function deathDateText($value): ?string
+    {
+        $value = $this->stringOrNull($value);
+        if ($value === null) {
+            return null;
+        }
+
+        try {
+            return \Illuminate\Support\Carbon::parse($value)->format('Y-m-d');
+        } catch (\Throwable) {
+            return $value;
+        }
+    }
+
+    /**
+     * معرّف سبب الوفاة يُترجم إلى وصفه، أما النص الحر فيُترك كما هو.
+     */
+    private function deathReasonText($value): ?string
+    {
+        $value = $this->stringOrNull($value);
+        if ($value === null) {
+            return null;
+        }
+
+        if (!is_numeric($value)) {
+            return $value;
+        }
+
+        return $this->stringOrNull($this->deathReasons[(int) $value] ?? null);
+    }
+
+    /**
      * منع تحويل أرقام الهوية/الآيبان إلى أرقام علمية: خلايا نصية صريحة.
      */
     private function forceTextCells($sheet, int $lastDataRow, array $extraColumns): void
@@ -279,6 +354,7 @@ class ChildFormExportService
         $this->relations = [];
         $this->bankNames = [];
         $this->healthStatuses = [];
+        $this->deathReasons = [];
 
         foreach ($rows->chunk(500) as $chunk) {
             $identities = $chunk->pluck('identity_number')->filter()->unique()->values()->all();
@@ -369,6 +445,12 @@ class ChildFormExportService
             if (Schema::hasTable('health_statuses')) {
                 DB::table('health_statuses')->get()->each(function ($record) {
                     $this->healthStatuses[(int) $record->id] = $record->description;
+                });
+            }
+
+            if (Schema::hasTable('death_reasons')) {
+                DB::table('death_reasons')->get()->each(function ($record) {
+                    $this->deathReasons[(int) $record->id] = $record->description;
                 });
             }
         }
