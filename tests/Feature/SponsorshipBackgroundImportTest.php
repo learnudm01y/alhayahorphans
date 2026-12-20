@@ -280,6 +280,39 @@ class SponsorshipBackgroundImportTest extends TestCase
         app(SponsorshipController::class)->importStatus($this->request(['import_id' => $response->getData(true)['import_id']], userId: 42));
     }
 
+    public function test_viewed_completed_import_disappears_after_dismiss(): void
+    {
+        Queue::fake();
+        $response = app(SponsorshipController::class)->import($this->request());
+        $importId = $response->getData(true)['import_id'];
+        Queue::pushed(ImportSponsorshipsJob::class)[0]->handle();
+        $this->assertSame('completed', ExportStatus::get('sponsorship_import:' . $importId)['stage']);
+
+        $dismiss = app(SponsorshipController::class)->importStatusDismiss($this->request())->getData(true);
+        $this->assertTrue($dismiss['success']);
+
+        $this->assertNull(ExportStatus::get('sponsorship_import:' . $importId));
+        $this->assertNull(app(SponsorshipController::class)->importStatus($this->request())->getData(true)['status']);
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        app(SponsorshipController::class)->importStatus($this->request(['import_id' => $importId]));
+    }
+
+    public function test_dismiss_keeps_running_imports_and_foreign_users_out(): void
+    {
+        Queue::fake();
+        $response = app(SponsorshipController::class)->import($this->request());
+        $importId = $response->getData(true)['import_id'];
+        app(SponsorshipController::class)->importStatusDismiss($this->request());
+        $this->assertSame('queued', app(SponsorshipController::class)->importStatus($this->request())->getData(true)['status']['stage']);
+
+        Queue::pushed(ImportSponsorshipsJob::class)[0]->handle();
+        app(SponsorshipController::class)->importStatusDismiss($this->request(['import_id' => $importId], userId: 42));
+        $this->assertSame('completed', app(SponsorshipController::class)->importStatus($this->request())->getData(true)['status']['stage']);
+
+        app(SponsorshipController::class)->importStatusDismiss($this->request());
+        $this->assertNull(app(SponsorshipController::class)->importStatus($this->request())->getData(true)['status']);
+    }
+
     public function test_import_never_writes_to_civil_registry(): void
     {
         Schema::connection('civilregistry')->create('persons', function (Blueprint $table): void {
@@ -355,6 +388,8 @@ class SponsorshipBackgroundImportTest extends TestCase
         $this->assertStringContainsString('names_updated', $blade);
         $this->assertStringContainsString('summary.linked', $blade);
         $this->assertStringContainsString('summary.unlinked', $blade);
+        $this->assertStringContainsString('admin.sponsorships.import-status.dismiss', $blade);
+        $this->assertStringContainsString("$('#sponsorship_background_import').prop('hidden', true)", $blade);
         $this->assertStringContainsString("$('#importExcelForm input, #importExcelForm select').prop('disabled', true)", $blade);
     }
 }

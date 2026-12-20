@@ -2513,6 +2513,7 @@ class SponsorshipController extends Controller
                 // وتُعرَّف هنا الأعمدة الإضافية التي لا نظير لها في القالب فقط
                 $childFormService = app(\App\Services\ChildFormExportService::class);
                 $allColumns = [
+                    'orphan_name' => ['title' => 'الإسم', 'callback' => function($s) { return $s->orphan_name ?: '-'; }],
                     'sponsor_name' => ['title' => 'إسم المؤسسة الكافلة', 'callback' => function($s) {
                         return $s->sponsors && $s->sponsors->count() > 0 ? $s->sponsors->pluck('sponsor_name')->implode(' + ') : ($s->sponsor ? $s->sponsor->sponsor_name : '-');
                     }],
@@ -2717,6 +2718,23 @@ class SponsorshipController extends Controller
         abort_unless((int) $status['user_id'] === $userId, 403);
         unset($status['user_id'], $status['fingerprint']);
         return response()->json(['success' => true, 'status' => $status]);
+    }
+
+    public function importStatusDismiss(Request $request)
+    {
+        $request->validate(['import_id' => 'nullable|uuid']);
+        $userId = (int) $request->user()->getAuthIdentifier();
+        $importId = $request->input('import_id') ?: Cache::get('sponsorship_import_user:' . $userId);
+        $status = $importId ? ExportStatus::get('sponsorship_import:' . $importId) : null;
+        // النتيجة المكتملة وحدها تُمحى؛ الاستيراد الجارِ أو الفاشل يبقيان ظاهرين كما هما
+        if ($status
+            && (int) ($status['user_id'] ?? 0) === $userId
+            && ($status['stage'] ?? null) === ExportStatus::STAGE_COMPLETED) {
+            Cache::forget('sponsorship_import:' . $importId);
+            Cache::forget('sponsorship_import_user:' . $userId);
+        }
+
+        return response()->json(['success' => true]);
     }
 
     private function importedNameChanges(array $names, bool $apply, int $userId): array

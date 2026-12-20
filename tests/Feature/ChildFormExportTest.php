@@ -544,12 +544,23 @@ class ChildFormExportTest extends TestCase
         $this->assertSame('رقم الهوية', $ss->getActiveSheet()->getCell('B2')->getValue());
         $this->assertSame('1234567890', $ss->getActiveSheet()->getCell('B3')->getValue());
         $this->assertSame('وليد أحمد محمد حسن', $ss->getActiveSheet()->getCell('L3')->getValue());
-        $this->assertSame('حلب', $ss->getActiveSheet()->getCell('AH3')->getValue());
-        $this->assertSame('الحالة الصحية', $ss->getActiveSheet()->getCell('AL2')->getValue());
-        $this->assertSame('وصف الحالة الصحية', $ss->getActiveSheet()->getCell('AM2')->getValue());
-        $this->assertSame('-', $ss->getActiveSheet()->getCell('AL3')->getValue());
+        $this->assertSame('الإسم', $ss->getActiveSheet()->getCell('Z2')->getValue());
+        $this->assertSame('أحمد محمد علي حسن', $ss->getActiveSheet()->getCell('Z3')->getValue());
+        $this->assertSame('حلب', $ss->getActiveSheet()->getCell('AI3')->getValue());
+        $this->assertSame('الحالة الصحية', $ss->getActiveSheet()->getCell('AM2')->getValue());
+        $this->assertSame('وصف الحالة الصحية', $ss->getActiveSheet()->getCell('AN2')->getValue());
         $this->assertSame('-', $ss->getActiveSheet()->getCell('AM3')->getValue());
+        $this->assertSame('-', $ss->getActiveSheet()->getCell('AN3')->getValue());
         $this->assertStringContainsString('توضيحات', (string) $ss->getActiveSheet()->getCell('A53')->getValue());
+
+        // لا يظهر أي عمود مرتين داخل الملف: الأعمدة الإضافية فريدة ولا تكرر أعمدة الاستمارة A–Y
+        $extras = $this->extraHeaders($ss);
+        $this->assertSame($extras, array_values(array_unique($extras)));
+        $templateHeaders = array_map(
+            fn (string $col) => trim((string) $ss->getActiveSheet()->getCell($col . '2')->getValue()),
+            range('B', 'Y')
+        );
+        $this->assertEmpty(array_intersect($extras, $templateHeaders));
     }
 
     public function test_health_status_prefers_re_people_catalog_description(): void
@@ -988,7 +999,7 @@ class ChildFormExportTest extends TestCase
     {
         $sheet = $ss->getActiveSheet();
         $headers = [];
-        for ($index = 26; $index <= 45; $index++) {
+        for ($index = 26; $index <= 50; $index++) {
             $value = $sheet->getCell(Coordinate::stringFromColumnIndex($index) . '2')->getValue();
             if ($value === null || $value === '') {
                 break;

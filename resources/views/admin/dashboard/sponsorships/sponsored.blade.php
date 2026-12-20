@@ -2969,9 +2969,22 @@
             }
 
             $('#sponsorship_import_result').on('click', function() {
-                if (sponsorshipImportResult) {
-                    showSponsorshipImportResult(sponsorshipImportResult);
+                if (!sponsorshipImportResult) {
+                    return;
                 }
+                showSponsorshipImportResult(sponsorshipImportResult);
+                const viewedImportId = sponsorshipImportId;
+                clearTimeout(sponsorshipImportTimer);
+                sponsorshipImportPending = false;
+                sponsorshipImportId = null;
+                sponsorshipImportResult = null;
+                $('#sponsorship_background_import').prop('hidden', true);
+                $.ajax({
+                    type: 'POST',
+                    url: '{{ route("admin.sponsorships.import-status.dismiss") }}',
+                    headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'},
+                    data: Object.assign({_token: '{{ csrf_token() }}'}, viewedImportId ? {import_id: viewedImportId} : {}),
+                });
             });
             pollSponsorshipImport();
 
