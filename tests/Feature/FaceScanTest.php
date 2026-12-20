@@ -117,6 +117,26 @@ class FaceScanTest extends TestCase
         $this->assertFalse(AttachmentFaceEmbedding::where('attachment_id', 4)->exists());
     }
 
+    public function test_no_check_types_are_excluded_from_face_scans_even_when_they_have_duplicates(): void
+    {
+        DB::table('document_types')->insert([
+            ['id' => 1, 'description' => 'صورة', 'file_type' => 'image'],
+            ['id' => 2, 'description' => 'وثيقة', 'file_type' => 'document'],
+            ['id' => 3, 'description' => 'بدون فحص', 'file_type' => 'none'],
+        ]);
+        foreach ([1, 2, 3] as $type) {
+            $this->attachment($type * 10, '100000001', $type);
+            $this->attachment($type * 10 + 1, '100000001', $type);
+        }
+        $service = $this->serviceWithFakeEmbeddings();
+        $scan = $service->start('', $this->user('admin')->id);
+        $service->run($scan->id);
+        $this->assertSame(1, $scan->fresh()->total_groups);
+        $this->assertSame(2, $scan->fresh()->processed_images);
+        $this->assertSame([10, 11], AttachmentFaceEmbedding::orderBy('attachment_id')->pluck('attachment_id')->all());
+        $this->assertSame(6, Attachment::count());
+    }
+
     public function test_results_show_full_identity_and_expired_results_are_rejected(): void
     {
         $admin = $this->user('admin');

@@ -27,7 +27,7 @@ class DocumentTypeCotroller extends Controller
         $request->validate([
             'description' => 'required|string|max:255',
             'pref' => 'required|string|max:255|unique:document_types,pref',
-            'file_type' => 'nullable|in:document,image',
+            'file_type' => 'nullable|in:document,image,none',
         ]);
 
         try {
@@ -60,8 +60,8 @@ class DocumentTypeCotroller extends Controller
 
         // تحديث نوع الملف (صورة/وثيقة) عبر AJAX
         if ($request->has('file_type') && !$request->has('description')) {
-            $fileType = in_array($request->input('file_type'), ['image', 'document']) ? $request->input('file_type') : 'document';
-            $documentType->file_type = $fileType;
+            $validated = $request->validate(['file_type' => 'required|in:document,image,none']);
+            $documentType->file_type = $validated['file_type'];
             $documentType->save();
             return response()->json(['success' => true, 'file_type' => $documentType->file_type]);
         }
@@ -103,7 +103,7 @@ class DocumentTypeCotroller extends Controller
         $request->validate([
             'description' => 'required|string|max:255',
             'pref' => 'required|string|max:255|unique:document_types,pref,' . $id,
-            'file_type' => 'nullable|in:document,image',
+            'file_type' => 'nullable|in:document,image,none',
         ]);
 
         try {

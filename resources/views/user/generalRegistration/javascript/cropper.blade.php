@@ -1074,8 +1074,8 @@ window.showCropperModal = async function(file, callback) {
       // فحص الوجه: المتصفح أولاً، ثم الخادم كمرجع أدق، والترميم مساعد فحص فقط
       // ═══════════════════════════════════════════════════════════════
       const fileType = file._fileType || 'image';
-      if (fileType === 'document') {
-        console.log('[FaceCheck] ⏭️ تخطي فحص الوجه - الوثيقة لا تتطلب فحص:', file.name);
+      if (fileType === 'document' || fileType === 'none') {
+        console.log('[FaceCheck] تخطي فحص الوجه حسب طبيعة الملف:', fileType);
       } else {
         setFaceProgress(progressBar, statusText, 40, 'جاري فحص الوجه...');
 

@@ -138,3 +138,5 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/CivilRegistryFreeFieldsTest.php
 !/tests/Feature/SponsorshipBackgroundImportTest.php
 !/tests/Feature/BackgroundExportDownloadHostTest.php
+!/tests/Feature/DocumentTypeNoCheckTest.php
+!/tests/document-type-face-check.test.mjs

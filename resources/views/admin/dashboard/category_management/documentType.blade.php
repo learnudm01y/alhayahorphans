@@ -63,6 +63,7 @@
                         <select name="file_type" id="add_file_type" class="form-select">
                             <option value="document">وثيقة 📄</option>
                             <option value="image">صورة 🖼️</option>
+                            <option value="none">بدون فحص</option>
                         </select>
                     </div>
                     <div class="d-grid gap-2">
@@ -99,6 +100,7 @@
                         <select name="file_type" id="edit_file_type" class="form-select">
                             <option value="document">وثيقة 📄</option>
                             <option value="image">صورة 🖼️</option>
+                            <option value="none">بدون فحص</option>
                         </select>
                     </div>
                     <div class="d-grid gap-2">

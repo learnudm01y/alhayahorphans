@@ -23,8 +23,10 @@ class DocumentTypeDataTable extends DataTable
         return (new EloquentDataTable($query))
             ->addColumn('file_type', function ($row) {
                 $isImage = ($row->file_type === 'image');
-                $docActive = !$isImage ? 'btn-primary active' : 'btn-outline-secondary';
+                $isUnchecked = ($row->file_type === 'none');
+                $docActive = !$isImage && !$isUnchecked ? 'btn-primary active' : 'btn-outline-secondary';
                 $imgActive = $isImage ? 'btn-info text-white active' : 'btn-outline-secondary';
+                $uncheckedActive = $isUnchecked ? 'btn-secondary active' : 'btn-outline-secondary';
 
                 return '
                 <div class="btn-group btn-group-sm file-type-toggle-group" role="group" data-id="' . $row->id . '">
@@ -33,6 +35,9 @@ class DocumentTypeDataTable extends DataTable
                     </button>
                     <button type="button" class="btn ' . $imgActive . ' document-type-btn" data-value="image" title="صورة">
                         <i class="fas fa-image"></i> صورة
+                    </button>
+                    <button type="button" class="btn ' . $uncheckedActive . ' document-type-btn" data-value="none" title="بدون فحص وجوه أو تحسين مستندات">
+                        بدون فحص
                     </button>
                 </div>
                 ';

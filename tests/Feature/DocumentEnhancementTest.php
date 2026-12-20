@@ -129,6 +129,7 @@ class DocumentEnhancementTest extends TestCase
             ['id' => 11, 'pref' => 'unclassified', 'description' => 'Unclassified', 'file_type' => null],
             ['id' => 12, 'pref' => '13', 'description' => 'Numeric document preference', 'file_type' => 'document'],
             ['id' => 13, 'pref' => 'other-photo', 'description' => 'Other photo', 'file_type' => 'image'],
+            ['id' => 14, 'pref' => 'unchecked', 'description' => 'Unchecked', 'file_type' => 'none'],
         ]);
         $this->migration()->up();
     }
@@ -250,6 +251,8 @@ class DocumentEnhancementTest extends TestCase
         yield 'admin image ID' => ['8', false];
         yield 'admin unclassified ID' => ['11', false];
         yield 'missing admin ID' => ['999', false];
+        yield 'no-check preference' => ['unchecked', false];
+        yield 'no-check admin ID' => ['14', false];
     }
 
     #[DataProvider('classifications')]
@@ -263,6 +266,22 @@ class DocumentEnhancementTest extends TestCase
         } else {
             Queue::assertNothingPushed();
         }
+        Process::assertNothingRan();
+    }
+
+    public function test_no_check_rejects_manual_enhancement_and_skips_a_previously_queued_job(): void
+    {
+        foreach (['unchecked', '14'] as $type) {
+            $attachment = $this->attachment(['file_type' => $type]);
+            $result = $this->documents->requestEnhancement($attachment->id);
+            $this->assertFalse($result['success']);
+            $this->assertSame('not-document', $result['status']);
+            $attachment->update(['document_enhancement_status' => 'queued']);
+            $this->documents->process($attachment->id, $attachment->file_path);
+            $this->assertSame('unchanged', $attachment->fresh()->document_enhancement_status);
+            $this->assertSame($this->originalBytes, Storage::disk('public')->get(substr($attachment->file_path, 8)));
+        }
+        Queue::assertNothingPushed();
         Process::assertNothingRan();
     }
 

@@ -30,6 +30,16 @@ class FaceVerifyController extends Controller
             'client_code' => 'nullable|string|max:40',
         ]);
 
+        if ($request->input('file_type') === 'none') {
+            return response()->json([
+                'ok' => true,
+                'pass' => true,
+                'code' => 'skipped',
+                'detail' => 'طبيعة الملف بدون فحص.',
+                'fileType' => 'none',
+            ]);
+        }
+
         $dir = storage_path('app/face_tmp');
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
