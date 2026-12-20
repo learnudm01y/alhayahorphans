@@ -1,4 +1,4 @@
-<div class="collapse" id="face-matching-panel">
+<div id="face-matching-panel">
     <div class="card border-primary mb-4">
         <div class="card-body">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
@@ -183,7 +183,7 @@ $(document).ready(function() {
 
             renderFaceScan(response.data);
             if (!response.data.expired && (faceIsActive(response.data) || response.data.duplicate_count || response.data.review_count)) {
-                $('#face-matching-panel').collapse('show');
+                bootstrap.Tab.getOrCreateInstance(document.getElementById('face-matching-tab-btn')).show();
             }
             watchFaceScan();
         });

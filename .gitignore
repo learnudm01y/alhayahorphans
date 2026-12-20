@@ -142,3 +142,5 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/document-type-face-check.test.mjs
 !/tests/attachment-audit-duplicate-selection.test.mjs
 !/tests/Feature/AttachmentAuditNatureMappingTest.php
+!/tests/Feature/AttachmentAuditFaceScanTabTest.php
+!/tests/attachment-audit-face-tab-activation.test.mjs

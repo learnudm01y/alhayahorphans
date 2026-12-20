@@ -19,6 +19,11 @@
             </button>
         </li>
         <li class="nav-item" role="presentation">
+            <button class="nav-link fw-bold" id="face-matching-tab-btn" data-bs-toggle="tab" data-bs-target="#face-matching-tab" type="button" role="tab">
+                <i class="fas fa-user-check me-2"></i>فحص تطابق الوجوه
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
             <button class="nav-link fw-bold" data-bs-toggle="tab" data-bs-target="#dup-paths-tab" type="button" role="tab">
                 <i class="fas fa-file-export me-2"></i>الروابط المكررة للمسار
             </button>
@@ -70,17 +75,12 @@
                         كشف المكررات حسب رقم الهوية + نوع الوثيقة
                     </h5>
                     <div class="d-flex flex-wrap gap-2">
-                        <button class="btn btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#face-matching-panel" aria-expanded="false" aria-controls="face-matching-panel">
-                            <i class="fas fa-user-check me-2"></i>فحص تطابق الوجوه
-                        </button>
                         <button class="btn btn-primary" id="btn-find-duplicates">
                             <i class="fas fa-search me-2"></i>بدء الفحص
                         </button>
                     </div>
                 </div>
                 <div class="card-body">
-                    @include('admin.dashboard.attachment-audit.face-matching-panel')
-
                     <div id="duplicates-loading" class="text-center py-10" style="display:none;">
                         <div class="spinner-border text-primary" role="status"></div>
                         <p class="mt-3 text-muted">جاري فحص المكررات...</p>
@@ -159,6 +159,11 @@
                     </div>
                 </div>
             </div>
+        </div>
+
+        {{-- ===== تبويب فحص تطابق الوجوه ===== --}}
+        <div class="tab-pane fade" id="face-matching-tab" role="tabpanel">
+            @include('admin.dashboard.attachment-audit.face-matching-panel')
         </div>
 
         {{-- ===== تبويب الروابط المكررة للمسار ===== --}}
