@@ -133,7 +133,7 @@
                                 <i class="fas fa-history me-2"></i>حذف الجديد (الاحتفاظ بالأقدم)
                             </button>
                             <button class="btn btn-outline-danger" id="btn-delete-keep-newest-doc">
-                                <i class="fas fa-file-alt me-2"></i>حذف مكررات «وثيقة» (الاحتفاظ بالأحدث)
+                                <i class="fas fa-file-alt me-2"></i>حذف مكررات «وثيقة» و«بدون فحص» (الاحتفاظ بالأحدث)
                             </button>
                             <button class="btn btn-outline-secondary ms-auto" id="btn-select-none">
                                 <i class="fas fa-times me-2"></i>إلغاء التحديد
@@ -1293,25 +1293,23 @@ $(document).ready(function() {
         });
     });
 
-    // 🆕 حذف مكررات الأنواع ذات طبيعة «وثيقة» (document) فقط مع الاحتفاظ بالأحدث (أكبر id)
     $('#btn-delete-keep-newest-doc').on('click', function() {
-        const DOC_TYPE_NATURE = 'document';
         const idsToDelete = [];
         let groupsCount = 0;
         duplicatesData.forEach(function(g) {
-            if ((g.file_type_nature || '') !== DOC_TYPE_NATURE) return;
+            if (g.file_type_nature !== 'document' && g.file_type_nature !== 'none') return;
             groupsCount++;
             for (let i = 0; i < g.records.length - 1; i++) {
                 idsToDelete.push(g.records[i].id);
             }
         });
         if (idsToDelete.length === 0) {
-            Swal.fire('تنبيه', 'لا توجد مكررات لأنواع وثائق طبيعتها «وثيقة»', 'info');
+            Swal.fire('تنبيه', 'لا توجد مكررات لأنواع طبيعتها «وثيقة» أو «بدون فحص»', 'info');
             return;
         }
         Swal.fire({
-            title: 'حذف مكررات «وثيقة»؟',
-            html: `سيتم حذف <strong>${idsToDelete.length}</strong> ملف قديم من <strong>${groupsCount}</strong> مجموعة من أنواع طبيعتها «وثيقة»، والاحتفاظ بالأحدث في كل مجموعة`,
+            title: 'حذف مكررات «وثيقة» و«بدون فحص»؟',
+            html: `سيتم حذف <strong>${idsToDelete.length}</strong> ملف قديم من <strong>${groupsCount}</strong> مجموعة من أنواع طبيعتها «وثيقة» أو «بدون فحص»، والاحتفاظ بالأحدث في كل مجموعة`,
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'نعم، احذف القديم',

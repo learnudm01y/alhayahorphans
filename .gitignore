@@ -140,3 +140,4 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/BackgroundExportDownloadHostTest.php
 !/tests/Feature/DocumentTypeNoCheckTest.php
 !/tests/document-type-face-check.test.mjs
+!/tests/attachment-audit-duplicate-selection.test.mjs
