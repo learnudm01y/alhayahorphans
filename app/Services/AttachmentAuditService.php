@@ -111,21 +111,25 @@ class AttachmentAuditService
         }
         unset($item);
 
-        // جلب طبيعة كل نوع وثيقة (file_type → document/image) لتصفية المجموعات
-        // ملاحظة: attachments.file_type يخزّن document_types.id، ونطابق طبيعته (document = وثيقة)
-        $fileTypeIds = array_values(array_unique(array_map(
-            fn ($r) => $r['file_type'],
+        // جلب طبيعة كل نوع لتصفية المجموعات: attachments.file_type قد يحمل
+        // document_types.id (إدارة الملفات) أو document_types.pref (البوابة).
+        $storedTypes = array_values(array_unique(array_map(
+            fn ($r) => (string) $r['file_type'],
             $results
         )));
-        $fileTypeNatures = [];
-        if (!empty($fileTypeIds)) {
-            $fileTypeNatures = DB::table('document_types')
-                ->whereIn('id', $fileTypeIds)
-                ->pluck('file_type', 'id')
-                ->toArray();
+        $naturesById = [];
+        $naturesByPref = [];
+        if (!empty($storedTypes)) {
+            $naturesById = DB::table('document_types')->whereIn('id', $storedTypes)->pluck('file_type', 'id')->toArray();
+            $naturesByPref = DB::table('document_types')->whereIn('pref', $storedTypes)->pluck('file_type', 'pref')->toArray();
         }
         foreach ($results as &$item) {
-            $item['file_type_nature'] = $fileTypeNatures[$item['file_type']] ?? null;
+            $value = (string) $item['file_type'];
+            if (array_key_exists($value, $naturesById)) {
+                $item['file_type_nature'] = $naturesById[$value];
+                continue;
+            }
+            $item['file_type_nature'] = $naturesByPref[$value] ?? null;
         }
         unset($item);
 
