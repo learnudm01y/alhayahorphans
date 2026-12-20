@@ -1187,10 +1187,19 @@ class SponsorController extends Controller
                 (bool) ($validated['updated_only'] ?? false)
             );
 
+            $status = ExportStatus::get($statusKey);
+
+            // عامل الطابور يبني الرابط من APP_URL، وموظفو reem.org.ps لا جلسة لهم على ذلك النطاق
+            if ($validated['type'] === ExportStatus::TYPE_UPDATE_DATA
+                && ($status['stage'] ?? '') === ExportStatus::STAGE_COMPLETED
+                && !empty($status['file_name'])) {
+                $status['download_url'] = route('admin.sponsors.export-update-data-excel.download', ['file' => $status['file_name']]);
+            }
+
             return response()->json([
                 'success'   => true,
                 'status_key' => $statusKey,
-                'status'    => ExportStatus::get($statusKey),
+                'status'    => $status,
             ]);
 
         } catch (\Illuminate\Validation\ValidationException $e) {

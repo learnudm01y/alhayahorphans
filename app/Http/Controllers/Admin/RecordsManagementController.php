@@ -143,6 +143,11 @@ class RecordsManagementController extends Controller
                 ], 404);
             }
 
+            // عامل الطابور يبني الرابط من APP_URL، وموظفو reem.org.ps لا جلسة لهم على ذلك النطاق
+            if (($status['stage'] ?? '') === ExportStatus::STAGE_COMPLETED && !empty($status['file_name'])) {
+                $status['download_url'] = route('admin.records.management.exportRecordsDownload', ['file' => $status['file_name']]);
+            }
+
             return response()->json([
                 'success'    => true,
                 'status_key' => $statusKey,
