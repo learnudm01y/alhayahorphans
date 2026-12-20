@@ -17,6 +17,7 @@ use App\Models\SponsorFieldSetting;
 use App\Models\GuardianBankAccount;
 use App\Models\RePeople;
 use App\Models\DeadPepole;
+use App\Models\MemberTransferRequest;
 use App\Models\Attachment;
 use App\Models\GoogleDriveUpload;
 use App\Jobs\ProcessRcloneUploadJob;
@@ -403,6 +404,23 @@ class ShowGeneralRegisrationController extends Controller
         }
 
         return self::$documentTypeRequiredColumns;
+    }
+
+    /**
+     * معرّف حالة الطلب التي تُبقي الملف في طابور المراجعة.
+     * يُبحث بالوصف لا بالرقم: قيم request_status مرجعية وقد تختلف بين الاستضافات.
+     */
+    private function resolveReviewStatusId(): ?int
+    {
+        foreach (['مراجعة', 'قيد المراجعة'] as $description) {
+            $statusId = DB::table('request_status')->where('description', $description)->value('id');
+
+            if ($statusId !== null) {
+                return (int) $statusId;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -4017,6 +4035,38 @@ $groupedFields = $sorted;
                     'person_academic_degree',
                 ];
 
+                // 🛡️ هويات هذا التسجيل نفسها (المعيل/المكفول/الأبوان المتوفون):
+                //    لا تُسجَّل كأفراد أسرة ⇒ تكرار بيانات داخل التسجيل الواحد.
+                $protectedIdentities = [];
+                $protectIdentity = static function ($value, string $role) use (&$protectedIdentities) {
+                    $normalized = ltrim(trim((string) $value), '0');
+                    if ($normalized !== '' && !isset($protectedIdentities[$normalized])) {
+                        $protectedIdentities[$normalized] = $role;
+                    }
+                };
+
+                $protectIdentity($sponsorship->identity_number, 'المكفول');
+                $protectIdentity($sponsorship->guardian_identity_number, 'المعيل');
+                $protectIdentity($fieldsData['field_data_id_number'] ?? null, 'المعيل');
+                $protectIdentity($fieldsData['field_guardian_identity_number'] ?? null, 'المعيل');
+
+                $storedDeadParents = null;
+                if ($fileIdForFamilyMembers) {
+                    $protectIdentity(DB::table('data')->where('file_id_number', $fileIdForFamilyMembers)->value('data_id_number'), 'المعيل');
+                    $storedDeadParents = DB::table('dead_people')
+                        ->where('re_file_id', $fileIdForFamilyMembers)
+                        ->first(['father_id', 'mother_id']);
+                }
+
+                $protectIdentity($fieldsData['field_father_id'] ?? null, 'الأب المتوفى');
+                $protectIdentity($fieldsData['field_mother_id'] ?? null, 'الأم المتوفية');
+                if ($storedDeadParents) {
+                    $protectIdentity($storedDeadParents->father_id, 'الأب المتوفى');
+                    $protectIdentity($storedDeadParents->mother_id, 'الأم المتوفية');
+                }
+
+                $pendingFamilyTransferNotices = [];
+
                 foreach ($familyMembers as $memberIndex => $memberData) {
                     if (!is_array($memberData)) {
                         $skippedFamilyMembers[] = [
@@ -4092,61 +4142,102 @@ $groupedFields = $sorted;
                         continue;
                     }
 
-                    // 🔄 الهوية موجودة في ملف آخر: ننقل صفها إلى الملف الحالي
-                    //    بدلاً من إنشاء نسخة مكررة (هوية واحدة = صف واحد = ملف واحد)
-                    $otherFileMembers = collect();
+                    // 🛡️ نفس التسجيل: المعيل/المكفول/الأبوان المتوفون لا يُضيفون كأفراد أسرة
+                    $normalizedMemberId = ltrim($memberPersonId, '0');
+                    if ($memberPersonId !== '' && isset($protectedIdentities[$normalizedMemberId])) {
+                        $skippedFamilyMembers[] = [
+                            'index' => $memberIndex,
+                            'reason' => 'registration_person',
+                            'person_id' => $memberPersonId,
+                            'role' => $protectedIdentities[$normalizedMemberId],
+                            'message' => "الشخص برقم هوية {$memberPersonId} مسجَّل في هذا التسجيل بصفة «{$protectedIdentities[$normalizedMemberId]}» ولا يُضاف كفرد أسرة.",
+                        ];
+                        Log::warning('FAMILY_MEMBER_SKIPPED_REGISTRATION_PERSON', [
+                            'sponsorship_id' => $sponsorship->id,
+                            'member_index' => $memberIndex,
+                            'person_id' => $memberPersonId,
+                            'role' => $protectedIdentities[$normalizedMemberId],
+                        ]);
+                        continue;
+                    }
+
+                    // 🕒 الهوية موجودة في ملف آخر: نحجز طلب تحويل بانتظار موافقة الإدارة
+                    //    (لا يُنقل الفرد الآن؛ النقل الفعلي من لوحة /admin/member-transfer-requests)
+                    $otherFileGuardian = null;
+                    $otherFileMemberRow = null;
                     if ($fileIdForFamilyMembers && preg_match('/^\d{9}$/', $memberPersonId)) {
-                        $otherFileMembers = DB::table('re_people')
+                        $otherFileGuardian = DB::table('data')
+                            ->where('data_id_number', $memberPersonId)
+                            ->where('file_id_number', '!=', $fileIdForFamilyMembers)
+                            ->orderBy('id', 'asc')
+                            ->first();
+
+                        $otherFileMemberRow = DB::table('re_people')
                             ->where('person_id', $memberPersonId)
                             ->where('registration_id', '!=', $fileIdForFamilyMembers)
                             ->orderBy('id', 'asc')
-                            ->get();
+                            ->first();
                     }
 
-                    if ($otherFileMembers->isNotEmpty()) {
-                        $movedMember = $otherFileMembers->first();
-
-                        if ($otherFileMembers->count() > 1) {
-                            Log::warning('FAMILY_MEMBER_MULTIPLE_EXISTING_ROWS', [
-                                'sponsorship_id' => $sponsorship->id,
+                    if ($otherFileGuardian || $otherFileMemberRow) {
+                        if (!MemberTransferRequest::tableExists()) {
+                            $skippedFamilyMembers[] = [
+                                'index' => $memberIndex,
+                                'reason' => 'transfer_queue_unavailable',
                                 'person_id' => $memberPersonId,
-                                'rows' => $otherFileMembers->map(fn ($r) => [
-                                    'id' => $r->id,
-                                    'registration_id' => $r->registration_id,
-                                ])->values()->all(),
-                                'note' => 'تم نقل أقدم صف إلى الملف الحالي وبقيت بقية الصفوف كما هي.',
+                                'message' => "الشخص برقم هوية {$memberPersonId} مسجَّل في ملف آخر؛ لم يُضف كفرد أسرة وطابور طلبات النقل غير متاح. يرجى التواصل مع إدارة المؤسسة.",
+                            ];
+                            Log::warning('FAMILY_MEMBER_SKIPPED_NO_TRANSFER_QUEUE', [
+                                'sponsorship_id' => $sponsorship->id,
+                                'member_index' => $memberIndex,
+                                'person_id' => $memberPersonId,
                             ]);
+                            continue;
                         }
 
-                        // نُحدّث الحقول المُرسلة غير الفارغة فقط (لا نُصفّر بيانات الملف السابق)
-                        $memberUpdates = [];
+                        // لقطة الحقول المُرسلة بصيغة أعمدة re_people (نفس عقد طلبات النقل)
+                        $transferSnapshot = [];
                         foreach ($familyColumnMap as $inputKey => $dbColumn) {
-                            if (!array_key_exists($inputKey, $memberData)) {
+                            if (!array_key_exists($inputKey, $memberData) || $memberData[$inputKey] === '' || $memberData[$inputKey] === null) {
                                 continue;
                             }
 
-                            $newValue = $memberData[$inputKey];
-                            if ($newValue === '' || $newValue === null) {
-                                continue;
-                            }
-
-                            $memberUpdates[$dbColumn] = $newValue;
+                            $transferSnapshot[$dbColumn] = $memberData[$inputKey];
                         }
 
-                        $memberUpdates['registration_id'] = $fileIdForFamilyMembers;
-                        $memberUpdates['updated_at'] = now();
+                        if ($otherFileGuardian) {
+                            $transferSnapshot['request_type'] = MemberTransferRequest::TYPE_GUARDIAN_AS_MEMBER;
+                            $transferSnapshot['source_data_id'] = (int) $otherFileGuardian->id;
+                            $sourceFileIdNumber = (int) $otherFileGuardian->file_id_number;
+                            $sourceLabel = 'المعيل في ملف رقم ' . $otherFileGuardian->file_id_number;
+                        } else {
+                            $sourceFileIdNumber = (int) $otherFileMemberRow->registration_id;
+                            $sourceLabel = 'مسجَّل في ملف رقم ' . $otherFileMemberRow->registration_id;
+                        }
 
-                        DB::table('re_people')
-                            ->where('id', $movedMember->id)
-                            ->update($memberUpdates);
+                        MemberTransferRequest::recordPending(
+                            (int) ($sponsorship->relationData?->id
+                                ?? DB::table('data')->where('file_id_number', $fileIdForFamilyMembers)->value('id')
+                                ?? 0),
+                            (int) $fileIdForFamilyMembers,
+                            (int) $memberPersonId,
+                            $sourceFileIdNumber,
+                            $transferSnapshot
+                        );
 
-                        Log::info('FAMILY_MEMBER_MOVED_TO_FILE', [
-                            'sponsorship_id' => $sponsorship->id,
-                            're_people_id' => $movedMember->id,
+                        $pendingFamilyTransferNotices[] = [
+                            'index' => $memberIndex,
+                            'reason' => 'awaiting_transfer_approval',
                             'person_id' => $memberPersonId,
-                            'old_file_id_number' => $movedMember->registration_id,
-                            'new_file_id_number' => $fileIdForFamilyMembers,
-                            'updated_columns' => array_keys($memberUpdates),
+                            'message' => "الشخص برقم هوية {$memberPersonId} {$sourceLabel}؛ تم إرسال طلب ضمه إلى هذا الملف بانتظار موافقة الإدارة.",
+                        ];
+
+                        Log::info('FAMILY_MEMBER_TRANSFER_QUEUED', [
+                            'sponsorship_id' => $sponsorship->id,
+                            'member_index' => $memberIndex,
+                            'person_id' => $memberPersonId,
+                            'source_file_id_number' => $sourceFileIdNumber,
+                            'request_type' => $otherFileGuardian ? MemberTransferRequest::TYPE_GUARDIAN_AS_MEMBER : 'member_move',
                         ]);
                         continue;
                     }
@@ -4268,6 +4359,21 @@ $groupedFields = $sorted;
                         'skipped_count' => count($skippedFamilyMembers),
                         'skipped' => $skippedFamilyMembers,
                     ]);
+                }
+
+                // وجود طلبات نقل معلّقة ⇒ الملف في «مراجعة» حتى تُحسم من لوحة الإدارة
+                if (!empty($pendingFamilyTransferNotices)) {
+                    $reviewStatusId = $this->resolveReviewStatusId();
+                    if ($reviewStatusId !== null) {
+                        DB::table('data')
+                            ->where('file_id_number', $fileIdForFamilyMembers)
+                            ->update(['data_request_status' => $reviewStatusId]);
+                    } else {
+                        Log::warning('REVIEW_STATUS_NOT_FOUND_FOR_PENDING_TRANSFERS', [
+                            'sponsorship_id' => $sponsorship->id,
+                            'pending_count' => count($pendingFamilyTransferNotices),
+                        ]);
+                    }
                 }
             }
 
@@ -4852,11 +4958,19 @@ $groupedFields = $sorted;
             session()->invalidate();
             session()->regenerateToken();
 
+            $familyMemberWarnings = array_merge(
+                array_values($skippedFamilyMembers ?? []),
+                array_values($pendingFamilyTransferNotices ?? [])
+            );
+
             // طلب XHR مع شريط التقدم: نعيد JSON ويقوم المتصفح بالتحويل
             if ($request->expectsJson()) {
                 session()->flash('success', 'تم حفظ التغييرات بنجاح');
                 if (!empty($skippedUpdateAttachments)) {
                     session()->flash('attachment_warnings', $skippedUpdateAttachments);
+                }
+                if (!empty($familyMemberWarnings)) {
+                    session()->flash('family_member_warnings', $familyMemberWarnings);
                 }
 
                 return response()->json([
@@ -4865,6 +4979,8 @@ $groupedFields = $sorted;
                     'redirect' => route('user.thank.you.page'),
                     'warnings' => $skippedUpdateAttachments,
                     'skipped_attachments' => $skippedUpdateAttachments,
+                    'skipped_family_members' => $skippedFamilyMembers ?? [],
+                    'pending_transfers_count' => count($pendingFamilyTransferNotices ?? []),
                 ]);
             }
 
@@ -4873,6 +4989,9 @@ $groupedFields = $sorted;
                 ->with('success', 'تم حفظ التغييرات بنجاح');
             if (!empty($skippedUpdateAttachments)) {
                 $thankYouRedirect->with('attachment_warnings', $skippedUpdateAttachments);
+            }
+            if (!empty($familyMemberWarnings)) {
+                $thankYouRedirect->with('family_member_warnings', $familyMemberWarnings);
             }
 
             return $thankYouRedirect;

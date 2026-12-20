@@ -255,7 +255,7 @@
 
         @php
             $warningMessages = [];
-            foreach (['attachment_warnings', 'bank_warnings'] as $warningKey) {
+            foreach (['attachment_warnings', 'bank_warnings', 'family_member_warnings'] as $warningKey) {
                 $warnings = session($warningKey);
                 foreach (is_array($warnings) ? $warnings : [] as $warning) {
                     $warningText = is_array($warning) ? trim((string) ($warning['message'] ?? '')) : '';
