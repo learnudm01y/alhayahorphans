@@ -10,6 +10,7 @@ use App\Services\AttachmentAuditService;
 use App\Services\AttachmentTrashService;
 use App\Services\FaceEmbeddingService;
 use App\Services\FaceScanService;
+use App\Support\DocumentTypeLookup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -111,11 +112,14 @@ class AttachmentFaceScanController extends Controller
             ->flatMap(fn (AttachmentFaceResult $result) => [$result->attachment_id, $result->matched_attachment_id])
             ->unique()
             ->values();
+        $typeDescriptions = DocumentTypeLookup::descriptions();
         $attachments = Attachment::query()
-            ->join('document_types', 'attachments.file_type', '=', 'document_types.id')
-            ->whereIn('attachments.id', $ids)
-            ->select('attachments.*', 'document_types.description as document_type_description')
+            ->whereIn('id', $ids)
             ->get()
+            ->each(fn (Attachment $attachment) => $attachment->setAttribute(
+                'document_type_description',
+                $typeDescriptions[(string) $attachment->file_type] ?? null,
+            ))
             ->keyBy('id');
         $trashMap = Schema::hasTable('attachment_trash')
             ? AttachmentTrash::whereIn('attachment_id', $ids)

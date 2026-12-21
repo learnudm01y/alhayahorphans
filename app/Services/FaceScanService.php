@@ -9,6 +9,7 @@ use App\Models\AttachmentFaceResult;
 use App\Models\AttachmentFaceScan;
 use App\Models\AttachmentFaceScanEvent;
 use App\Models\AttachmentFaceScanGroup;
+use App\Support\DocumentTypeLookup;
 use App\Support\FaceMatchingSettings;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -174,8 +175,7 @@ class FaceScanService
         }
 
         $query = DB::table('attachments')
-            ->join('document_types', 'attachments.file_type', '=', 'document_types.id')
-            ->where('document_types.file_type', 'image')
+            ->whereIn('attachments.file_type', DocumentTypeLookup::valuesOfNature('image'))
             ->when(
                 $scan->person_identity_number,
                 fn ($query) => $query->where('attachments.person_identity_number', $scan->person_identity_number),
@@ -390,11 +390,8 @@ class FaceScanService
     private function groupAttachments(AttachmentFaceScanGroup $group)
     {
         return Attachment::query()
-            ->join('document_types', 'attachments.file_type', '=', 'document_types.id')
-            ->where('document_types.file_type', 'image')
-            ->where('attachments.person_identity_number', $group->person_identity_number)
-            ->where('attachments.file_type', $group->file_type)
-            ->select('attachments.*');
+            ->where('person_identity_number', $group->person_identity_number)
+            ->where('file_type', $group->file_type);
     }
 
     private function complete(AttachmentFaceScan $scan): void

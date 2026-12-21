@@ -43,6 +43,7 @@ class FaceTrashTest extends TestCase
         Schema::create('document_types', function ($table) {
             $table->id();
             $table->string('description');
+            $table->string('pref')->nullable();
             $table->string('file_type', 20);
         });
         Schema::create('attachments', function ($table) {

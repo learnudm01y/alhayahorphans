@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Attachment;
 use App\Services\FaceEmbeddingService;
 use App\Services\FaceMatchingService;
+use App\Support\DocumentTypeLookup;
 use App\Support\FaceMatchingSettings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -63,8 +64,7 @@ class ScanAttachmentFaces extends Command
         $seen = ['auto' => 0, 'review' => 0, 'different' => 0];
 
         $groups = DB::table('attachments')
-            ->join('document_types', 'attachments.file_type', '=', 'document_types.id')
-            ->where('document_types.file_type', 'image')
+            ->whereIn('attachments.file_type', DocumentTypeLookup::valuesOfNature('image'))
             ->when($person !== '', fn ($query) => $query->where('attachments.person_identity_number', $person))
             ->select('attachments.person_identity_number', 'attachments.file_type')
             ->groupBy('attachments.person_identity_number', 'attachments.file_type')
@@ -75,11 +75,8 @@ class ScanAttachmentFaces extends Command
 
         foreach ($groups as $group) {
             $attachments = Attachment::query()
-                ->join('document_types', 'attachments.file_type', '=', 'document_types.id')
-                ->where('document_types.file_type', 'image')
-                ->where('attachments.person_identity_number', $group->person_identity_number)
-                ->where('attachments.file_type', $group->file_type)
-                ->select('attachments.*')
+                ->where('person_identity_number', $group->person_identity_number)
+                ->where('file_type', $group->file_type)
                 ->orderBy('attachments.id')
                 ->get();
 
