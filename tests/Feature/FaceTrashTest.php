@@ -484,15 +484,29 @@ class FaceTrashTest extends TestCase
         return new AttachmentTrashService(new FaceEmbeddingService());
     }
 
+    private function grantAuditPermission(User $user): void
+    {
+        DB::table('permissions')->updateOrInsert(
+            ['name' => 'عرض قسم إدارة الملفات', 'guard_name' => 'web'],
+            ['created_at' => now(), 'updated_at' => now()]
+        );
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $user->givePermissionTo('عرض قسم إدارة الملفات');
+    }
     private function user(string $role): User
     {
-        return User::create([
+        $user = User::create([
             'name' => $role,
             'email' => $role . '@example.test',
             'email_verified_at' => $role === 'admin' ? now() : null,
             'password' => 'secret',
             'role' => $role,
         ]);
+        if ($role === 'admin') {
+            $this->grantAuditPermission($user);
+        }
+
+        return $user;
     }
 
     private function attachment(

@@ -37,6 +37,32 @@ class FaceScanTest extends TestCase
             $table->string('role');
             $table->timestamps();
         });
+        Schema::create('permissions', function ($table) {
+            $table->id();
+            $table->string('name');
+            $table->string('guard_name');
+            $table->timestamps();
+        });
+        Schema::create('roles', function ($table) {
+            $table->id();
+            $table->string('name');
+            $table->string('guard_name');
+            $table->timestamps();
+        });
+        Schema::create('model_has_permissions', function ($table) {
+            $table->unsignedBigInteger('permission_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+        });
+        Schema::create('model_has_roles', function ($table) {
+            $table->unsignedBigInteger('role_id');
+            $table->string('model_type');
+            $table->unsignedBigInteger('model_id');
+        });
+        Schema::create('role_has_permissions', function ($table) {
+            $table->unsignedBigInteger('permission_id');
+            $table->unsignedBigInteger('role_id');
+        });
         Schema::create('document_types', function ($table) {
             $table->id();
             $table->string('description');
@@ -246,15 +272,29 @@ class FaceScanTest extends TestCase
         return new FaceScanService($embeddings, new AttachmentTrashService($embeddings));
     }
 
+    private function grantAuditPermission(User $user): void
+    {
+        DB::table('permissions')->updateOrInsert(
+            ['name' => 'عرض قسم إدارة الملفات', 'guard_name' => 'web'],
+            ['created_at' => now(), 'updated_at' => now()]
+        );
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $user->givePermissionTo('عرض قسم إدارة الملفات');
+    }
     private function user(string $role): User
     {
-        return User::create([
+        $user = User::create([
             'name' => $role,
             'email' => $role . '@example.test',
             'email_verified_at' => $role === 'admin' ? now() : null,
             'password' => 'secret',
             'role' => $role,
         ]);
+        if ($role === 'admin') {
+            $this->grantAuditPermission($user);
+        }
+
+        return $user;
     }
 
     private function attachment(

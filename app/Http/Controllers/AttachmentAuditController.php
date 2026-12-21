@@ -211,10 +211,12 @@ class AttachmentAuditController extends Controller
     {
         try {
             $results = $this->auditService->deleteDuplicatesKeepOldest();
+            $failed = count($results['errors'] ?? []);
 
             return response()->json([
-                'success' => true,
-                'message' => "تم حذف {$results['deleted_count']} سجل مكرر",
+                'success' => $failed === 0,
+                'message' => "تم حذف {$results['deleted_count']} سجل مكرر"
+                    . ($failed > 0 ? " وفشل حذف {$failed} سجل" : ''),
                 'data' => $results,
             ]);
         } catch (\Exception $e) {
@@ -234,20 +236,95 @@ class AttachmentAuditController extends Controller
      */
     public function deleteSingleDuplicate(Request $request)
     {
+        $id = filter_var($request->input('id'), FILTER_VALIDATE_INT);
+        if ($id === false || $id < 1) {
+            return response()->json([
+                'success' => false,
+                'message' => 'معرّف السجل غير صالح',
+            ], 422);
+        }
+
         try {
-            $id = $request->input('id');
             $deleted = $this->auditService->deleteSingleDuplicate($id);
 
             return response()->json([
                 'success' => $deleted,
                 'message' => $deleted ? 'تم الحذف بنجاح' : 'لم يتم العثور على السجل',
+            ], $deleted ? 200 : 404);
+        } catch (\Throwable $e) {
+            Log::error('AttachmentAudit: Error deleting single duplicate', [
+                'id' => $id,
+                'error' => $e->getMessage(),
             ]);
-        } catch (\Exception $e) {
+
             return response()->json([
                 'success' => false,
-                'message' => 'حدث خطأ: ' . $e->getMessage(),
+                'message' => 'حدث خطأ أثناء الحذف',
             ], 500);
         }
+    }
+
+    /**
+     * حذف دفعة من المكررات (لتقليل عدد الطلبات عند الحذف الجماعي)
+     */
+    public function deleteDuplicateBatch(Request $request)
+    {
+        $rawIds = $request->input('ids');
+        if (!is_array($rawIds) || $rawIds === []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لم يتم تحديد أي ملفات',
+            ], 422);
+        }
+        if (count($rawIds) > 500) {
+            return response()->json([
+                'success' => false,
+                'message' => 'الحد الأقصى 500 سجل في الدفعة الواحدة',
+            ], 422);
+        }
+
+        $ids = [];
+        foreach ($rawIds as $rawId) {
+            $id = filter_var($rawId, FILTER_VALIDATE_INT);
+            if ($id === false || $id < 1) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'معرّف السجل غير صالح',
+                ], 422);
+            }
+            $ids[$id] = $id;
+        }
+
+        $deletedCount = 0;
+        $notFoundCount = 0;
+        $errors = [];
+
+        foreach ($ids as $id) {
+            try {
+                if ($this->auditService->deleteSingleDuplicate($id)) {
+                    $deletedCount++;
+                } else {
+                    $notFoundCount++;
+                }
+            } catch (\Throwable $e) {
+                Log::error('AttachmentAudit: Error deleting duplicate in batch', [
+                    'id' => $id,
+                    'error' => $e->getMessage(),
+                ]);
+                $errors[] = ['id' => $id, 'error' => $e->getMessage()];
+            }
+        }
+
+        return response()->json([
+            'success' => $errors === [],
+            'message' => "تم حذف {$deletedCount} من " . count($ids) . " سجل",
+            'data' => [
+                'deleted_count' => $deletedCount,
+                'not_found_count' => $notFoundCount,
+                'failed_count' => count($errors),
+                'errors' => $errors,
+            ],
+        ]);
     }
 
     /**
@@ -510,9 +587,22 @@ class AttachmentAuditController extends Controller
     {
         try {
             $type = $request->input('type', 'broken');
-            $data = json_decode($request->input('data', '[]'), true);
+            if (!in_array($type, ['broken', 'duplicates'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'نوع التقرير غير صالح',
+                ], 422);
+            }
 
-            $csv = $this->auditService->exportReport($data, $type);
+            $decoded = json_decode((string) $request->input('data', '[]'), true);
+            if (!is_array($decoded)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'بيانات التصدير غير صالحة',
+                ], 422);
+            }
+
+            $csv = $this->auditService->exportReport($decoded, $type);
 
             $fileName = 'attachment_audit_' . $type . '_' . date('Y-m-d_H-i-s') . '.csv';
 

@@ -504,53 +504,77 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
 });;
 
 Route::prefix('admin')->group(function () {
-    Route::get('attachment-audit', [AttachmentAuditController::class, 'index'])->name('attachment-audit.index');
-    Route::get('attachment-audit/duplicates', [AttachmentAuditController::class, 'findDuplicates'])->name('attachment-audit.duplicates');
-    Route::get('attachment-audit/duplicate-paths', [AttachmentAuditController::class, 'findDuplicatePaths'])->name('attachment-audit.duplicate-paths');
-    Route::delete('attachment-audit/duplicates/delete', [AttachmentAuditController::class, 'deleteDuplicates'])->name('attachment-audit.duplicates.delete');
-    Route::delete('attachment-audit/duplicates/delete-single', [AttachmentAuditController::class, 'deleteSingleDuplicate'])->name('attachment-audit.duplicates.delete-single');
+    $auditPermission = 'permission:عرض قسم إدارة الملفات|إدارة الملفات المكررة';
+    Route::get('attachment-audit', [AttachmentAuditController::class, 'index'])
+        ->middleware($auditPermission)->name('attachment-audit.index');
+    Route::get('attachment-audit/duplicates', [AttachmentAuditController::class, 'findDuplicates'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicates');
+    Route::get('attachment-audit/duplicate-paths', [AttachmentAuditController::class, 'findDuplicatePaths'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-paths');
+    Route::delete('attachment-audit/duplicates/delete', [AttachmentAuditController::class, 'deleteDuplicates'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicates.delete');
+    Route::delete('attachment-audit/duplicates/delete-single', [AttachmentAuditController::class, 'deleteSingleDuplicate'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicates.delete-single');
+    Route::delete('attachment-audit/duplicates/delete-batch', [AttachmentAuditController::class, 'deleteDuplicateBatch'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicates.delete-batch');
     Route::post('attachment-audit/face-scans', [AttachmentFaceScanController::class, 'store'])
-        ->middleware('verified')->name('attachment-audit.face-scans.store');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.store');
     Route::get('attachment-audit/face-scans/latest', [AttachmentFaceScanController::class, 'latest'])
-        ->middleware('verified')->name('attachment-audit.face-scans.latest');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.latest');
     Route::get('attachment-audit/face-scans/{scan}', [AttachmentFaceScanController::class, 'show'])
-        ->middleware('verified')->name('attachment-audit.face-scans.show');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.show');
     Route::post('attachment-audit/face-scans/{scan}/stop', [AttachmentFaceScanController::class, 'stop'])
-        ->middleware('verified')->name('attachment-audit.face-scans.stop');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.stop');
     Route::post('attachment-audit/face-scans/{scan}/resume', [AttachmentFaceScanController::class, 'resume'])
-        ->middleware('verified')->name('attachment-audit.face-scans.resume');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.resume');
     Route::get('attachment-audit/face-scans/{scan}/results', [AttachmentFaceScanController::class, 'results'])
-        ->middleware('verified')->name('attachment-audit.face-scans.results');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.results');
     Route::get('attachment-audit/face-scans/{scan}/image/{attachment}', [AttachmentFaceScanController::class, 'image'])
-        ->middleware('verified')->name('attachment-audit.face-scans.image');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.image');
     Route::post('attachment-audit/face-scans/{scan}/results/{result}/confirm', [AttachmentFaceScanController::class, 'confirmReview'])
-        ->middleware('verified')->name('attachment-audit.face-scans.results.confirm');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.results.confirm');
     Route::post('attachment-audit/face-scans/{scan}/results/{result}/dismiss', [AttachmentFaceScanController::class, 'dismissReview'])
-        ->middleware('verified')->name('attachment-audit.face-scans.results.dismiss');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-scans.results.dismiss');
     Route::post('attachment-audit/face-trash/{trash}/restore', [AttachmentFaceScanController::class, 'restoreTrash'])
-        ->middleware('verified')->name('attachment-audit.face-trash.restore');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-trash.restore');
     Route::get('attachment-audit/face-trash', [AttachmentFaceScanController::class, 'trashIndex'])
-        ->middleware('verified')->name('attachment-audit.face-trash.index');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-trash.index');
     Route::get('attachment-audit/face-trash/{trash}/image', [AttachmentFaceScanController::class, 'trashImage'])
-        ->middleware('verified')->name('attachment-audit.face-trash.image');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-trash.image');
     Route::post('attachment-audit/face-trash/empty', [AttachmentFaceScanController::class, 'emptyTrash'])
-        ->middleware('verified')->name('attachment-audit.face-trash.empty');
-    Route::get('attachment-audit/broken-links', [AttachmentAuditController::class, 'checkBrokenLinks'])->name('attachment-audit.broken-links');
-    Route::delete('attachment-audit/broken-links/delete', [AttachmentAuditController::class, 'deleteBrokenLink'])->name('attachment-audit.broken-links.delete');
-    Route::delete('attachment-audit/broken-links/delete-all', [AttachmentAuditController::class, 'deleteAllBrokenLinks'])->name('attachment-audit.broken-links.delete-all');
-    Route::get('attachment-audit/export', [AttachmentAuditController::class, 'export'])->name('attachment-audit.export');
-    Route::get('attachment-audit/without-attachments', [AttachmentAuditController::class, 'getWithoutAttachments'])->name('attachment-audit.without-attachments');
-    Route::post('attachment-audit/export-without-attachments', [AttachmentAuditController::class, 'exportWithoutAttachments'])->name('attachment-audit.export-without-attachments');
-    Route::get('attachment-audit/orphan-files', [AttachmentAuditController::class, 'initOrphanScan'])->name('attachment-audit.orphan-files');
-    Route::get('attachment-audit/orphan-files-page', [AttachmentAuditController::class, 'getOrphanFilesPage'])->name('attachment-audit.orphan-files-page');
-    Route::post('attachment-audit/add-orphan-files', [AttachmentAuditController::class, 'addOrphanFiles'])->name('attachment-audit.add-orphan-files');
-    Route::get('attachment-audit/duplicate-guardians', [AttachmentAuditController::class, 'findDuplicateGuardians'])->name('attachment-audit.duplicate-guardians');
-    Route::post('attachment-audit/duplicate-guardians/merge', [AttachmentAuditController::class, 'mergeDuplicateGuardian'])->name('attachment-audit.duplicate-guardians.merge');
-    Route::post('attachment-audit/duplicate-guardians/merge-all', [AttachmentAuditController::class, 'mergeAllDuplicateGuardians'])->name('attachment-audit.duplicate-guardians.merge-all');
-    Route::get('attachment-audit/duplicate-persons', [AttachmentAuditController::class, 'findDuplicatePersons'])->name('attachment-audit.duplicate-persons');
-    Route::post('attachment-audit/duplicate-persons/delete', [AttachmentAuditController::class, 'deleteDuplicatePerson'])->name('attachment-audit.duplicate-persons.delete');
-    Route::get('attachment-audit/deceased-members', [AttachmentAuditController::class, 'findDeceasedMembers'])->name('attachment-audit.deceased-members');
-    Route::post('attachment-audit/deceased-members/delete', [AttachmentAuditController::class, 'deleteDeceasedMembers'])->name('attachment-audit.deceased-members.delete');
+        ->middleware(['verified', $auditPermission])->name('attachment-audit.face-trash.empty');
+    Route::get('attachment-audit/broken-links', [AttachmentAuditController::class, 'checkBrokenLinks'])
+        ->middleware($auditPermission)->name('attachment-audit.broken-links');
+    Route::delete('attachment-audit/broken-links/delete', [AttachmentAuditController::class, 'deleteBrokenLink'])
+        ->middleware($auditPermission)->name('attachment-audit.broken-links.delete');
+    Route::delete('attachment-audit/broken-links/delete-all', [AttachmentAuditController::class, 'deleteAllBrokenLinks'])
+        ->middleware($auditPermission)->name('attachment-audit.broken-links.delete-all');
+    Route::match(['get', 'post'], 'attachment-audit/export', [AttachmentAuditController::class, 'export'])
+        ->middleware($auditPermission)->name('attachment-audit.export');
+    Route::get('attachment-audit/without-attachments', [AttachmentAuditController::class, 'getWithoutAttachments'])
+        ->middleware($auditPermission)->name('attachment-audit.without-attachments');
+    Route::post('attachment-audit/export-without-attachments', [AttachmentAuditController::class, 'exportWithoutAttachments'])
+        ->middleware($auditPermission)->name('attachment-audit.export-without-attachments');
+    Route::get('attachment-audit/orphan-files', [AttachmentAuditController::class, 'initOrphanScan'])
+        ->middleware($auditPermission)->name('attachment-audit.orphan-files');
+    Route::get('attachment-audit/orphan-files-page', [AttachmentAuditController::class, 'getOrphanFilesPage'])
+        ->middleware($auditPermission)->name('attachment-audit.orphan-files-page');
+    Route::post('attachment-audit/add-orphan-files', [AttachmentAuditController::class, 'addOrphanFiles'])
+        ->middleware($auditPermission)->name('attachment-audit.add-orphan-files');
+    Route::get('attachment-audit/duplicate-guardians', [AttachmentAuditController::class, 'findDuplicateGuardians'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-guardians');
+    Route::post('attachment-audit/duplicate-guardians/merge', [AttachmentAuditController::class, 'mergeDuplicateGuardian'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-guardians.merge');
+    Route::post('attachment-audit/duplicate-guardians/merge-all', [AttachmentAuditController::class, 'mergeAllDuplicateGuardians'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-guardians.merge-all');
+    Route::get('attachment-audit/duplicate-persons', [AttachmentAuditController::class, 'findDuplicatePersons'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-persons');
+    Route::post('attachment-audit/duplicate-persons/delete', [AttachmentAuditController::class, 'deleteDuplicatePerson'])
+        ->middleware($auditPermission)->name('attachment-audit.duplicate-persons.delete');
+    Route::get('attachment-audit/deceased-members', [AttachmentAuditController::class, 'findDeceasedMembers'])
+        ->middleware($auditPermission)->name('attachment-audit.deceased-members');
+    Route::post('attachment-audit/deceased-members/delete', [AttachmentAuditController::class, 'deleteDeceasedMembers'])
+        ->middleware($auditPermission)->name('attachment-audit.deceased-members.delete');
     Route::get('attachment-audit/missing-guardians', [AttachmentAuditController::class, 'findMissingGuardians'])
         ->middleware(['auth', 'permission:عرض قسم إدارة الملفات|إدارة الملفات المكررة'])
         ->name('attachment-audit.missing-guardians');

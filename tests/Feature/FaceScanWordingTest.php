@@ -121,13 +121,23 @@ class FaceScanWordingTest extends TestCase
 
     private function admin(): User
     {
-        return $this->admin ??= User::create([
-            'name' => 'admin',
-            'email' => 'admin@example.test',
-            'email_verified_at' => now(),
-            'password' => 'secret',
-            'role' => 'admin',
-        ]);
+        if ($this->admin === null) {
+            $this->admin = User::create([
+                'name' => 'admin',
+                'email' => 'admin@example.test',
+                'email_verified_at' => now(),
+                'password' => 'secret',
+                'role' => 'admin',
+            ]);
+            DB::table('permissions')->updateOrInsert(
+                ['name' => 'عرض قسم إدارة الملفات', 'guard_name' => 'web'],
+                ['created_at' => now(), 'updated_at' => now()]
+            );
+            app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+            $this->admin->givePermissionTo('عرض قسم إدارة الملفات');
+        }
+
+        return $this->admin;
     }
 
     private function renderAuditPage()

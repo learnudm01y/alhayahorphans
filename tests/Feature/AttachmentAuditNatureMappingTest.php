@@ -100,8 +100,8 @@ class AttachmentAuditNatureMappingTest extends TestCase
         for ($i = 0; $i < $count; $i++) {
             DB::table('attachments')->insert([
                 'person_identity_number' => $identity, 'file_type' => $storedType,
-                'stored_file_name' => $identity.'-'.$storedType.'-'.$i.'.png',
-                'file_path' => 'storage/uploads/123456/'.$identity.'-'.$storedType.'-'.$i.'.png',
+                'stored_file_name' => $identity.'-'.$storedType.'.png',
+                'file_path' => 'storage/uploads/123456/'.$identity.'-'.$storedType.'.png',
                 'file_size' => 1024, 'created_at' => now()->subDays($i), 'updated_at' => now(),
             ]);
         }

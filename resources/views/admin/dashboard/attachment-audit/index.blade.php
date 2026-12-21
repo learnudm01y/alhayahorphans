@@ -72,7 +72,7 @@
                 <div class="card-header bg-light d-flex justify-content-between align-items-center">
                     <h5 class="fw-bold mb-0">
                         <i class="fas fa-copy me-2 text-warning"></i>
-                        كشف المكررات حسب رقم الهوية + نوع الوثيقة
+                        كشف المكررات حسب رقم الهوية + نوع الوثيقة + اسم الملف
                     </h5>
                     <div class="d-flex flex-wrap gap-2">
                         <button class="btn btn-primary" id="btn-find-duplicates">
@@ -962,18 +962,42 @@ $(document).ready(function() {
         $btn.prop('disabled', false).html('<i class="fas fa-search me-2"></i>بدء الفحص');
     }
 
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+        });
+    }
+
+    // تنزيل CSV عبر POST حتى لا تتجاوز البيانات الكبيرة حد طول الرابط (414)
+    function downloadAuditCsv(type, rows) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '{{ route("attachment-audit.export") }}';
+        form.style.display = 'none';
+        const token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = '_token';
+        token.value = $('meta[name="csrf-token"]').attr('content');
+        const typeInput = document.createElement('input');
+        typeInput.type = 'hidden';
+        typeInput.name = 'type';
+        typeInput.value = type;
+        const dataInput = document.createElement('input');
+        dataInput.type = 'hidden';
+        dataInput.name = 'data';
+        dataInput.value = JSON.stringify(rows);
+        form.appendChild(token);
+        form.appendChild(typeInput);
+        form.appendChild(dataInput);
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
+    }
+
     // ===== دوال حذف المرفقات =====
     function deleteAttachmentById(id) {
         return $.ajax({
             url: '{{ route("attachment-audit.broken-links.delete") }}',
-            method: 'DELETE',
-            data: { id: id }
-        });
-    }
-
-    function deleteDuplicateById(id) {
-        return $.ajax({
-            url: '{{ route("attachment-audit.duplicates.delete-single") }}',
             method: 'DELETE',
             data: { id: id }
         });
@@ -1093,22 +1117,24 @@ $(document).ready(function() {
             let filesHtml = '';
             group.records.forEach(function(r) {
                 const url = getFileUrl(r.file_path);
+                const safeUrl = escapeHtml(url);
+                const safeName = escapeHtml(r.stored_file_name || 'بدون اسم');
                 const isSelected = selectedForDelete.has(r.id);
                 const isImg = r.file_path && isImageFile(r.stored_file_name);
                 const thumbContent = isImg
-                    ? `<img src="${url}" class="dup-thumb" alt="" onerror="this.parentElement.innerHTML='<div class=\\'dup-file-icon\\'><i class=\\'fas fa-file\\'></i></div>'">`
+                    ? `<img src="${safeUrl}" class="dup-thumb" alt="" onerror="this.parentElement.innerHTML='<div class=\\'dup-file-icon\\'><i class=\\'fas fa-file\\'></i></div>'">`
                     : `<div class="dup-file-icon"><i class="fas ${isImageFile(r.stored_file_name) ? 'fa-file-image' : 'fa-file'}"></i></div>`;
 
                 filesHtml += `
                     <div class="col-md-3 col-sm-4 col-6 mb-3">
-                        <div class="dup-file-card ${isSelected ? 'selected' : ''}" data-id="${r.id}" data-group="${globalGi}" data-url="${url}" data-name="${r.stored_file_name || ''}" data-isimg="${isImg ? '1' : '0'}">
-                            <input type="checkbox" class="dup-checkbox" data-id="${r.id}" ${isSelected ? 'checked' : ''}>
+                        <div class="dup-file-card ${isSelected ? 'selected' : ''}" data-id="${parseInt(r.id)}" data-group="${globalGi}" data-url="${safeUrl}" data-name="${safeName}" data-isimg="${isImg ? '1' : '0'}">
+                            <input type="checkbox" class="dup-checkbox" data-id="${parseInt(r.id)}" ${isSelected ? 'checked' : ''}>
                             ${thumbContent}
                             <div class="dup-file-info">
-                                <div class="name">${r.stored_file_name || 'بدون اسم'}</div>
+                                <div class="name">${safeName}</div>
                                 <div class="meta">
-                                    ID: ${r.id} | ${formatSize(r.file_size)}
-                                    ${r.created_at ? '<br>' + r.created_at : ''}
+                                    ID: ${parseInt(r.id)} | ${formatSize(r.file_size)}
+                                    ${r.created_at ? '<br>' + escapeHtml(r.created_at) : ''}
                                 </div>
                             </div>
                         </div>
@@ -1120,10 +1146,10 @@ $(document).ready(function() {
                 <div class="dup-group-card">
                     <div class="dup-group-header">
                         <div>
-                            <strong class="text-primary">الهوية: ${group.person_identity_number}</strong>
-                            ${group.full_name ? '<span class="text-muted ms-2">— ' + group.full_name + '</span>' : ''}
-                            <span class="badge bg-secondary ms-2">النوع: ${group.file_type}</span>
-                            <span class="badge bg-warning ms-1">${group.count} سجلات</span>
+                            <strong class="text-primary">الهوية: ${escapeHtml(group.person_identity_number)}</strong>
+                            ${group.full_name ? '<span class="text-muted ms-2">— ' + escapeHtml(group.full_name) + '</span>' : ''}
+                            <span class="badge bg-secondary ms-2">النوع: ${escapeHtml(group.file_type)}</span>
+                            <span class="badge bg-warning ms-1">${parseInt(group.count)} سجلات</span>
                         </div>
                         <div>
                             <button class="btn btn-sm btn-outline-primary select-group-newest" data-group="${globalGi}" title="تحديد الأحدث للحذف">
@@ -1170,11 +1196,11 @@ $(document).ready(function() {
         const name = $(this).data('name');
         const isImg = $(this).data('isimg');
         if (isImg && url) {
-            const overlay = $('<div class="dup-preview-overlay">' +
-                '<button class="preview-close" title="إغلاق">&times;</button>' +
-                '<img src="' + url + '" alt="' + name + '">' +
-                '<div class="preview-info"><strong>' + (name || '') + '</strong></div>' +
-                '</div>');
+            const overlay = $('<div class="dup-preview-overlay">');
+            const closeBtn = $('<button class="preview-close" title="إغلاق">&times;</button>');
+            const imgEl = $('<img>').attr('src', url).attr('alt', name || '');
+            const infoEl = $('<div class="preview-info">').append($('<strong>').text(name || ''));
+            overlay.append(closeBtn, imgEl, infoEl);
             overlay.on('click', function(ev) {
                 if (ev.target === this || $(ev.target).hasClass('preview-close')) {
                     $(this).remove();
@@ -1327,16 +1353,62 @@ $(document).ready(function() {
 
     function deleteMultiple(ids) {
         const total = ids.length;
-        Swal.fire({ title: 'جاري الحذف...', html: `0 / ${total}`, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        const BATCH_SIZE = 25;
+        const stats = { deleted: 0, notFound: 0, failed: 0 };
+        const chunks = [];
+        for (let i = 0; i < total; i += BATCH_SIZE) {
+            chunks.push(ids.slice(i, i + BATCH_SIZE));
+        }
 
-        deleteSequentially(ids, deleteDuplicateById, function(deleted, t) {
-            Swal.getHtmlContainer().innerHTML = '<strong>' + deleted + ' / ' + t + '</strong>';
-        }).then(function(deleted) {
+        Swal.fire({ title: 'جاري الحذف...', html: '<strong>0 / ' + total + '</strong>', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+        function finish() {
             selectedForDelete.clear();
             updateSelectedCount();
-            Swal.fire('تم', 'تم حذف ' + deleted + ' من ' + total + ' ملف', 'success');
+            const summary = 'تم حذف ' + stats.deleted + ' من ' + total + ' ملف'
+                + (stats.notFound > 0 ? ' — ' + stats.notFound + ' غير موجود' : '')
+                + (stats.failed > 0 ? ' — فشل حذف ' + stats.failed : '');
+            if (stats.failed > 0) {
+                Swal.fire('انتهى الحذف بأخطاء', summary, 'warning');
+            } else if (stats.notFound > 0) {
+                Swal.fire('انتهى الحذف', summary, 'info');
+            } else {
+                Swal.fire('تم', summary, 'success');
+            }
             $('#btn-find-duplicates').click();
-        });
+        }
+
+        function runBatch(index) {
+            if (index >= chunks.length) {
+                finish();
+                return;
+            }
+            const batch = chunks[index];
+            $.ajax({
+                url: '{{ route("attachment-audit.duplicates.delete-batch") }}',
+                method: 'DELETE',
+                data: { ids: batch },
+                success: function(response) {
+                    const data = (response && response.data) ? response.data : {};
+                    stats.deleted += parseInt(data.deleted_count || 0, 10);
+                    stats.notFound += parseInt(data.not_found_count || 0, 10);
+                    stats.failed += parseInt(data.failed_count || 0, 10);
+                },
+                error: function() {
+                    stats.failed += batch.length;
+                },
+                complete: function() {
+                    const processed = Math.min((index + 1) * BATCH_SIZE, total);
+                    const htmlContainer = Swal.getHtmlContainer();
+                    if (htmlContainer) {
+                        htmlContainer.innerHTML = '<strong>' + processed + ' / ' + total + '</strong>';
+                    }
+                    runBatch(index + 1);
+                }
+            });
+        }
+
+        runBatch(0);
     }
 
     $('#btn-select-none').on('click', function() {
@@ -1353,7 +1425,7 @@ $(document).ready(function() {
         }
         let flatData = [];
         duplicatesData.forEach(g => g.records.forEach(r => flatData.push({...r, file_type: g.file_type})));
-        window.location.href = '{{ route("attachment-audit.export") }}?type=duplicates&data=' + encodeURIComponent(JSON.stringify(flatData));
+        downloadAuditCsv('duplicates', flatData);
     });
 
     // =====================================================================
@@ -1675,7 +1747,7 @@ $(document).ready(function() {
             Swal.fire('تنبيه', 'لا توجد بيانات للتصدير', 'info');
             return;
         }
-        window.location.href = '{{ route("attachment-audit.export") }}?type=broken&data=' + encodeURIComponent(JSON.stringify(brokenLinksData));
+        downloadAuditCsv('broken', brokenLinksData);
     });
 
     // =====================================================================

@@ -66,6 +66,12 @@ class AttachmentAuditFaceScanTabTest extends TestCase
             'name' => 'admin', 'email' => 'admin@example.test', 'email_verified_at' => now(),
             'password' => 'secret', 'role' => 'admin',
         ]);
+        DB::table('permissions')->updateOrInsert(
+            ['name' => 'عرض قسم إدارة الملفات', 'guard_name' => 'web'],
+            ['created_at' => now(), 'updated_at' => now()]
+        );
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->adminUser->givePermissionTo('عرض قسم إدارة الملفات');
     }
 
     private function pageDom(): \DOMXPath

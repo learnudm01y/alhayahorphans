@@ -26,12 +26,25 @@ class AttachmentAuditService
 
         $names = [];
         // جداول الأسماء ليست بالضرورة مشغّلة في كل بيئة (اختبارات sqlite تنشئ ما يلزمها فقط).
-        $fullName = fn ($table, $keyColumn, $parts) => Schema::hasTable($table)
-            ? DB::table($table)
+        // الدمج يتم في PHP بدل CONCAT الخام حتى يعمل على sqlite أيضاً.
+        $fullName = function ($table, $keyColumn, $parts) use ($cleanIds) {
+            if (!Schema::hasTable($table)) {
+                return collect();
+            }
+
+            return DB::table($table)
                 ->whereIn($keyColumn, $cleanIds)
-                ->select($keyColumn, DB::raw('CONCAT(' . implode(", ' ', ", $parts) . ') as full_name'))
+                ->select(array_merge([$keyColumn], $parts))
                 ->get()
-            : collect();
+                ->map(function ($row) use ($keyColumn, $parts) {
+                    $row->full_name = implode(' ', array_map(
+                        fn ($part) => trim((string) ($row->{$part} ?? '')),
+                        $parts
+                    ));
+
+                    return $row;
+                });
+        };
 
         foreach ($fullName('data', 'data_id_number', ['data_first_name', 'data_father_name', 'data_grand_father_name', 'data_family_name']) as $b) {
             $names[(string) $b->data_id_number] = trim((string) $b->full_name);
@@ -57,65 +70,33 @@ class AttachmentAuditService
     }
 
     /**
-     * فحص المكررات حسب رقم الهوية + نوع الوثيقة
+     * فحص المكررات: نفس الشخص + نفس نوع الوثيقة + نفس اسم الملف المخزن
+     * (وعند غياب الاسم يُقارن المسار المطبَّع). لا تُعدّ الوثائق المختلفة لنفس النوع مكررة.
      */
     public function findDuplicates(): array
     {
-        $duplicates = DB::table('attachments')
-            ->select('person_identity_number', 'file_type', DB::raw('COUNT(*) as count'), DB::raw('MIN(id) as keep_id'), DB::raw('MAX(id) as max_id'))
-            ->whereNotNull('person_identity_number')
-            ->where('person_identity_number', '!=', '')
-            ->whereNotNull('file_type')
-            ->where('file_type', '!=', '')
-            ->groupBy('person_identity_number', 'file_type')
-            ->having('count', '>', 1)
-            ->orderByDesc('count')
-            ->get();
+        $groups = $this->collectDuplicateGroups();
 
-        $results = [];
+        $totalDuplicates = collect($groups)->sum('count');
+        $totalToDelete = $totalDuplicates - count($groups);
 
-        foreach ($duplicates as $dup) {
-            $records = DB::table('attachments')
-                ->where('person_identity_number', $dup->person_identity_number)
-                ->where('file_type', $dup->file_type)
-                ->orderBy('id', 'asc')
-                ->get()
-                ->map(function ($record) {
-                    return [
-                        'id' => $record->id,
-                        'stored_file_name' => $record->stored_file_name,
-                        'file_path' => $record->file_path,
-                        'file_size' => $record->file_size,
-                        'file_type' => $record->file_type,
-                        'created_at' => $record->created_at,
-                    ];
-                });
-
-            $results[] = [
-                'person_identity_number' => $dup->person_identity_number,
-                'file_type' => $dup->file_type,
-                'count' => (int) $dup->count,
-                'keep_id' => (int) $dup->keep_id,
-                'records' => $records->toArray(),
+        if (empty($groups)) {
+            return [
+                'total_groups' => 0,
+                'total_duplicates' => 0,
+                'total_to_delete' => 0,
+                'groups' => [],
             ];
         }
 
-        $totalDuplicates = collect($results)->sum('count');
-        $totalToDelete = $totalDuplicates - count($results);
-
-        // جلب الأسماء
-        $allIds = array_column($results, 'person_identity_number');
+        $allIds = array_values(array_unique(array_column($groups, 'person_identity_number')));
         $names = $this->lookupNamesByIdentities($allIds);
-        foreach ($results as &$item) {
-            $item['full_name'] = $names[$item['person_identity_number']] ?? null;
-        }
-        unset($item);
 
         // جلب طبيعة كل نوع لتصفية المجموعات: attachments.file_type قد يحمل
         // document_types.id (إدارة الملفات) أو document_types.pref (البوابة).
         $storedTypes = array_values(array_unique(array_map(
-            fn ($r) => (string) $r['file_type'],
-            $results
+            fn ($g) => (string) $g['file_type'],
+            $groups
         )));
         $naturesById = [];
         $naturesByPref = [];
@@ -123,22 +104,173 @@ class AttachmentAuditService
             $naturesById = DB::table('document_types')->whereIn('id', $storedTypes)->pluck('file_type', 'id')->toArray();
             $naturesByPref = DB::table('document_types')->whereIn('pref', $storedTypes)->pluck('file_type', 'pref')->toArray();
         }
-        foreach ($results as &$item) {
-            $value = (string) $item['file_type'];
+
+        foreach ($groups as &$group) {
+            $group['full_name'] = $names[$group['person_identity_number']] ?? null;
+
+            $value = (string) $group['file_type'];
             if (array_key_exists($value, $naturesById)) {
-                $item['file_type_nature'] = $naturesById[$value];
-                continue;
+                $group['file_type_nature'] = $naturesById[$value];
+            } else {
+                $group['file_type_nature'] = $naturesByPref[$value] ?? null;
             }
-            $item['file_type_nature'] = $naturesByPref[$value] ?? null;
         }
-        unset($item);
+        unset($group);
 
         return [
-            'total_groups' => count($results),
+            'total_groups' => count($groups),
             'total_duplicates' => $totalDuplicates,
             'total_to_delete' => $totalToDelete,
-            'groups' => $results,
+            'groups' => $groups,
         ];
+    }
+
+    /**
+     * تجميع المكررات الفعلية: (الشخص + النوع + اسم الملف المخزن) أو المسار المطبَّع عند غياب الاسم.
+     * التجميع النهائي في PHP ليكون مفتاح المجموعة واحداً بين الفحص والحذف.
+     *
+     * @return array<int, array{person_identity_number: string, file_type: string, count: int, keep_id: int, records: array<int, array>}>
+     */
+    private function collectDuplicateGroups(): array
+    {
+        $base = fn () => DB::table('attachments')
+            ->whereNotNull('person_identity_number')
+            ->where('person_identity_number', '!=', '')
+            ->whereNotNull('file_type')
+            ->where('file_type', '!=', '');
+
+        $trimmedName = 'TRIM(stored_file_name)';
+        $lowerName = 'LOWER(TRIM(stored_file_name))';
+
+        $candidatesByName = $base()
+            ->select('person_identity_number', 'file_type')
+            ->whereNotNull('stored_file_name')
+            ->whereRaw("{$trimmedName} != ''")
+            ->groupBy('person_identity_number', 'file_type', DB::raw($lowerName))
+            ->havingRaw('COUNT(*) > 1')
+            ->get();
+
+        $normalizedExpr = $this->normalizedPathSqlExpression();
+        $candidatesByPath = $base()
+            ->select('person_identity_number', 'file_type')
+            ->where(function ($query) use ($trimmedName) {
+                $query->whereNull('stored_file_name')->orWhereRaw("{$trimmedName} = ''");
+            })
+            ->whereNotNull('file_path')
+            ->where('file_path', '!=', '')
+            ->groupBy('person_identity_number', 'file_type', DB::raw($normalizedExpr))
+            ->havingRaw('COUNT(*) > 1')
+            ->get();
+
+        $candidatePairs = [];
+        $candidateIdentities = [];
+        foreach ([$candidatesByName, $candidatesByPath] as $candidates) {
+            foreach ($candidates as $candidate) {
+                $identity = (string) $candidate->person_identity_number;
+                $pairKey = $identity."\x1F".(string) $candidate->file_type;
+                $candidatePairs[$pairKey] = true;
+                $candidateIdentities[$identity] = true;
+            }
+        }
+        if (empty($candidateIdentities)) {
+            return [];
+        }
+
+        $grouped = [];
+        foreach (array_chunk(array_keys($candidateIdentities), 500) as $identityChunk) {
+            $rows = DB::table('attachments')
+                ->select('id', 'person_identity_number', 'file_type', 'stored_file_name', 'file_path', 'file_size', 'created_at')
+                ->whereIn('person_identity_number', $identityChunk)
+                ->whereNotNull('file_type')
+                ->where('file_type', '!=', '')
+                ->orderBy('id', 'asc')
+                ->get();
+
+            foreach ($rows as $row) {
+                $identity = (string) $row->person_identity_number;
+                if (!isset($candidatePairs[$identity."\x1F".(string) $row->file_type])) {
+                    continue;
+                }
+                $key = $this->duplicateRowKey($row);
+                if ($key === null) {
+                    continue;
+                }
+                $grouped[$key][] = $row;
+            }
+        }
+
+        $groups = [];
+        foreach ($grouped as $rows) {
+            if (count($rows) < 2) {
+                continue;
+            }
+            usort($rows, function ($a, $b) {
+                $aTime = $a->created_at !== null ? (string) $a->created_at : '';
+                $bTime = $b->created_at !== null ? (string) $b->created_at : '';
+                if ($aTime !== $bTime) {
+                    if ($aTime === '') return -1;
+                    if ($bTime === '') return 1;
+                    return strcmp($aTime, $bTime);
+                }
+                return ((int) $a->id) <=> ((int) $b->id);
+            });
+
+            $records = array_map(fn ($record) => [
+                'id' => $record->id,
+                'stored_file_name' => $record->stored_file_name,
+                'file_path' => $record->file_path,
+                'file_size' => $record->file_size,
+                'file_type' => $record->file_type,
+                'created_at' => $record->created_at,
+            ], $rows);
+
+            $groups[] = [
+                'person_identity_number' => (string) $rows[0]->person_identity_number,
+                'file_type' => (string) $rows[0]->file_type,
+                'count' => count($records),
+                'keep_id' => (int) $rows[0]->id,
+                'records' => $records,
+            ];
+        }
+
+        usort($groups, fn ($a, $b) => $b['count'] <=> $a['count']);
+
+        return $groups;
+    }
+
+    /**
+     * مفتاح هوية المرفق داخل مجموعة مكررة: الشخص + النوع + اسم الملف المخزن،
+     * وإن كان الاسم فارغاً يُستخدم المسار المطبَّع (بنفس تطبيع normalizeFilePath).
+     */
+    private function duplicateRowKey(object $row): ?string
+    {
+        $identity = trim((string) ($row->person_identity_number ?? ''));
+        $type = trim((string) ($row->file_type ?? ''));
+        if ($identity === '' || $type === '') {
+            return null;
+        }
+
+        $name = trim((string) ($row->stored_file_name ?? ''));
+        if ($name !== '') {
+            return $identity."\x1F".$type."\x1Ffile:".mb_strtolower($name);
+        }
+
+        $path = $this->normalizeFilePath((string) ($row->file_path ?? ''));
+        if ($path === '') {
+            return null;
+        }
+
+        return $identity."\x1F".$type."\x1Fpath:".$path;
+    }
+
+    /**
+     * تعبير SQL مطابق لـ normalizeFilePath: إزالة / البادئة ثم storage/ البادئة فقط.
+     * (SUBSTR/CASE مدعومة في MySQL وSQLite معاً.)
+     */
+    private function normalizedPathSqlExpression(): string
+    {
+        $noLeadingSlash = "(CASE WHEN SUBSTR(file_path, 1, 1) = '/' THEN SUBSTR(file_path, 2) ELSE file_path END)";
+        return "(CASE WHEN {$noLeadingSlash} LIKE 'storage/%' THEN SUBSTR({$noLeadingSlash}, 9) ELSE {$noLeadingSlash} END)";
     }
 
     /**
@@ -787,37 +919,23 @@ class AttachmentAuditService
     }
 
     /**
-     * حذف المكررات مع الاحتفاظ بالأقدم (أقل ID)
+     * حذف المكررات مع الاحتفاظ بالأقدم (أقدم created_at ثم أقل ID).
+     * التجميع مطابق لـ findDuplicates: شخص + نوع + اسم ملف مخزن (أو مسار عند غياب الاسم).
      */
     public function deleteDuplicatesKeepOldest(): array
     {
-        $duplicates = DB::table('attachments')
-            ->select('person_identity_number', 'file_type', DB::raw('MIN(id) as keep_id'))
-            ->whereNotNull('person_identity_number')
-            ->where('person_identity_number', '!=', '')
-            ->whereNotNull('file_type')
-            ->where('file_type', '!=', '')
-            ->groupBy('person_identity_number', 'file_type')
-            ->having(DB::raw('COUNT(*)'), '>', 1)
-            ->get();
-
         $deletedCount = 0;
-        $deletedFiles = 0;
         $errors = [];
 
-        foreach ($duplicates as $dup) {
-            $idsToDelete = DB::table('attachments')
-                ->where('person_identity_number', $dup->person_identity_number)
-                ->where('file_type', $dup->file_type)
-                ->where('id', '!=', $dup->keep_id)
-                ->pluck('id');
-
-            foreach ($idsToDelete as $id) {
+        foreach ($this->collectDuplicateGroups() as $group) {
+            $keepId = $group['keep_id'];
+            foreach ($group['records'] as $record) {
+                if ((int) $record['id'] === $keepId) {
+                    continue;
+                }
+                $id = (int) $record['id'];
                 try {
-                    $record = DB::table('attachments')->where('id', $id)->first();
-                    if ($record) {
-                        $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
-                        DB::table('attachments')->where('id', $id)->delete();
+                    if ($this->deleteSingleDuplicate($id)) {
                         $deletedCount++;
                     }
                 } catch (\Exception $e) {
@@ -833,62 +951,50 @@ class AttachmentAuditService
     }
 
     /**
-     * حذف المكررات حسب اسم الملف المخزن مع الاحتفاظ بالأقدم (أقل ID).
+     * حذف المكررات مع الاحتفاظ بالأقدم (أقدم created_at ثم أقل ID).
      *
-     * مختلف عن deleteDuplicatesKeepOldest(): تلك تجمّع حسب (الشخص + النوع) فقط،
-     * فتحذف وثائق مشروعة مختلفة لنفس النوع. هذه تلتزم بالمطابقة التامة:
-     * شخص + نوع + اسم ملف مخزن — أي نسخ فعلي من نفس الملف فقط.
+     * التجميع: شخص + نوع + اسم ملف مخزن (ومسار مطبَّع عند غياب الاسم) — نسخ فعلي
+     * من نفس الوثيقة فقط، فلا تُحذف وثائق مشروعة مختلفة لنفس النوع.
      *
      * @param bool $dryRun عرض ما سيتم حذفه دون تنفيذ أي حذف
      */
     public function deleteDuplicateFilenamesKeepOldest(bool $dryRun = false): array
     {
-        $groups = DB::table('attachments')
-            ->select(
-                'person_identity_number',
-                'file_type',
-                'stored_file_name',
-                DB::raw('MIN(id) as keep_id'),
-                DB::raw('COUNT(*) as total')
-            )
-            ->whereNotNull('stored_file_name')
-            ->where('stored_file_name', '!=', '')
-            ->whereNotNull('person_identity_number')
-            ->where('person_identity_number', '!=', '')
-            ->groupBy('person_identity_number', 'file_type', 'stored_file_name')
-            ->havingRaw('COUNT(*) > 1')
-            ->get();
+        $groups = $this->collectDuplicateGroups();
 
         $deletedCount = 0;
         $errors = [];
 
         foreach ($groups as $group) {
-            $keepRecord = DB::table('attachments')->where('id', $group->keep_id)->first();
-            $keepPath = $keepRecord ? $this->normalizeFilePath((string) $keepRecord->file_path) : null;
+            $keepId = $group['keep_id'];
+            $keepRecord = null;
+            foreach ($group['records'] as $record) {
+                if ((int) $record['id'] === $keepId) {
+                    $keepRecord = $record;
+                    break;
+                }
+            }
+            $keepPath = $keepRecord ? $this->normalizeFilePath((string) $keepRecord['file_path']) : null;
 
-            $idsToDelete = DB::table('attachments')
-                ->where('person_identity_number', $group->person_identity_number)
-                ->where('file_type', $group->file_type)
-                ->where('stored_file_name', $group->stored_file_name)
-                ->where('id', '!=', $group->keep_id)
-                ->pluck('id');
-
-            foreach ($idsToDelete as $id) {
+            foreach ($group['records'] as $record) {
+                if ((int) $record['id'] === $keepId) {
+                    continue;
+                }
                 if ($dryRun) {
                     $deletedCount++;
                     continue;
                 }
 
+                $id = (int) $record['id'];
                 try {
-                    $record = DB::table('attachments')->where('id', $id)->first();
-                    if ($record) {
-                        // السجل المكرر يشير لنفس ملف السجل المحفوظ → لا نلمس الملف من الأصل
-                        $sameFileAsKept = $keepPath !== null
-                            && $this->normalizeFilePath((string) $record->file_path) === $keepPath;
+                    // السجل المكرر يشير لنفس ملف السجل المحفوظ → لا نلمس الملف من الأصل
+                    $sameFileAsKept = $keepPath !== null
+                        && $this->normalizeFilePath((string) $record['file_path']) === $keepPath;
+                    $deleted = DB::table('attachments')->where('id', $id)->delete() > 0;
+                    if ($deleted) {
                         if (!$sameFileAsKept) {
-                            $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+                            $this->deleteFileFromDiskIfNeeded($record['file_path'], $id);
                         }
-                        DB::table('attachments')->where('id', $id)->delete();
                         $deletedCount++;
                     }
                 } catch (\Exception $e) {
@@ -906,48 +1012,53 @@ class AttachmentAuditService
     }
 
     /**
-     * حذف مرفق واحد — يحذف السجل من DB + الملف من القرص إذا ما في سجل تاني يشير إليه
+     * حذف مرفق واحد — يحذف السجل من DB أولاً ثم الملف من القرص إذا ما في سجل تاني يشير إليه
      */
     public function deleteSingleDuplicate(int $id): bool
     {
         $record = DB::table('attachments')->where('id', $id)->first();
         if (!$record) return false;
 
-        $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+        $deleted = DB::table('attachments')->where('id', $id)->delete() > 0;
+        if ($deleted) {
+            $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+        }
 
-        return DB::table('attachments')->where('id', $id)->delete() > 0;
+        return $deleted;
     }
 
     /**
-     * حذف ملف من القرص بشرط أمان:
-     * يتأكد إنو ما في أي سجل تاني في DB يشير لنفس الملف الفعلي
-     */
-    /**
      * حذف الملف من القرص إذا لم يعد أي سجل آخر يشير إليه.
+     * يُطابَق المسار بكل صيغه المعتمدة (x، storage/x، /x، /storage/x) لأن الجدول
+     * يخلط بينها، وتجاهل أي صيغة كان يعني حذف ملف ما زال سجل حيّ يشير إليه.
      *
-     * @param int|null $excludeId معرّف السجل الذي سيُحذف — يُستثنى من عدّ الإشارات
-     *                            حتى لا يُحذف ملف لا يزال السجل المحفوظ يشير إليه
+     * @param int|null $excludeId معرّف السجل المحذوف/قيد الحذف — يُستثنى من عدّ الإشارات
      */
     private function deleteFileFromDiskIfNeeded(?string $filePath, ?int $excludeId = null): void
     {
         if (empty($filePath)) return;
 
         $normalized = $this->normalizeFilePath($filePath);
+        if ($normalized === '') return;
 
-        $query = DB::table('attachments')
-            ->whereRaw("REPLACE(file_path, 'storage/', '') = ?", [$normalized]);
+        $variants = array_values(array_unique([
+            $normalized,
+            'storage/' . $normalized,
+            '/' . $normalized,
+            '/storage/' . $normalized,
+        ]));
 
+        $query = DB::table('attachments')->whereIn('file_path', $variants);
         if ($excludeId !== null) {
             $query->where('id', '!=', $excludeId);
-        } else {
-            $query->where('file_path', '!=', $filePath);
         }
 
-        if ($query->count() > 0) return;
+        if ($query->exists()) return;
 
         $fullPath = storage_path('app/public/' . $normalized);
-        if (file_exists($fullPath)) {
+        if (is_file($fullPath)) {
             @unlink($fullPath);
+            clearstatcache(true, $fullPath);
         }
     }
 
@@ -971,9 +1082,12 @@ class AttachmentAuditService
         $record = DB::table('attachments')->where('id', $id)->first();
         if (!$record) return false;
 
-        $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+        $deleted = DB::table('attachments')->where('id', $id)->delete() > 0;
+        if ($deleted) {
+            $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+        }
 
-        return DB::table('attachments')->where('id', $id)->delete() > 0;
+        return $deleted;
     }
 
     /**
@@ -1057,9 +1171,11 @@ class AttachmentAuditService
             try {
                 $record = DB::table('attachments')->where('id', $id)->first();
                 if ($record) {
-                    $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
-                    DB::table('attachments')->where('id', $id)->delete();
-                    $deletedCount++;
+                    $deleted = DB::table('attachments')->where('id', $id)->delete() > 0;
+                    if ($deleted) {
+                        $this->deleteFileFromDiskIfNeeded($record->file_path, $id);
+                        $deletedCount++;
+                    }
                 }
             } catch (\Exception $e) {
                 $errors[] = ['id' => $id, 'error' => $e->getMessage()];
@@ -1240,20 +1356,37 @@ class AttachmentAuditService
         $labels = DeceasedIdentityIndex::fullLabels();
 
         foreach ($data as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
             $csv .= implode(',', [
-                $item['id'] ?? '',
-                '"' . ($item['person_identity_number'] ?? '') . '"',
-                '"' . ($item['stored_file_name'] ?? '') . '"',
-                '"' . ($item['file_path'] ?? '') . '"',
-                $item['file_type'] ?? '',
-                $item['file_size'] ?? '',
-                $type === 'broken' ? 'رابط مكسور' : 'مكرر',
+                $this->csvCell($item['id'] ?? '', false),
+                $this->csvCell($item['person_identity_number'] ?? ''),
+                $this->csvCell($item['stored_file_name'] ?? ''),
+                $this->csvCell($item['file_path'] ?? ''),
+                $this->csvCell($item['file_type'] ?? ''),
+                $this->csvCell($item['file_size'] ?? '', false),
+                $this->csvCell($type === 'broken' ? 'رابط مكسور' : 'مكرر'),
                 // CSV لا يحمل تنسيقًا، فحالة الوفاة تُكتب نصًّا
-                '"' . DeceasedExportStyles::statusText([$item['person_identity_number'] ?? ''], $labels) . '"',
+                $this->csvCell(DeceasedExportStyles::statusText([$item['person_identity_number'] ?? ''], $labels)),
             ]) . "\n";
         }
 
         return $csv;
+    }
+
+    /**
+     * خلية CSV آمنة: هروب علامات التنصيص الداخلية، وحماية من حقن الصيغ
+     * (قيمة نصية تبدأ بـ = + - @ أو tab/CR تُسبق بفاصلة عليا).
+     */
+    private function csvCell($value, bool $guardFormula = true): string
+    {
+        $string = (string) ($value ?? '');
+        if ($guardFormula && $string !== '' && in_array($string[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $string = "'" . $string;
+        }
+
+        return '"' . str_replace('"', '""', $string) . '"';
     }
 
     /**
