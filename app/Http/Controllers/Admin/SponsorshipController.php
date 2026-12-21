@@ -1487,6 +1487,163 @@ class SponsorshipController extends Controller
     }
 
     /**
+     * بيانات شخص لملء نموذج «إضافة كفالة جديدة»: تطبيقنا أولاً ثم السجل المدني للفراغ فقط.
+     */
+    public function personProfile(Request $request)
+    {
+        $identity = $this->identityDigits((string) $request->query('identity_number', ''));
+
+        if (strlen($identity) !== 9) {
+            return response()->json([
+                'success' => true, 'identity_number' => $identity,
+                'sponsored' => null, 'guardian' => null, 'reason' => 'invalid_identity',
+            ]);
+        }
+
+        $member = DB::table('re_people')->where('person_id', $identity)->orderByDesc('id')->first();
+        $head = DB::table('data')->where('data_id_number', $identity)->first();
+        $sponsored = $this->sponsoredFromApp($member, $head);
+        $guardian = $this->guardianFromApp($member, $head);
+        $this->fillSponsoredFromRegistry($sponsored, $identity);
+
+        return response()->json([
+            'success' => true,
+            'identity_number' => $identity,
+            'sponsored' => $sponsored,
+            'guardian' => $guardian,
+            'reason' => $sponsored || $guardian ? null : 'not_found',
+        ]);
+    }
+
+    /** تحويل الأرقام العربية إلى لاتينية وحذف كل ما ليس رقماً */
+    private function identityDigits(string $value): string
+    {
+        return preg_replace('/\D/', '', strtr($value, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]));
+    }
+
+    private function sponsoredFromApp(?object $member, ?object $head): ?array
+    {
+        if ($member) {
+            return [
+                'first_name' => $member->first_name,
+                'father_name' => $member->second_name,
+                'grandfather_name' => $member->third_name,
+                'family_name' => $member->last_name,
+                'birth_date' => $this->isoBirthDate($member->person_birth_date),
+                'source' => 're_people',
+            ];
+        }
+
+        if ($head) {
+            return [
+                'first_name' => $head->data_first_name,
+                'father_name' => $head->data_father_name,
+                'grandfather_name' => $head->data_grand_father_name,
+                'family_name' => $head->data_family_name,
+                'birth_date' => $this->isoBirthDate($head->data_birth_date),
+                'source' => 'data',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * المعيل معروف فقط من رابطه الموثق: صف رأس ملف الأسرة الذي يشير إليه
+     * registration_id للفرد، أو صف data نفسه عندما يكون هو رأس الملف.
+     */
+    private function guardianFromApp(?object $member, ?object $head): ?array
+    {
+        if ($member && !empty($member->registration_id)) {
+            $guardian = DB::table('data')->where('file_id_number', $member->registration_id)->first();
+
+            return $guardian ? $this->guardianBlock($guardian, 'data_file') : null;
+        }
+
+        return $head ? $this->guardianBlock($head, 'data_head') : null;
+    }
+
+    private function guardianBlock(object $row, string $source): array
+    {
+        return [
+            'identity_number' => $row->data_id_number,
+            'first_name' => $row->data_first_name,
+            'father_name' => $row->data_father_name,
+            'grandfather_name' => $row->data_grand_father_name,
+            'family_name' => $row->data_family_name,
+            'birth_date' => $this->isoBirthDate($row->data_birth_date),
+            'phone' => $this->nationalPhone($row->data_phone_number),
+            'alt_phone' => $this->nationalPhone($row->data_alt_phone_number),
+            'source' => $source,
+        ];
+    }
+
+    /**
+     * data.data_phone_number عمود bigint في الإنتاج، فالبادئة 0 تسقط منه عند التخزين.
+     * رقم الجوال الفلسطيني تسعة أرقام تبدأ بـ 5 (تحقق النظام: ^05\d{8}$)، فتُعاد البادئة.
+     */
+    private function nationalPhone($value): ?string
+    {
+        $digits = $this->identityDigits((string) $value);
+
+        if ($digits === '') {
+            return null;
+        }
+
+        return strlen($digits) === 9 && $digits[0] === '5' ? '0'.$digits : $digits;
+    }
+
+    /** @param array<string, mixed>|null $sponsored */
+    private function fillSponsoredFromRegistry(?array &$sponsored, string $identity): void
+    {
+        $search = app(\App\Services\CivilRegistryScoutSearchService::class)->searchByIdNumber($identity);
+        $row = $search['success'] ? ($search['data'][0] ?? null) : null;
+
+        if (!$row) {
+            return;
+        }
+
+        $columns = [
+            'first_name' => $row->CI_FIRST_ARB ?? null,
+            'father_name' => $row->CI_FATHER_ARB ?? null,
+            'grandfather_name' => $row->CI_GRAND_FATHER_ARB ?? null,
+            'family_name' => $row->CI_FAMILY_ARB ?? null,
+            'birth_date' => $this->isoBirthDate($row->CI_BIRTH_DT ?? null),
+        ];
+
+        if (!$sponsored) {
+            $sponsored = array_merge($columns, ['source' => 'civil_registry']);
+
+            return;
+        }
+
+        $filled = false;
+        foreach ($columns as $key => $value) {
+            if (empty($sponsored[$key]) && !empty($value)) {
+                $sponsored[$key] = $value;
+                $filled = true;
+            }
+        }
+        if ($filled) {
+            $sponsored['source'] .= '+civil_registry';
+        }
+    }
+
+    private function isoBirthDate($value): ?string
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        $timestamp = strtotime((string) $value);
+
+        return $timestamp ? date('Y-m-d', $timestamp) : null;
+    }
+
+    /**
      * Download the latest generated data form for a sponsored person.
      */
     public function downloadDataForm($id)

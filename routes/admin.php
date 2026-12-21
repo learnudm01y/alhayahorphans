@@ -744,6 +744,7 @@ Route::prefix('admin')->group(function () {
         Route::get('search-records/suggestions', [\App\Http\Controllers\Admin\SearchOnRecordsController::class, 'getSearchSuggestions'])->name('search.suggestions');
         Route::post('search-records/clear-cache', [\App\Http\Controllers\Admin\SearchOnRecordsController::class, 'clearSearchCache'])->name('search.clear.cache');
         Route::get('profile-search', [\App\Http\Controllers\Admin\ProfileSearchController::class, 'quickSearch'])->name('profile.search');
+        Route::get('api/sponsorships/person-profile', [SponsorshipController::class, 'personProfile'])->name('api.sponsorships.person-profile');
     });
 
     // Sponsorships Routes - مسارات الكفالات

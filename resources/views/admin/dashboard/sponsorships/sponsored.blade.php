@@ -1430,6 +1430,129 @@
                 $('#person_type').val('');
             });
 
+            const sponsoredProfileRoute = @json(route('api.sponsorships.person-profile'));
+
+            // ===== بداية جلب بيانات المكفول بالهوية =====
+            const sponsoredProfileTargets = {
+                sponsored: {
+                    '#orphan_first_name': 'first_name',
+                    '#orphan_father_name': 'father_name',
+                    '#orphan_grandfather_name': 'grandfather_name',
+                    '#orphan_family_name': 'family_name',
+                    '#sponsored_birth_date': 'birth_date'
+                },
+                guardian: {
+                    '#guardian_identity_number': 'identity_number',
+                    '#guardian_first_name': 'first_name',
+                    '#guardian_father_name': 'father_name',
+                    '#guardian_grandfather_name': 'grandfather_name',
+                    '#guardian_family_name': 'family_name',
+                    '#guardian_birth_date': 'birth_date',
+                    '#guardian_phone': 'phone',
+                    '#guardian_alt_phone': 'alt_phone'
+                }
+            };
+
+            const sponsoredProfileLabels = {
+                '#orphan_first_name': 'الاسم الأول للمكفول',
+                '#orphan_father_name': 'اسم الأب',
+                '#orphan_grandfather_name': 'اسم الجد',
+                '#orphan_family_name': 'اسم العائلة',
+                '#sponsored_birth_date': 'تاريخ ميلاد المكفول',
+                '#orphan_name': 'الاسم الكامل للمكفول',
+                '#guardian_identity_number': 'رقم هوية المعيل',
+                '#guardian_first_name': 'الاسم الأول للمعيل',
+                '#guardian_father_name': 'اسم أب المعيل',
+                '#guardian_grandfather_name': 'اسم جد المعيل',
+                '#guardian_family_name': 'اسم عائلة المعيل',
+                '#guardian_birth_date': 'تاريخ ميلاد المعيل',
+                '#guardian_phone': 'رقم هاتف المعيل',
+                '#guardian_alt_phone': 'جوال بديل للمعيل',
+                '#guardian_name': 'الاسم الكامل للمعيل'
+            };
+
+            function sponsoredIdentityDigits(raw) {
+                const arabic = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
+                return String(raw || '').split('')
+                    .map(function(char) { return arabic[char] !== undefined ? arabic[char] : char; })
+                    .join('').replace(/\D/g, '');
+            }
+
+            function sponsoredProfileValues(response) {
+                const values = {};
+                Object.keys(sponsoredProfileTargets).forEach(function(block) {
+                    const source = response[block];
+                    if (!source) return;
+                    Object.keys(sponsoredProfileTargets[block]).forEach(function(selector) {
+                        const value = String(source[sponsoredProfileTargets[block][selector]] ?? '').trim();
+                        if (value !== '') values[selector] = value;
+                    });
+                });
+                ['#orphan', '#guardian'].forEach(function(prefix) {
+                    const full = [prefix + '_first_name', prefix + '_father_name', prefix + '_grandfather_name', prefix + '_family_name']
+                        .map(function(selector) { return values['#' + selector.slice(1)]; })
+                        .filter(Boolean).join(' ');
+                    if (full) values['#' + prefix.slice(1) + '_name'] = full;
+                });
+                return values;
+            }
+
+            function sponsoredProfileChanges(values) {
+                return Object.keys(values).filter(function(selector) {
+                    return String($(selector).val() ?? '').trim() !== '' && String($(selector).val()).trim() !== values[selector];
+                }).map(function(selector) {
+                    return { label: sponsoredProfileLabels[selector] || selector, from: String($(selector).val()).trim(), to: values[selector] };
+                });
+            }
+
+            function applySponsoredProfile(values) {
+                Object.keys(values).forEach(function(selector) { $(selector).val(values[selector]); });
+            }
+
+            function confirmSponsoredProfile(values) {
+                const changes = sponsoredProfileChanges(values);
+                if (!changes.length) {
+                    applySponsoredProfile(values);
+                    return;
+                }
+                const rows = changes.map(function(change) {
+                    return '<tr><td>' + $('<div>').text(change.label).html() + '</td><td class="text-muted">'
+                        + $('<div>').text(change.from).html() + '</td><td class="fw-bold text-primary">'
+                        + $('<div>').text(change.to).html() + '</td></tr>';
+                }).join('');
+                Swal.fire({
+                    title: 'استبدال البيانات بالمجلوبة؟',
+                    html: '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>'
+                        + '<th>الحقل</th><th>المكتوب حالياً</th><th>المجلوب من قاعدة البيانات</th></tr></thead><tbody>'
+                        + rows + '</tbody></table></div>',
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: 'استبدال',
+                    cancelButtonText: 'إبقاء ما كُتب'
+                }).then(function(result) {
+                    if (result.isConfirmed) applySponsoredProfile(values);
+                });
+            }
+
+            function loadSponsoredProfile(identity) {
+                $.get(sponsoredProfileRoute, { identity_number: identity }).done(function(response) {
+                    if (!response || !response.success) return;
+                    const values = sponsoredProfileValues(response);
+                    if (!Object.keys(values).length) return;
+                    confirmSponsoredProfile(values);
+                });
+            }
+
+            let sponsoredProfileTimeout = null;
+
+            $('#identity_number').on('input', function() {
+                const identity = sponsoredIdentityDigits($(this).val());
+                if (sponsoredProfileTimeout) clearTimeout(sponsoredProfileTimeout);
+                if (identity.length !== 9) return;
+                sponsoredProfileTimeout = setTimeout(function() { loadSponsoredProfile(identity); }, 500);
+            });
+            // ===== نهاية جلب بيانات المكفول بالهوية =====
+
             // ============================================
             // البحث في السجل المدني لرقم هوية المكفول
             // ============================================
