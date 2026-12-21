@@ -284,6 +284,19 @@ class SponsoredIdentityPrefillTest extends TestCase
         $this->assertSame('invalid_identity', $short['reason']);
     }
 
+    public function test_a_person_known_only_to_the_civil_registry_still_fills_the_sponsored_block(): void
+    {
+        $this->registryRow(self::ORPHAN_IDENTITY, ['CI_BIRTH_DT' => '2009-09-09']);
+
+        $payload = $this->profile(self::ORPHAN_IDENTITY);
+
+        $this->assertSame([
+            'first_name' => 'مسجل', 'father_name' => 'مسجل', 'grandfather_name' => 'مسجل',
+            'family_name' => 'مسجل', 'birth_date' => '2009-09-09', 'source' => 'civil_registry',
+        ], $payload['sponsored']);
+        $this->assertNull($payload['guardian'], 'لا يُخترع المعيل من السجل المدني');
+    }
+
     public function test_a_staff_member_without_the_registration_permission_is_rejected(): void
     {
         $this->actingAs($this->adminWith([]))
