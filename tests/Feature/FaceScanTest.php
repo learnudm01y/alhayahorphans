@@ -180,6 +180,7 @@ class FaceScanTest extends TestCase
         $service->run($scan->id);
         $service->run($scan->id);
 
+        $this->assertSame(['19', '20'], \App\Support\DocumentTypeLookup::valuesOfNature('image'));
         $scan->refresh();
         $this->assertSame('completed', $scan->status);
         $this->assertSame(1, $scan->total_groups);

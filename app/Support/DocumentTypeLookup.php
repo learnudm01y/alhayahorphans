@@ -13,10 +13,10 @@ class DocumentTypeLookup
     /** @return array<int, string> قيم file_type المخزنة التي تُحل طبيعتها إلى $nature */
     public static function valuesOfNature(string $nature): array
     {
-        return array_keys(array_filter(
+        return array_map('strval', array_keys(array_filter(
             self::resolve('file_type'),
             fn ($value) => $value === $nature,
-        ));
+        )));
     }
 
     /** @return array<string, string|null> قيمة file_type المخزنة => وصف نوع المستند */
