@@ -1,4 +1,4 @@
-{{-- المتغيرات: copyBlocks، copyLabel، copyBtnClass، copyBtnExtraClass، واختياري copyTsv (صفوف من 8 خلايا جاهزة للصق في إكسل)، tsvLabel، tsvBtnExtraClass --}}
+{{-- المتغيرات: copyBlocks، copyLabel، copyBtnExtraClass، واختياري copyTsv (صفوف من 8 خلايا جاهزة للصق في إكسل)، tsvLabel، tsvBtnExtraClass، opsLabel --}}
 @php
     $preparedCopyBlocks = [];
     foreach (($copyBlocks ?? []) as $blk) {
@@ -37,21 +37,33 @@
     }
 @endphp
 @if(!empty($preparedCopyBlocks) || !empty($preparedTsvRows))
-<span class="record-copy-group d-inline-flex flex-wrap gap-1 align-items-center">
-    @if(!empty($preparedCopyBlocks))
+<div class="btn-group record-ops-group">
     <button type="button"
-            class="btn btn-sm {{ $copyBtnClass ?? 'btn-outline-secondary' }} record-copy-btn {{ $copyBtnExtraClass ?? '' }}"
-            data-copy-payload='@json(['blocks' => $preparedCopyBlocks], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_TAG)'>
-        <i class="bi bi-clipboard"></i> <span class="record-copy-label">{{ $copyLabel ?? 'نسخ البيانات' }}</span>
+            class="btn btn-sm btn-outline-primary dropdown-toggle record-ops-toggle"
+            data-bs-toggle="dropdown"
+            aria-expanded="false">
+        <i class="bi bi-sliders me-1"></i><span class="record-ops-label">{{ $opsLabel ?? 'عمليات' }}</span>
     </button>
-    @endif
-    @if(!empty($preparedTsvRows))
-    <button type="button"
-            title="نسخ بصيغة أعمدة تُلصق مباشرة في إكسل: اسم الفرد، هوية الفرد، اسم المعيل، هوية المعيل، رقم الجوال، الجوال البديل، المدينة، العنوان"
-            class="btn btn-sm btn-outline-success record-tsv-btn {{ $tsvBtnExtraClass ?? '' }}"
-            data-copy-tsv='@json($preparedTsvRows, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_TAG)'>
-        <i class="bi bi-file-earmark-excel"></i> <span class="record-tsv-label">{{ $tsvLabel ?? 'نسخ لإكسل' }}</span>
-    </button>
-    @endif
-</span>
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+        @if(!empty($preparedCopyBlocks))
+        <li>
+            <button type="button"
+                    class="dropdown-item record-copy-btn {{ $copyBtnExtraClass ?? '' }}"
+                    data-copy-payload='@json(['blocks' => $preparedCopyBlocks], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_TAG)'>
+                <i class="bi bi-clipboard me-2"></i><span class="record-copy-label">{{ $copyLabel ?? 'نسخ البيانات' }}</span>
+            </button>
+        </li>
+        @endif
+        @if(!empty($preparedTsvRows))
+        <li>
+            <button type="button"
+                    title="نسخ بصيغة أعمدة تُلصق مباشرة في إكسل: اسم الفرد، هوية الفرد، اسم المعيل، هوية المعيل، رقم الجوال، الجوال البديل، المدينة، العنوان"
+                    class="dropdown-item record-tsv-btn {{ $tsvBtnExtraClass ?? '' }}"
+                    data-copy-tsv='@json($preparedTsvRows, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_TAG)'>
+                <i class="bi bi-file-earmark-excel me-2 text-success"></i><span class="record-tsv-label">{{ $tsvLabel ?? 'نسخ لإكسل' }}</span>
+            </button>
+        </li>
+        @endif
+    </ul>
+</div>
 @endif

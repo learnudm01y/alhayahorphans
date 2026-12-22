@@ -684,7 +684,7 @@
                 'copyLabel' => 'نسخ جميع الأفراد',
                 'copyBtnExtraClass' => 'all-members-copy-btn',
                 'copyBlocks' => $memberCopyBlocks,
-                'tsvLabel' => 'نسخ الكل لإكسل',
+                'tsvLabel' => 'نسخ جميع الأفراد لإكسل',
                 'tsvBtnExtraClass' => 'all-members-tsv-btn',
                 'copyTsv' => $memberCopyTsvRows,
             ])
@@ -886,7 +886,7 @@
                 'copyLabel' => 'نسخ جميع الوفيات',
                 'copyBtnExtraClass' => 'all-deceased-copy-btn',
                 'copyBlocks' => $deceasedCopyBlocks,
-                'tsvLabel' => 'نسخ الكل لإكسل',
+                'tsvLabel' => 'نسخ جميع الوفيات لإكسل',
                 'tsvBtnExtraClass' => 'all-deceased-tsv-btn',
                 'copyTsv' => $deceasedTsvRows,
             ])
@@ -2249,14 +2249,30 @@ document.addEventListener('DOMContentLoaded', function() {
         var originalLabel = btn.getAttribute('data-original-label') || (labelEl ? labelEl.textContent : 'نسخ البيانات');
         btn.setAttribute('data-original-label', originalLabel);
 
+        var group = btn.closest('.record-ops-group');
+        var toggleBtn = group ? group.querySelector('.record-ops-toggle') : null;
+        var toggleLabelEl = toggleBtn ? toggleBtn.querySelector('.record-ops-label') : null;
+        var toggleOriginalLabel = toggleBtn ? (toggleBtn.getAttribute('data-original-label') || (toggleLabelEl ? toggleLabelEl.textContent : 'عمليات')) : 'عمليات';
+        if (toggleBtn) { toggleBtn.setAttribute('data-original-label', toggleOriginalLabel); }
+
         writeClipboard(text).then(function() {
-            btn.classList.add('btn-success', 'record-copy-done');
+            btn.classList.add('record-copy-done');
             if (labelEl) { labelEl.textContent = 'تم النسخ'; }
             if (btn._copyTimer) { clearTimeout(btn._copyTimer); }
             btn._copyTimer = setTimeout(function() {
-                btn.classList.remove('btn-success', 'record-copy-done');
+                btn.classList.remove('record-copy-done');
                 if (labelEl) { labelEl.textContent = originalLabel; }
             }, 1600);
+
+            if (toggleBtn) {
+                toggleBtn.classList.add('record-ops-done');
+                if (toggleLabelEl) { toggleLabelEl.textContent = 'تم النسخ'; }
+                if (toggleBtn._opsTimer) { clearTimeout(toggleBtn._opsTimer); }
+                toggleBtn._opsTimer = setTimeout(function() {
+                    toggleBtn.classList.remove('record-ops-done');
+                    if (toggleLabelEl) { toggleLabelEl.textContent = toggleOriginalLabel; }
+                }, 1600);
+            }
         }).catch(function() {
             if (typeof Swal !== 'undefined') {
                 Swal.fire('خطأ', 'تعذّر النسخ إلى الحافظة.', 'error');
