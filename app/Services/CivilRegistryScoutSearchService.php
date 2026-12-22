@@ -19,12 +19,26 @@ class CivilRegistryScoutSearchService
         $this->normalizedSearchService = $normalizedSearchService;
     }
 
+    protected function cacheVersion(): int
+    {
+        try {
+            return (int) Cache::get($this->cachePrefix . 'version', 1);
+        } catch (\Throwable $e) {
+            return 1;
+        }
+    }
+
+    protected function makeCacheKey(string $suffix): string
+    {
+        return $this->cachePrefix . 'v' . $this->cacheVersion() . '_' . $suffix;
+    }
+
     /**
      * البحث السريع باستخدام Scout في قاعدة بيانات السجل المدني مع التطبيع
      */
     public function quickScoutSearch(string $query, int $limit = 50): array
     {
-        $cacheKey = $this->cachePrefix . 'quick_v3_normalized_' . md5($query . $limit);
+        $cacheKey = $this->makeCacheKey('quick_v3_normalized_' . md5($query . $limit));
 
         return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($query, $limit, $cacheKey) {
             $startTime = microtime(true);
@@ -83,7 +97,7 @@ class CivilRegistryScoutSearchService
      */
     public function advancedScoutSearch(array $filters, int $limit = 100): array
     {
-        $cacheKey = $this->cachePrefix . 'advanced_' . md5(serialize($filters) . $limit);
+        $cacheKey = $this->makeCacheKey('advanced_' . md5(serialize($filters) . $limit));
 
         return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($filters, $limit, $cacheKey) {
             $startTime = microtime(true);
@@ -91,41 +105,67 @@ class CivilRegistryScoutSearchService
             try {
                 $searchQuery = $filters['search_text'] ?? '';
 
-                // بناء استعلام البحث
+                // بناء استعلام البحث على الأعمدة الفعلية لجدول persons فقط
                 $query = CivilRegistryPerson::search($searchQuery);
 
-                // إضافة المرشحات
                 if (!empty($filters['gender'])) {
-                    $query->where('CI_SEX_CD', $filters['gender']);
-                }
-
-                if (!empty($filters['birth_year'])) {
-                    $query->where('birth_year', $filters['birth_year']);
+                    $query->where('CI_SEX_CD', (int) $filters['gender']);
                 }
 
                 if (!empty($filters['city'])) {
-                    $query->where('CITY', $filters['city']);
+                    $query->where('CITY', (int) $filters['city']);
                 }
 
-                if (isset($filters['is_alive'])) {
-                    $query->where('is_alive', (bool)$filters['is_alive']);
-                }
+                $query->query(function ($q) use ($filters) {
+                    if (!empty($filters['birth_year'])) {
+                        $q->whereYear('CI_BIRTH_DT', (int) $filters['birth_year']);
+                    }
+
+                    if (isset($filters['is_alive']) && $filters['is_alive'] !== '') {
+                        if ((int) $filters['is_alive'] === 1) {
+                            $q->where(function ($aliveQuery) {
+                                $aliveQuery->whereNull('CI_DEAD_DT')->orWhere('CI_DEAD_DT', 0);
+                            });
+                        } else {
+                            $q->whereNotNull('CI_DEAD_DT')->where('CI_DEAD_DT', '<>', 0);
+                        }
+                    }
+                });
 
                 $results = $query->take($limit)->get();
+
+                $mapped = $results->map(function (CivilRegistryPerson $p) {
+                    return [
+                        'ID' => $p->ID,
+                        'CI_ID_NUM' => $p->CI_ID_NUM,
+                        'id_number' => $p->CI_ID_NUM,
+                        'CI_FIRST_ARB' => $p->CI_FIRST_ARB,
+                        'CI_FATHER_ARB' => $p->CI_FATHER_ARB,
+                        'CI_GRAND_FATHER_ARB' => $p->CI_GRAND_FATHER_ARB,
+                        'CI_FAMILY_ARB' => $p->CI_FAMILY_ARB,
+                        'CI_BIRTH_DT' => $p->getRawOriginal('CI_BIRTH_DT'),
+                        'CI_SEX_CD' => $p->CI_SEX_CD,
+                        'CI_PERSONAL_CD' => $p->CI_PERSONAL_CD,
+                        'CI_DEAD_DT' => $p->getRawOriginal('CI_DEAD_DT'),
+                        'CITY' => $p->CITY,
+                        'STREET' => $p->STREET,
+                        'HOUSE_NO' => $p->HOUSE_NO,
+                    ];
+                })->values()->all();
 
                 $endTime = microtime(true);
 
                 return [
                     'success' => true,
-                    'data' => $results->toArray(),
-                    'total_count' => $results->count(),
+                    'data' => $mapped,
+                    'total_count' => count($mapped),
                     'execution_time' => round(($endTime - $startTime) * 1000, 2) . ' ms',
                     'engine' => 'Civil Registry Scout Advanced',
                     'filters_applied' => $filters,
                     'cache_key' => $cacheKey
                 ];
 
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 return [
                     'success' => false,
                     'error' => $e->getMessage(),
@@ -144,7 +184,7 @@ class CivilRegistryScoutSearchService
      */
     public function searchByIdNumber(string $idNumber): array
     {
-        $cacheKey = $this->cachePrefix . 'id_' . md5($idNumber);
+        $cacheKey = $this->makeCacheKey('id_' . md5($idNumber));
 
         return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($idNumber) {
             $startTime = microtime(true);
@@ -185,7 +225,7 @@ class CivilRegistryScoutSearchService
      */
     public function searchByFullName(string $fullName, int $limit = 50): array
     {
-        $cacheKey = $this->cachePrefix . 'name_' . md5($fullName . $limit);
+        $cacheKey = $this->makeCacheKey('name_' . md5($fullName . $limit));
 
         return PortalCache::remember($cacheKey, $this->cacheTimeout, function () use ($fullName, $limit) {
             $startTime = microtime(true);
@@ -288,13 +328,17 @@ class CivilRegistryScoutSearchService
      */
     public function getDatabaseStats(): array
     {
-        $cacheKey = $this->cachePrefix . 'db_stats';
+        $cacheKey = $this->makeCacheKey('db_stats');
 
         return PortalCache::remember($cacheKey, 3600, function () { // كاش لمدة ساعة
             try {
-                // التحقق من الاتصال بقاعدة البيانات
+                // التحقق من الاتصال بقاعدة البيانات (CI_DEAD_DT يساوي 0 أو null للأحياء)
                 $totalRecords = DB::connection('civilregistry')->table('persons')->count();
-                $aliveRecords = DB::connection('civilregistry')->table('persons')->whereNull('CI_DEAD_DT')->count();
+                $aliveRecords = DB::connection('civilregistry')->table('persons')
+                    ->where(function ($q) {
+                        $q->whereNull('CI_DEAD_DT')->orWhere('CI_DEAD_DT', 0);
+                    })
+                    ->count();
                 $maleRecords = DB::connection('civilregistry')->table('persons')->where('CI_SEX_CD', 1)->count();
                 $femaleRecords = DB::connection('civilregistry')->table('persons')->where('CI_SEX_CD', 2)->count();
 
@@ -377,10 +421,11 @@ class CivilRegistryScoutSearchService
     public function clearCache(): bool
     {
         try {
-            $tags = ['civil_scout_search'];
-            Cache::tags($tags)->flush();
+            // مخازن file لا تدعم tags؛ رفع رقم النسخة يبطل فوراً كل مفاتيح البحث والإحصائيات
+            // بينما تنتهي صلاحية المفاتيح القديمة تلقائياً خلال مدة كاشها القصيرة.
+            Cache::forever($this->cachePrefix . 'version', $this->cacheVersion() + 1);
             return true;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return false;
         }
     }

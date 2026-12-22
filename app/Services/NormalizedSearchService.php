@@ -67,6 +67,8 @@ class NormalizedSearchService
         $exact = DB::connection('civilregistry')
             ->table('persons')
             ->select(
+                'ID',
+                'CI_ID_NUM',
                 'CI_ID_NUM as id_number',
                 'CI_FIRST_ARB',
                 'CI_FATHER_ARB',
@@ -88,6 +90,8 @@ class NormalizedSearchService
             return DB::connection('civilregistry')
                 ->table('persons')
                 ->select(
+                    'ID',
+                    'CI_ID_NUM',
                     'CI_ID_NUM as id_number',
                     'CI_FIRST_ARB',
                     'CI_FATHER_ARB',
@@ -176,6 +180,8 @@ class NormalizedSearchService
 
         return DB::connection('civilregistry')->table('persons')
             ->select(
+                'ID',
+                'CI_ID_NUM',
                 'CI_ID_NUM as id_number',
                 'CI_FIRST_ARB',
                 'CI_FATHER_ARB',
@@ -246,6 +252,8 @@ class NormalizedSearchService
     private function singleWordCivilRegistrySearchOptimized($query, string $term, int $limit)
     {
         return $query->select(
+            'ID',
+            'CI_ID_NUM',
             'CI_ID_NUM as id_number',
             'CI_FIRST_ARB',
             'CI_FATHER_ARB',

@@ -56,7 +56,7 @@
                 </div>
                 <div class="modal-body p-0">
                     <!-- شاشة التحميل -->
-                    <div id="civilRegistryLoadingOverlay" class="civil-loading-overlay position-absolute w-100 h-100 align-items-center justify-content-center d-none" style="background: rgba(255,255,255,0.9); z-index: 9999; display: none !important;">
+                    <div id="civilRegistryLoadingOverlay" class="civil-loading-overlay position-absolute w-100 h-100 align-items-center justify-content-center d-none" style="background: rgba(255,255,255,0.9); z-index: 9999; display: none;">
                         <div class="text-center">
                             <div class="spinner-border text-warning" style="width: 3rem; height: 3rem;" role="status">
                                 <span class="visually-hidden">جاري البحث...</span>
@@ -116,7 +116,7 @@
                                 <!-- سنة الميلاد -->
                                 <div class="col-md-4 mb-3">
                                     <label for="civil_birth_year" class="form-label">سنة الميلاد</label>
-                                    <input type="number" class="form-control" id="civil_birth_year" name="birth_year" min="1900" max="2025" placeholder="مثال: 1990">
+                                    <input type="number" class="form-control" id="civil_birth_year" name="birth_year" min="1900" max="{{ date('Y') }}" placeholder="مثال: 1990">
                                 </div>
 
                                 <!-- حالة الحياة -->
@@ -239,7 +239,7 @@
                                 <select name="bank_name" class="form-select" required>
                                     <option value="">اختر البنك</option>
                                     @foreach($bank_name ?? [] as $bank)
-                                        <option value="{{ $bank->id }}">{{ $bank->bank_name }}</option>
+                                        <option value="{{ $bank->id }}">{{ $bank->description }}</option>
                                     @endforeach
                                 </select>
                             </div>
@@ -486,7 +486,13 @@
                             var msg = (resp && (resp.message || (resp.errors || []).join('، '))) || 'فشل معالجة الملف';
                             var short = msg.length > 90 ? msg.substr(0, 90) + '…' : msg;
                             $status.text(short).removeClass('text-muted text-primary').addClass('text-danger');
-                            summary.errors += 1;
+                            if (resp && (typeof resp.errors_count !== 'undefined' || (resp.errors && resp.errors.length))) {
+                                summary.errors += resp.errors_count || resp.errors.length;
+                                if (resp.errors && resp.errors.length) allErrors = allErrors.concat(resp.errors);
+                            } else {
+                                summary.errors += 1;
+                                if (resp && resp.message) allErrors.push(resp.message);
+                            }
                         }
                         nextFile(i + 1);
                     };
@@ -516,6 +522,16 @@
                     }
                     $sum.html(html);
                     $('#civilViewErrorsBtn').off('click').on('click', function () { showErrorsReport(allErrors); });
+
+                    if (summary.imported > 0) {
+                        try {
+                            if (window.jQuery && jQuery.fn.DataTable && jQuery.fn.DataTable.isDataTable('#persons-table')) {
+                                jQuery('#persons-table').DataTable().ajax.reload(null, false);
+                            }
+                        } catch (e) {
+                            console.warn('تعذر تحديث جدول السجل المدني بعد الاستيراد', e);
+                        }
+                    }
                 }
 
                 nextFile(0);
@@ -584,8 +600,6 @@
 
         // تحميل إحصائيات قاعدة البيانات عند فتح المودال
         $('#civilRegistrySearchModal').on('shown.bs.modal', function () {
-            // التأكد من إخفاء الـ spinner عند فتح المودال
-            showCivilRegistryLoading(false);
             loadCivilRegistryStats();
         });
 
@@ -744,6 +758,27 @@
             // إخفاء شاشة التحميل أولاً
             showCivilRegistryLoading(false);
 
+            // توحيد بنية النتائج (البحث الشامل يعيد كائن مجموعات بدلاً من مصفوفة واحدة)
+            if (results && !Array.isArray(results) && typeof results === 'object') {
+                const merged = [];
+                const seen = new Set();
+                const groups = [results.main_records, results.by_id_results, results.by_name_results];
+                groups.forEach(group => {
+                    const list = Array.isArray(group) ? group : (group ? [group] : []);
+                    list.forEach(p => {
+                        if (!p) return;
+                        const key = p.CI_ID_NUM || p.id_number || p.ID;
+                        if (!seen.has(key)) {
+                            seen.add(key);
+                            merged.push(p);
+                        }
+                    });
+                });
+                results = merged;
+            } else if (!Array.isArray(results)) {
+                results = results ? [results] : [];
+            }
+
             if (results.length === 0) {
                 $('#civilRegistryResultsContent').html(`
                     <div class="alert alert-warning text-center">
@@ -785,8 +820,9 @@
 
                     const age = person.CI_BIRTH_DT ? calculateAge(person.CI_BIRTH_DT) : 'غير محدد';
                     const gender = person.CI_SEX_CD == 1 ? 'ذكر' : (person.CI_SEX_CD == 2 ? 'أنثى' : 'غير محدد');
-                    const isAlive = !person.CI_DEAD_DT;
+                    const isAlive = !person.CI_DEAD_DT || Number(person.CI_DEAD_DT) === 0;
                     const status = isAlive ? '<span class="badge bg-success">حي</span>' : '<span class="badge bg-danger">متوفي</span>';
+                    const rowId = person.ID || person.id;
 
                     html += `
                         <tr>
@@ -797,9 +833,9 @@
                             <td>${age}</td>
                             <td>${status}</td>
                             <td>
-                                <button class="btn btn-sm btn-outline-info" onclick="showPersonDetails('${person.ID}')">
+                                ${rowId ? `<button class="btn btn-sm btn-outline-info" onclick="showPersonDetails('${rowId}')">
                                     <i class="fas fa-eye"></i> عرض
-                                </button>
+                                </button>` : ''}
                             </td>
                         </tr>
                     `;
@@ -953,7 +989,7 @@
         }
 
         // اختيار شخص من القائمة والبحث عن عائلته
-        function selectPersonAndSearch(idNumber) {
+        window.selectPersonAndSearch = function(idNumber) {
             showCivilRegistryLoading(true);
             updateSearchInfo('جاري تحميل بيانات العائلة...');
 
@@ -1156,24 +1192,19 @@
         // إظهار/إخفاء شاشة التحميل
         function showCivilRegistryLoading(show) {
             const overlay = $('#civilRegistryLoadingOverlay');
-            console.log('showCivilRegistryLoading called with:', show); // للتتبع
 
             if (show) {
-                // إظهار الـ loading
                 overlay.removeClass('d-none').addClass('d-flex').css({
-                    'display': 'flex !important',
+                    'display': 'flex',
                     'visibility': 'visible',
                     'opacity': '1'
-                }).show();
-                console.log('Loading overlay shown'); // للتتبع
+                });
             } else {
-                // إخفاء الـ loading بقوة
                 overlay.removeClass('d-flex').addClass('d-none').css({
-                    'display': 'none !important',
+                    'display': 'none',
                     'visibility': 'hidden',
                     'opacity': '0'
-                }).hide();
-                console.log('Loading overlay hidden'); // للتتبع
+                });
             }
         }
 
@@ -1190,6 +1221,7 @@
         // مسح النموذج
         $('#civilClearForm').on('click', function() {
             $('#civilRegistrySearchForm')[0].reset();
+            $('#familySearchHint').hide();
             $('#civilRegistryResults').hide();
             showCivilRegistryLoading(false); // إخفاء الـ spinner عند مسح النموذج
             updateSearchInfo('جاهز للبحث في السجل المدني الجديد');
@@ -1226,7 +1258,13 @@
                 showCivilRegistryLoading(true);
                 updateSearchInfo('جاري مسح الكاش...');
 
-                fetch('/api/civil-registry/clear-cache', { method: 'POST' })
+                fetch('/api/civil-registry/clear-cache', {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                        'Accept': 'application/json'
+                    }
+                })
                     .then(response => response.json())
                     .then(data => {
                         showCivilRegistryLoading(false);
@@ -1248,8 +1286,11 @@
         });
 
         // دالة عرض تفاصيل الشخص (يمكن تطويرها لاحقاً)
+        let currentPersonDetailsId = null;
+
         // دالة عرض تفاصيل الشخص مع الحسابات البنكية
         window.showPersonDetails = function(personId) {
+            currentPersonDetailsId = personId;
             // إظهار الـ Modal
             const modal = new bootstrap.Modal(document.getElementById('personDetailsModal'));
             modal.show();
@@ -1466,7 +1507,7 @@
         }
 
         // دالة لإظهار نموذج إضافة حساب بنكي
-        function showAddBankAccountForm(fileIdNumber, idNumber, fullName) {
+        window.showAddBankAccountForm = function(fileIdNumber, idNumber, fullName) {
             // تعبئة الحقول المخفية
             $('#bank_file_id_number').val(fileIdNumber);
             $('#bank_re_id_number').val(idNumber);
@@ -1529,14 +1570,17 @@
                     });
 
                     // إعادة تحميل تفاصيل الشخص لعرض الحساب الجديد
-                    const personId = $('#bank_re_id_number').val();
-                    $.ajax({
-                        url: `/api/civil-registry/person-details/${personId}`,
-                        method: 'GET',
-                        success: function(data) {
-                            displayPersonDetails(data);
-                        }
-                    });
+                    if (currentPersonDetailsId) {
+                        $.ajax({
+                            url: `/api/civil-registry/person-details/${currentPersonDetailsId}`,
+                            method: 'GET',
+                            success: function(data) {
+                                if (data && data.success && data.data) {
+                                    displayPersonDetails(data.data);
+                                }
+                            }
+                        });
+                    }
                 },
                 error: function(xhr) {
                     let errorMessage = 'حدث خطأ أثناء حفظ البيانات';
@@ -1594,13 +1638,14 @@
                             });
 
                             // إعادة تحميل التفاصيل
-                            const personId = $('#bank_re_id_number').val();
-                            if (personId) {
+                            if (currentPersonDetailsId) {
                                 $.ajax({
-                                    url: `/api/civil-registry/person-details/${personId}`,
+                                    url: `/api/civil-registry/person-details/${currentPersonDetailsId}`,
                                     method: 'GET',
                                     success: function(data) {
-                                        displayPersonDetails(data);
+                                        if (data && data.success && data.data) {
+                                            displayPersonDetails(data.data);
+                                        }
                                     }
                                 });
                             }

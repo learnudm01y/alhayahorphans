@@ -56,7 +56,7 @@
                             {{-- بيانات الميلاد --}}
                             <div class="col-md-4">
                                 <label class="form-label">تاريخ الميلاد</label>
-                                <input type="date" name="CI_BIRTH_DT" class="form-control" value="{{ $prefill['CI_BIRTH_DT'] ?? \Carbon\Carbon::parse($person->CI_BIRTH_DT)->format('Y-m-d') }}">
+                                <input type="date" name="CI_BIRTH_DT" class="form-control" value="{{ $prefill['CI_BIRTH_DT'] ?? (!empty($person->CI_BIRTH_DT) ? \Carbon\Carbon::parse($person->CI_BIRTH_DT)->format('Y-m-d') : '') }}">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label"> دولة الميلاد</label>

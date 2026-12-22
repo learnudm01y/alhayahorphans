@@ -575,20 +575,21 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
             ->first();
 
         // جلب الحسابات البنكية إذا كان هناك سجل مطابق
-        $bankAccounts = [];
+        $bankAccounts = collect();
         if ($dataRecord) {
-            $bankAccounts = DB::table('guardian_banks_account')
-                ->leftJoin('bank_names', 'guardian_banks_account.bank_name', '=', 'bank_names.id')
-                ->where('guardian_banks_account.guardian_registration', $dataRecord->file_id_number)
+            $bankAccounts = DB::table('guardian_bank_accounts')
+                ->leftJoin('bank_names', 'guardian_bank_accounts.bank_name', '=', 'bank_names.id')
+                ->where('guardian_bank_accounts.guardian_registration', $dataRecord->file_id_number)
                 ->select(
-                    'guardian_banks_account.*',
-                    'bank_names.bank_name as bank_name_text'
+                    'guardian_bank_accounts.*',
+                    'bank_names.description as bank_name_text'
                 )
                 ->get()
                 ->map(function ($account) {
                     return [
                         'id' => $account->id,
                         'bank_name' => $account->bank_name_text,
+                        'bank_name_text' => $account->bank_name_text,
                         'iban_usd' => $account->iban_usd,
                         'iban_shekel' => $account->iban_shekel,
                         're_guardian_name' => $account->re_guardian_name,
@@ -597,7 +598,8 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
                         'check_account' => $account->check_account,
                         'is_approved' => $account->check_account == 1
                     ];
-                });
+                })
+                ->values();
         }
 
         // بناء الاسم الكامل
@@ -639,7 +641,7 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
             ]
         ]);
 
-    } catch (\Exception $e) {
+    } catch (\Throwable $e) {
         return response()->json([
             'success' => false,
             'message' => 'حدث خطأ: ' . $e->getMessage()

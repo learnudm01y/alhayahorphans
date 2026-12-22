@@ -111,8 +111,10 @@ class FamilyRelationController extends Controller
 
             // إذا كان هناك شخص واحد فقط، جلب علاقاته مباشرة
             if ($persons->count() === 1) {
-                $person = $persons->first();
-                $familyData = $this->getFamilyRelationsOptimized($person['id_number']);
+                $row = $persons->first();
+                $idNumber = (string) ($row->id_number ?? $row->CI_ID_NUM);
+                $person = $this->findPerson($idNumber) ?? $this->formatPersonSummary($row);
+                $familyData = $this->getFamilyRelationsOptimized($idNumber);
 
                 return response()->json([
                     'success' => true,
@@ -127,13 +129,15 @@ class FamilyRelationController extends Controller
             }
 
             // إذا كان هناك أكثر من شخص، إرجاع القائمة للاختيار
+            $formattedPersons = $persons->map(fn ($p) => $this->formatPersonSummary($p))->values()->all();
+
             return response()->json([
                 'success' => true,
-                'message' => 'تم العثور على ' . $persons->count() . ' أشخاص مطابقين',
+                'message' => 'تم العثور على ' . count($formattedPersons) . ' أشخاص مطابقين',
                 'data' => [
                     'multiple_results' => true,
-                    'persons' => $persons->toArray(),
-                    'count' => $persons->count()
+                    'persons' => $formattedPersons,
+                    'count' => count($formattedPersons)
                 ]
             ], 200);
 
@@ -143,7 +147,7 @@ class FamilyRelationController extends Controller
                 'message' => 'خطأ في البيانات المدخلة',
                 'errors' => $e->errors()
             ], 422);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('خطأ في البحث عن العلاقات العائلية بالاسم: ' . $e->getMessage());
 
             return response()->json([
@@ -164,6 +168,32 @@ class FamilyRelationController extends Controller
     {
         // استخدام خدمة البحث المطبع
         return $this->searchService->searchCivilRegistry($name, 50);
+    }
+
+    private function formatPersonSummary($row): array
+    {
+        $fullName = trim(implode(' ', array_filter([
+            $row->CI_FIRST_ARB ?? '',
+            $row->CI_FATHER_ARB ?? '',
+            $row->CI_GRAND_FATHER_ARB ?? '',
+            $row->CI_FAMILY_ARB ?? '',
+        ], fn ($part) => trim((string) $part) !== '')));
+
+        $deadDt = $row->CI_DEAD_DT ?? 0;
+
+        return [
+            'id_number' => $row->id_number ?? $row->CI_ID_NUM,
+            'full_name' => $fullName,
+            'first_name' => $row->CI_FIRST_ARB ?? null,
+            'father_name' => $row->CI_FATHER_ARB ?? null,
+            'grand_father_name' => $row->CI_GRAND_FATHER_ARB ?? null,
+            'family_name' => $row->CI_FAMILY_ARB ?? null,
+            'birth_date' => $row->CI_BIRTH_DT ?? null,
+            'age' => $this->calculateAge($row->CI_BIRTH_DT ?? null),
+            'gender' => $this->getGenderText($row->CI_SEX_CD ?? null),
+            'is_alive' => empty($deadDt),
+            'status' => empty($deadDt) ? 'حي' : 'متوفي',
+        ];
     }
 
     /**

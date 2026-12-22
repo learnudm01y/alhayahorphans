@@ -22,7 +22,9 @@ class CivilRegistryController extends Controller
      */
     public function index(PersonsDataTable $dataTable)
     {
-        return $dataTable->render('admin.dashboard.civil_registry.index');
+        $bank_name = \App\Models\BankName::orderBy('description')->get();
+
+        return $dataTable->render('admin.dashboard.civil_registry.index', compact('bank_name'));
     }
 
     /**
@@ -90,6 +92,7 @@ class CivilRegistryController extends Controller
             'CITY' => 'nullable|numeric',
             'STREET' => 'nullable|string|max:255',
             'HOUSE_NO' => 'nullable|string|max:255',
+            'CI_DEAD_DT' => 'nullable|integer|min:0',
         ]);
 
         if ($validator->fails()) {
@@ -103,9 +106,10 @@ class CivilRegistryController extends Controller
                 'CI_FATHER_ARB' => $request->CI_FATHER_ARB,
                 'CI_GRAND_FATHER_ARB' => $request->CI_GRAND_FATHER_ARB,
                 'CI_FAMILY_ARB' => $request->CI_FAMILY_ARB,
-                'CI_BIRTH_DT' => $request->CI_BIRTH_DT,
+                'CI_BIRTH_DT' => $request->input('CI_BIRTH_DT') ?: null,
                 'CI_SEX_CD' => $request->CI_SEX_CD,
                 'CI_PERSONAL_CD' => $request->CI_PERSONAL_CD,
+                'CI_DEAD_DT' => (int) ($request->input('CI_DEAD_DT') ?? 0),
                 'MOTHER_NAME1' => $request->MOTHER_NAME1,
                 'CITY' => $request->CITY,
                 'STREET' => $request->STREET,
@@ -222,6 +226,7 @@ class CivilRegistryController extends Controller
             'CITY' => 'nullable|numeric',
             'STREET' => 'nullable|string|max:255',
             'HOUSE_NO' => 'nullable|string|max:255',
+            'CI_DEAD_DT' => 'nullable|integer|min:0',
         ]);
 
         if ($validator->fails()) {
@@ -242,9 +247,10 @@ class CivilRegistryController extends Controller
                 'CI_FATHER_ARB' => $request->CI_FATHER_ARB,
                 'CI_GRAND_FATHER_ARB' => $request->CI_GRAND_FATHER_ARB,
                 'CI_FAMILY_ARB' => $request->CI_FAMILY_ARB,
-                'CI_BIRTH_DT' => $request->CI_BIRTH_DT,
+                'CI_BIRTH_DT' => $request->input('CI_BIRTH_DT') ?: null,
                 'CI_SEX_CD' => $request->CI_SEX_CD,
                 'CI_PERSONAL_CD' => $request->CI_PERSONAL_CD,
+                'CI_DEAD_DT' => (int) ($request->input('CI_DEAD_DT') ?? 0),
                 'MOTHER_NAME1' => $request->MOTHER_NAME1,
                 'CITY' => $request->CITY,
                 'STREET' => $request->STREET,
@@ -483,7 +489,7 @@ if ($validator->fails()) {
                 $fileDuplicates = 0;
                 $fileErrors = 0;
                 $batch = [];
-            //    $seenInFile = []; // لمنع تكرار رقم الهوية داخل الملف الواحد
+                $seenInFile = []; // لمنع تكرار رقم الهوية داخل الملف الواحد
 
                 foreach ($rows as $index => $row) {
                     $rowNumber = $index + 2;
@@ -509,13 +515,13 @@ if ($validator->fails()) {
                         $fileErrors++;
                         continue;
                     }
-                  //  if (isset($existingIds[$identity]) || isset($seenInFile[$identity])) {
-                   //     $duplicates++;
-                  //      $fileDuplicates++;
-                   //     continue;
-                   // }
-                   // $seenInFile[$identity] = true;
-                 //   $existingIds[$identity] = true; // حتى لا يتكرر في الملفات التالية
+                    if (isset($existingIds[$identity]) || isset($seenInFile[$identity])) {
+                        $duplicates++;
+                        $fileDuplicates++;
+                        continue;
+                    }
+                    $seenInFile[$identity] = true;
+                    $existingIds[$identity] = true; // حتى لا يتكرر في الملفات التالية
 
                     $batch[] = [
                         'CI_ID_NUM' => $identity,
