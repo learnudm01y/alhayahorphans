@@ -20,7 +20,7 @@ class CleanDuplicateAttachments extends Command
      *
      * @var string
      */
-    protected $description = 'حذف المرفقات المكررة (نفس الشخص + نفس النوع + نفس اسم الملف) مع الاحتفاظ بالسجل الأقدم';
+    protected $description = 'حذف المرفقات المكررة (رقم الهوية + نوع الوثيقة) مع الاحتفاظ بالسجل الأقدم';
 
     /**
      * Execute the console command.

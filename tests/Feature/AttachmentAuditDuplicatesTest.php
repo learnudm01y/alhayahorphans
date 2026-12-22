@@ -16,7 +16,7 @@ use Tests\TestCase;
 
 /**
  * تبويب «الملفات المكررة» في فحص المرفقات:
- * - التجميع (شخص + نوع + اسم ملف مخزن، أو مسار مطبَّع عند غياب الاسم) فلا تُحذف وثائق مختلفة.
+ * - التجميع حسب (رقم الهوية + نوع الوثيقة) مهما اختلف اسم الملف أو مساره.
  * - حذف الملف من القرص يحترم كل صيغ المسار (x / storage/x / /x / /storage/x).
  * - «الأقدم» حسب created_at لا حسب id.
  * - صلاحية «عرض قسم إدارة الملفات» على المسارات + حذف دفعات + تصدير POST بخلية CSV آمنة.
@@ -170,12 +170,12 @@ class AttachmentAuditDuplicatesTest extends TestCase
         return $full;
     }
 
-    public function test_duplicates_group_by_person_type_and_stored_file_name(): void
+    public function test_duplicates_group_by_person_and_document_type(): void
     {
         $this->row('100', '8', 'id-front.png', 'storage/uploads/1/id-front.png', '2026-01-01 00:00:00', 1);
         $this->row('100', '8', 'id-front.png', 'storage/uploads/1/id-front.png', '2026-01-02 00:00:00', 2);
+        // أسماء ومسارات مختلفة لنفس الشخص ونفس النوع = مكررة
         $this->row('100', '8', 'id-back.png', 'storage/uploads/1/id-back.png', '2026-01-03 00:00:00', 3);
-        // نفس المسار باسم مختلف: ليست تكراراً في هذا التبويب (تبويب الروابط المكررة للمسار يعالجها)
         $this->row('100', '8', 'renamed.png', 'storage/uploads/1/id-front.png', '2026-01-04 00:00:00', 4);
         // نفس الاسم لكن لشخص آخر أو نوع آخر = ليست مكررة
         $this->row('200', '8', 'id-front.png', 'storage/uploads/2/id-front.png');
@@ -184,16 +184,19 @@ class AttachmentAuditDuplicatesTest extends TestCase
         $result = $this->service()->findDuplicates();
 
         $this->assertSame(1, $result['total_groups']);
-        $this->assertSame(1, $result['total_to_delete']);
+        $this->assertSame(3, $result['total_to_delete']);
         $group = $result['groups'][0];
         $this->assertSame('100', $group['person_identity_number']);
         $this->assertSame('8', $group['file_type']);
-        $this->assertSame(2, $group['count']);
-        $this->assertSame([1, 2], array_column($group['records'], 'id'));
-        $this->assertSame('id-front.png', $group['records'][0]['stored_file_name']);
+        $this->assertSame(4, $group['count']);
+        $this->assertSame([1, 2, 3, 4], array_column($group['records'], 'id'));
+        $this->assertSame(
+            ['id-front.png', 'id-front.png', 'id-back.png', 'renamed.png'],
+            array_column($group['records'], 'stored_file_name')
+        );
     }
 
-    public function test_duplicates_fall_back_to_normalized_path_when_stored_name_is_empty(): void
+    public function test_duplicates_group_rows_with_empty_or_varied_names_by_person_and_type(): void
     {
         $this->row('300', '12', '', 'storage/uploads/9/a.jpg', '2026-01-01 00:00:00', 10);
         $this->row('300', '12', null, '/storage/uploads/9/a.jpg', '2026-01-02 00:00:00', 11);
@@ -202,7 +205,7 @@ class AttachmentAuditDuplicatesTest extends TestCase
         $result = $this->service()->findDuplicates();
 
         $this->assertSame(1, $result['total_groups']);
-        $this->assertSame([10, 11], array_column($result['groups'][0]['records'], 'id'));
+        $this->assertSame([10, 11, 12], array_column($result['groups'][0]['records'], 'id'));
     }
 
     public function test_oldest_copy_is_chosen_by_created_at_not_by_id(): void
@@ -232,7 +235,7 @@ class AttachmentAuditDuplicatesTest extends TestCase
         $this->assertFileDoesNotExist($file);
     }
 
-    public function test_delete_duplicates_keep_oldest_spares_distinct_documents_of_same_type(): void
+    public function test_delete_duplicates_keep_oldest_removes_extra_rows_of_same_person_and_type(): void
     {
         $this->row('600', '8', 'doc-a.png', 'storage/uploads/6/doc-a.png', '2026-01-01 00:00:00', 40);
         $this->row('600', '8', 'doc-a.png', 'storage/uploads/6/doc-a.png', '2026-01-02 00:00:00', 41);
@@ -240,11 +243,11 @@ class AttachmentAuditDuplicatesTest extends TestCase
 
         $result = $this->service()->deleteDuplicatesKeepOldest();
 
-        $this->assertSame(1, $result['deleted_count']);
+        $this->assertSame(2, $result['deleted_count']);
         $this->assertSame([], $result['errors']);
         $this->assertDatabaseHas('attachments', ['id' => 40]);
         $this->assertDatabaseMissing('attachments', ['id' => 41]);
-        $this->assertDatabaseHas('attachments', ['id' => 42]);
+        $this->assertDatabaseMissing('attachments', ['id' => 42]);
     }
 
     public function test_delete_single_endpoint_validates_id_and_returns_404_when_missing(): void
@@ -314,7 +317,7 @@ class AttachmentAuditDuplicatesTest extends TestCase
         $this->assertFileExists($file);
     }
 
-    public function test_bulk_endpoint_uses_strict_grouping_and_reports_result(): void
+    public function test_bulk_endpoint_deletes_duplicates_by_person_and_type(): void
     {
         $this->row('800', '8', 'a.png', 'storage/uploads/8/a.png', '2026-01-01 00:00:00', 60);
         $this->row('800', '8', 'a.png', 'storage/uploads/8/a.png', '2026-01-02 00:00:00', 61);
@@ -325,11 +328,11 @@ class AttachmentAuditDuplicatesTest extends TestCase
             ->deleteJson(route('attachment-audit.duplicates.delete'))
             ->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.deleted_count', 1);
+            ->assertJsonPath('data.deleted_count', 2);
 
         $this->assertDatabaseHas('attachments', ['id' => 60]);
         $this->assertDatabaseMissing('attachments', ['id' => 61]);
-        $this->assertDatabaseHas('attachments', ['id' => 62]);
+        $this->assertDatabaseMissing('attachments', ['id' => 62]);
     }
 
     public function test_export_accepts_post_escapes_csv_and_rejects_invalid_input(): void

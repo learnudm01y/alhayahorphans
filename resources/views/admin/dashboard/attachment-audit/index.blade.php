@@ -72,7 +72,7 @@
                 <div class="card-header bg-light d-flex justify-content-between align-items-center">
                     <h5 class="fw-bold mb-0">
                         <i class="fas fa-copy me-2 text-warning"></i>
-                        كشف المكررات حسب رقم الهوية + نوع الوثيقة + اسم الملف
+                        كشف المكررات حسب رقم الهوية + نوع الوثيقة
                     </h5>
                     <div class="d-flex flex-wrap gap-2">
                         <button class="btn btn-primary" id="btn-find-duplicates">

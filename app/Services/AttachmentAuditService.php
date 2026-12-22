@@ -70,8 +70,7 @@ class AttachmentAuditService
     }
 
     /**
-     * فحص المكررات: نفس الشخص + نفس نوع الوثيقة + نفس اسم الملف المخزن
-     * (وعند غياب الاسم يُقارن المسار المطبَّع). لا تُعدّ الوثائق المختلفة لنفس النوع مكررة.
+     * فحص المكررات حسب رقم الهوية + نوع الوثيقة
      */
     public function findDuplicates(): array
     {
@@ -126,51 +125,30 @@ class AttachmentAuditService
     }
 
     /**
-     * تجميع المكررات الفعلية: (الشخص + النوع + اسم الملف المخزن) أو المسار المطبَّع عند غياب الاسم.
+     * تجميع المكررات الفعلية: (رقم الهوية + نوع الوثيقة) مهما اختلف اسم الملف أو مساره.
      * التجميع النهائي في PHP ليكون مفتاح المجموعة واحداً بين الفحص والحذف.
      *
      * @return array<int, array{person_identity_number: string, file_type: string, count: int, keep_id: int, records: array<int, array>}>
      */
     private function collectDuplicateGroups(): array
     {
-        $base = fn () => DB::table('attachments')
+        $candidates = DB::table('attachments')
+            ->select('person_identity_number', 'file_type')
             ->whereNotNull('person_identity_number')
             ->where('person_identity_number', '!=', '')
             ->whereNotNull('file_type')
-            ->where('file_type', '!=', '');
-
-        $trimmedName = 'TRIM(stored_file_name)';
-        $lowerName = 'LOWER(TRIM(stored_file_name))';
-
-        $candidatesByName = $base()
-            ->select('person_identity_number', 'file_type')
-            ->whereNotNull('stored_file_name')
-            ->whereRaw("{$trimmedName} != ''")
-            ->groupBy('person_identity_number', 'file_type', DB::raw($lowerName))
-            ->havingRaw('COUNT(*) > 1')
-            ->get();
-
-        $normalizedExpr = $this->normalizedPathSqlExpression();
-        $candidatesByPath = $base()
-            ->select('person_identity_number', 'file_type')
-            ->where(function ($query) use ($trimmedName) {
-                $query->whereNull('stored_file_name')->orWhereRaw("{$trimmedName} = ''");
-            })
-            ->whereNotNull('file_path')
-            ->where('file_path', '!=', '')
-            ->groupBy('person_identity_number', 'file_type', DB::raw($normalizedExpr))
+            ->where('file_type', '!=', '')
+            ->groupBy('person_identity_number', 'file_type')
             ->havingRaw('COUNT(*) > 1')
             ->get();
 
         $candidatePairs = [];
         $candidateIdentities = [];
-        foreach ([$candidatesByName, $candidatesByPath] as $candidates) {
-            foreach ($candidates as $candidate) {
-                $identity = (string) $candidate->person_identity_number;
-                $pairKey = $identity."\x1F".(string) $candidate->file_type;
-                $candidatePairs[$pairKey] = true;
-                $candidateIdentities[$identity] = true;
-            }
+        foreach ($candidates as $candidate) {
+            $identity = (string) $candidate->person_identity_number;
+            $pairKey = $identity."\x1F".(string) $candidate->file_type;
+            $candidatePairs[$pairKey] = true;
+            $candidateIdentities[$identity] = true;
         }
         if (empty($candidateIdentities)) {
             return [];
@@ -239,8 +217,7 @@ class AttachmentAuditService
     }
 
     /**
-     * مفتاح هوية المرفق داخل مجموعة مكررة: الشخص + النوع + اسم الملف المخزن،
-     * وإن كان الاسم فارغاً يُستخدم المسار المطبَّع (بنفس تطبيع normalizeFilePath).
+     * مفتاح هوية المرفق داخل مجموعة مكررة: رقم الهوية + نوع الوثيقة فقط.
      */
     private function duplicateRowKey(object $row): ?string
     {
@@ -250,27 +227,7 @@ class AttachmentAuditService
             return null;
         }
 
-        $name = trim((string) ($row->stored_file_name ?? ''));
-        if ($name !== '') {
-            return $identity."\x1F".$type."\x1Ffile:".mb_strtolower($name);
-        }
-
-        $path = $this->normalizeFilePath((string) ($row->file_path ?? ''));
-        if ($path === '') {
-            return null;
-        }
-
-        return $identity."\x1F".$type."\x1Fpath:".$path;
-    }
-
-    /**
-     * تعبير SQL مطابق لـ normalizeFilePath: إزالة / البادئة ثم storage/ البادئة فقط.
-     * (SUBSTR/CASE مدعومة في MySQL وSQLite معاً.)
-     */
-    private function normalizedPathSqlExpression(): string
-    {
-        $noLeadingSlash = "(CASE WHEN SUBSTR(file_path, 1, 1) = '/' THEN SUBSTR(file_path, 2) ELSE file_path END)";
-        return "(CASE WHEN {$noLeadingSlash} LIKE 'storage/%' THEN SUBSTR({$noLeadingSlash}, 9) ELSE {$noLeadingSlash} END)";
+        return $identity."\x1F".$type;
     }
 
     /**
@@ -920,7 +877,7 @@ class AttachmentAuditService
 
     /**
      * حذف المكررات مع الاحتفاظ بالأقدم (أقدم created_at ثم أقل ID).
-     * التجميع مطابق لـ findDuplicates: شخص + نوع + اسم ملف مخزن (أو مسار عند غياب الاسم).
+     * التجميع مطابق لـ findDuplicates: رقم الهوية + نوع الوثيقة.
      */
     public function deleteDuplicatesKeepOldest(): array
     {
@@ -953,8 +910,7 @@ class AttachmentAuditService
     /**
      * حذف المكررات مع الاحتفاظ بالأقدم (أقدم created_at ثم أقل ID).
      *
-     * التجميع: شخص + نوع + اسم ملف مخزن (ومسار مطبَّع عند غياب الاسم) — نسخ فعلي
-     * من نفس الوثيقة فقط، فلا تُحذف وثائق مشروعة مختلفة لنفس النوع.
+     * التجميع: رقم الهوية + نوع الوثيقة مهما اختلف اسم الملف أو مساره.
      *
      * @param bool $dryRun عرض ما سيتم حذفه دون تنفيذ أي حذف
      */
