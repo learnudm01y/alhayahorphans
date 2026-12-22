@@ -242,6 +242,17 @@
                     'copyLabel' => 'نسخ البيانات',
                     'copyBtnExtraClass' => 'guardian-copy-btn',
                     'tsvBtnExtraClass' => 'guardian-tsv-btn',
+                    'extraMenuItemsView' => 'admin.dashboard.records_management.partials.guardian_ops_items',
+                    'extraMenuItemsData' => [
+                        'viewType' => 'guardian',
+                        'personIdentity' => $data->data_id_number,
+                        'fileId' => $data->file_id_number,
+                        'personName' => $guardianFullName,
+                        'exportKey' => 'guardian_' . $data->id,
+                        'recordId' => $data->id,
+                        'exportParams' => ['person_type' => 'guardian'],
+                        'sponsors' => $personSponsors->get($data->data_id_number, collect()),
+                    ],
                     'copyTsv' => [[ $guardianFullName, $data->data_id_number, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress ]],
                     'copyBlocks' => [[
                         'title' => 'بيانات المعيل',
@@ -267,29 +278,6 @@
                         ],
                     ]],
                 ])
-                <a href="{{ route('admin.records.management.edit', $data->id) }}" class="btn btn-primary btn-sm" style="white-space: nowrap; min-width: 80px;">
-                    <i class="bi bi-pencil-square"></i> تعديل
-                </a>
-                @can('إرسال رسائل نصية')
-                    <button type="button" class="btn btn-success btn-sm" id="sms-record-open" style="white-space: nowrap; min-width: 80px;">
-                        <i class="bi bi-chat-dots"></i> رسالة نصية
-                    </button>
-                @endcan
-                @include('admin.dashboard.records_management.partials.add_to_deaths', [
-                    'personIdentity' => $data->data_id_number,
-                    'personName' => trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? '')),
-                ])
-                @include('admin.dashboard.records_management.partials.guardian_to_civil_registry', [
-                    'recordId' => $data->id,
-                    'personIdentity' => $data->data_id_number,
-                ])
-                <form action="{{ route('admin.records.management.delete', $data->id) }}" method="POST" style="display:inline;" onsubmit="return confirm('هل أنت متأكد من حذف السجل؟');">
-                    @csrf
-                    @method('DELETE')
-                    <button type="submit" class="btn btn-danger btn-sm" style="white-space: nowrap; min-width: 80px;">
-                        <i class="bi bi-trash"></i> حذف
-                    </button>
-                </form>
                 <button onclick="window.history.back()" class="btn btn-warning btn-sm main-back-btn" style="white-space: nowrap; min-width: 80px;">
                     <i class="bi bi-arrow-left"></i> رجوع
                 </button>
@@ -642,15 +630,6 @@
             @endif
         </div>
 
-        @include('admin.dashboard.records_management.partials.sponsor_actions', [
-            'personKey' => 'guardian_' . $data->id,
-            'personType' => 'guardian',
-            'personIdentity' => $data->data_id_number,
-            'personName' => trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? '')),
-            'recordId' => $data->id,
-            'fileId' => $data->file_id_number,
-            'sponsors' => $personSponsors->get($data->data_id_number, collect()),
-        ])
     </div>
 
     {{-- أفراد الأسرة --}}
@@ -750,60 +729,19 @@
                                             ->get();
                                     @endphp
 
-                                    @if($memberSponsors->count() > 0)
-                                        <div class="form-group mb-2">
-                                            <label for="sponsor_select_{{ $member->id }}" class="form-label text-end d-block" style="font-size: 0.85rem;">
-                                                <i class="bi bi-building"></i> اختر الجمعية لتصدير التقرير
-                                            </label>
-                                            <select id="sponsor_select_{{ $member->id }}" class="form-select form-select-sm sponsor-selector" style="font-size: 0.85rem;">
-                                                <option value="">-- اختر الجمعية --</option>
-                                                @foreach($memberSponsors as $sponsor)
-                                                    <option value="{{ $sponsor->id }}">{{ $sponsor->sponsor_name }}</option>
-                                                @endforeach
-                                            </select>
-                                        </div>
-                                    @endif
-
-                                    <div class="d-flex gap-2 justify-content-center flex-wrap">
+                                    <div class="d-flex justify-content-center flex-wrap">
                                         @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                            'copyLabel' => 'نسخ',
+                                            'copyLabel' => 'نسخ البيانات',
                                             'copyBtnExtraClass' => 'member-copy-btn',
                                             'copyBlocks' => [$memberCopyBlocks[$loop->index]],
                                             'tsvBtnExtraClass' => 'member-tsv-btn',
                                             'copyTsv' => [$memberCopyTsvRows[$loop->index]],
-                                        ])
-                                        <button type="button" class="btn btn-sm btn-info view-more-btn"
-                                                data-type="family_member"
-                                                data-person-id="{{ $member->person_id }}"
-                                                data-file-id="{{ $data->file_id_number }}"
-                                                data-person-name="{{ $member->first_name }} {{ $member->second_name }} {{ $member->third_name }} {{ $member->last_name }}">
-                                            <i class="bi bi-eye"></i> مشاهدة المزيد
-                                        </button>
-                                        @can('تعديل سجل')
-                                            <button type="button" class="btn btn-sm btn-warning transfer-family-member"
-                                                    data-member-id="{{ $member->id }}"
-                                                    data-mode="show"
-                                                    data-member-name="{{ trim(($member->first_name ?? '').' '.($member->second_name ?? '').' '.($member->third_name ?? '').' '.($member->last_name ?? '')) }}">
-                                                <i class="bi bi-arrow-left-right"></i> نقل إلى معيل آخر
-                                            </button>
-                                        @endcan
-                                        @php $memberExportParams = ['member_id' => (string) $member->id]; @endphp
-                                        <button type="button"
-                                                class="btn btn-sm btn-success export-report-btn"
-                                                data-record-id="{{ $data->id }}"
-                                                data-export-key="{{ $member->id }}"
-                                                data-member-id="{{ $member->id }}"
-                                                data-params='@json($memberExportParams)'>
-                                            <i class="bi bi-file-earmark-pdf"></i> <span class="export-report-label">تصدير التقرير</span>
-                                        </button>
-                                        @include('admin.dashboard.records_management.partials.add_to_deaths', [
-                                            'personIdentity' => $member->person_id,
-                                            'personName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
-                                        ])
-                                        @include('admin.dashboard.records_management.partials.delete_member_check', [
-                                            'memberId' => $member->id,
-                                            'memberIdentity' => $member->person_id,
-                                            'memberName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
+                                            'extraMenuItemsView' => 'admin.dashboard.records_management.partials.member_ops_items',
+                                            'extraMenuItemsData' => [
+                                                'data' => $data,
+                                                'member' => $member,
+                                                'sponsors' => $memberSponsors,
+                                            ],
                                         ])
                                     </div>
                                 </div>
@@ -938,26 +876,26 @@
                                     @endif
                                 </div>
 
-                                @include('admin.dashboard.records_management.partials.sponsor_actions', [
-                                    'personKey' => 'father_' . $data->id,
-                                    'personType' => 'father',
-                                    'personIdentity' => $data->deadPepole->father_id,
-                                    'personName' => trim(($data->deadPepole->father_first_name ?? '') . ' ' . ($data->deadPepole->father_second_name ?? '') . ' ' . ($data->deadPepole->father_third_name ?? '') . ' ' . ($data->deadPepole->father_last_name ?? '')),
-                                    'recordId' => $data->id,
-                                    'fileId' => $data->file_id_number,
-                                    'sponsors' => $personSponsors->get($data->deadPepole->father_id, collect()),
-                                ])
-                                @if($fatherCopyBlock)
-                                    <div class="mt-2 w-100 d-flex justify-content-center">
-                                        @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                            'copyLabel' => 'نسخ بيانات الأب',
-                                            'copyBtnExtraClass' => 'father-copy-btn',
-                                            'copyBlocks' => [$fatherCopyBlock],
-                                            'tsvBtnExtraClass' => 'father-tsv-btn',
-                                            'copyTsv' => [$fatherTsvRow],
-                                        ])
-                                    </div>
-                                @endif
+                                <div class="mt-2 w-100 d-flex justify-content-center">
+                                    @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                        'copyLabel' => 'نسخ بيانات الأب',
+                                        'copyBtnExtraClass' => 'father-copy-btn',
+                                        'copyBlocks' => [$fatherCopyBlock],
+                                        'tsvBtnExtraClass' => 'father-tsv-btn',
+                                        'copyTsv' => [$fatherTsvRow],
+                                        'extraMenuItemsView' => 'admin.dashboard.records_management.partials.ops_common_actions',
+                                        'extraMenuItemsData' => [
+                                            'viewType' => 'father',
+                                            'personIdentity' => $data->deadPepole->father_id,
+                                            'fileId' => $data->file_id_number,
+                                            'personName' => trim(($data->deadPepole->father_first_name ?? '') . ' ' . ($data->deadPepole->father_second_name ?? '') . ' ' . ($data->deadPepole->father_third_name ?? '') . ' ' . ($data->deadPepole->father_last_name ?? '')),
+                                            'exportKey' => 'father_' . $data->id,
+                                            'recordId' => $data->id,
+                                            'exportParams' => ['person_type' => 'father'],
+                                            'sponsors' => $personSponsors->get($data->deadPepole->father_id, collect()),
+                                        ],
+                                    ])
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1007,26 +945,26 @@
                                     @endif
                                 </div>
 
-                                @include('admin.dashboard.records_management.partials.sponsor_actions', [
-                                    'personKey' => 'mother_' . $data->id,
-                                    'personType' => 'mother',
-                                    'personIdentity' => $data->deadPepole->mother_id,
-                                    'personName' => trim(($data->deadPepole->mother_first_name ?? '') . ' ' . ($data->deadPepole->mother_second_name ?? '') . ' ' . ($data->deadPepole->mother_third_name ?? '') . ' ' . ($data->deadPepole->mother_last_name ?? '')),
-                                    'recordId' => $data->id,
-                                    'fileId' => $data->file_id_number,
-                                    'sponsors' => $personSponsors->get($data->deadPepole->mother_id, collect()),
-                                ])
-                                @if($motherCopyBlock)
-                                    <div class="mt-2 w-100 d-flex justify-content-center">
-                                        @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                            'copyLabel' => 'نسخ بيانات الأم',
-                                            'copyBtnExtraClass' => 'mother-copy-btn',
-                                            'copyBlocks' => [$motherCopyBlock],
-                                            'tsvBtnExtraClass' => 'mother-tsv-btn',
-                                            'copyTsv' => [$motherTsvRow],
-                                        ])
-                                    </div>
-                                @endif
+                                <div class="mt-2 w-100 d-flex justify-content-center">
+                                    @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                        'copyLabel' => 'نسخ بيانات الأم',
+                                        'copyBtnExtraClass' => 'mother-copy-btn',
+                                        'copyBlocks' => [$motherCopyBlock],
+                                        'tsvBtnExtraClass' => 'mother-tsv-btn',
+                                        'copyTsv' => [$motherTsvRow],
+                                        'extraMenuItemsView' => 'admin.dashboard.records_management.partials.ops_common_actions',
+                                        'extraMenuItemsData' => [
+                                            'viewType' => 'mother',
+                                            'personIdentity' => $data->deadPepole->mother_id,
+                                            'fileId' => $data->file_id_number,
+                                            'personName' => trim(($data->deadPepole->mother_first_name ?? '') . ' ' . ($data->deadPepole->mother_second_name ?? '') . ' ' . ($data->deadPepole->mother_third_name ?? '') . ' ' . ($data->deadPepole->mother_last_name ?? '')),
+                                            'exportKey' => 'mother_' . $data->id,
+                                            'recordId' => $data->id,
+                                            'exportParams' => ['person_type' => 'mother'],
+                                            'sponsors' => $personSponsors->get($data->deadPepole->mother_id, collect()),
+                                        ],
+                                    ])
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1096,27 +1034,26 @@
                                             @endif
                                         </div>
 
-                                        @include('admin.dashboard.records_management.partials.sponsor_actions', [
-                                            'personKey' => 'ad_' . $adDeceased->id,
-                                            'personType' => 'additional_deceased',
-                                            'personIdentity' => $adDeceased->person_id,
-                                            'personName' => trim(($adDeceased->first_name ?? '') . ' ' . ($adDeceased->second_name ?? '') . ' ' . ($adDeceased->third_name ?? '') . ' ' . ($adDeceased->last_name ?? '')),
-                                            'recordId' => $data->id,
-                                            'fileId' => $data->file_id_number,
-                                            'sponsors' => $personSponsors->get($adDeceased->person_id, collect()),
-                                            'additionalId' => $adDeceased->id,
-                                        ])
-                                        @if(isset($adDeceasedCopyBlocks[$adDeceased->id]))
-                                            <div class="mt-2 w-100 d-flex justify-content-center">
-                                                @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                                    'copyLabel' => 'نسخ البيانات',
-                                                    'copyBtnExtraClass' => 'ad-deceased-copy-btn',
-                                                    'copyBlocks' => [$adDeceasedCopyBlocks[$adDeceased->id]],
-                                                    'tsvBtnExtraClass' => 'ad-deceased-tsv-btn',
-                                                    'copyTsv' => [$adDeceasedTsvRows[$adDeceased->id]],
-                                                ])
-                                            </div>
-                                        @endif
+                                        <div class="mt-2 w-100 d-flex justify-content-center">
+                                            @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                                'copyLabel' => 'نسخ البيانات',
+                                                'copyBtnExtraClass' => 'ad-deceased-copy-btn',
+                                                'copyBlocks' => [$adDeceasedCopyBlocks[$adDeceased->id] ?? []],
+                                                'tsvBtnExtraClass' => 'ad-deceased-tsv-btn',
+                                                'copyTsv' => [$adDeceasedTsvRows[$adDeceased->id] ?? []],
+                                                'extraMenuItemsView' => 'admin.dashboard.records_management.partials.ops_common_actions',
+                                                'extraMenuItemsData' => [
+                                                    'viewType' => 'additional_deceased',
+                                                    'personIdentity' => $adDeceased->person_id,
+                                                    'fileId' => $data->file_id_number,
+                                                    'personName' => trim(($adDeceased->first_name ?? '') . ' ' . ($adDeceased->second_name ?? '') . ' ' . ($adDeceased->third_name ?? '') . ' ' . ($adDeceased->last_name ?? '')),
+                                                    'exportKey' => 'ad_' . $adDeceased->id,
+                                                    'recordId' => $data->id,
+                                                    'exportParams' => ['person_type' => 'additional_deceased', 'additional_id' => $adDeceased->id],
+                                                    'sponsors' => $personSponsors->get($adDeceased->person_id, collect()),
+                                                ],
+                                            ])
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -2265,6 +2202,10 @@ document.addEventListener('DOMContentLoaded', function() {
             }, 1600);
 
             if (toggleBtn) {
+                if (typeof bootstrap !== 'undefined' && bootstrap.Dropdown) {
+                    var ddInst = bootstrap.Dropdown.getInstance(toggleBtn);
+                    if (ddInst) { ddInst.hide(); }
+                }
                 toggleBtn.classList.add('record-ops-done');
                 if (toggleLabelEl) { toggleLabelEl.textContent = 'تم النسخ'; }
                 if (toggleBtn._opsTimer) { clearTimeout(toggleBtn._opsTimer); }
@@ -2278,6 +2219,17 @@ document.addEventListener('DOMContentLoaded', function() {
                 Swal.fire('خطأ', 'تعذّر النسخ إلى الحافظة.', 'error');
             }
         });
+    });
+
+    document.addEventListener('click', function(ev) {
+        var item = ev.target && ev.target.closest ? ev.target.closest('.record-ops-group .dropdown-menu .dropdown-item') : null;
+        if (!item || item.classList.contains('export-report-btn') || item.closest('.ops-select-item')) { return; }
+        var group = item.closest('.record-ops-group');
+        var toggleBtn = group ? group.querySelector('.record-ops-toggle') : null;
+        if (toggleBtn && typeof bootstrap !== 'undefined' && bootstrap.Dropdown) {
+            var inst = bootstrap.Dropdown.getInstance(toggleBtn);
+            if (inst) { inst.hide(); }
+        }
     });
 })();
 </script>

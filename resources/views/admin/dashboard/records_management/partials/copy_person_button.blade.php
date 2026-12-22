@@ -36,15 +36,16 @@
         }
     }
 @endphp
-@if(!empty($preparedCopyBlocks) || !empty($preparedTsvRows))
+@if(!empty($preparedCopyBlocks) || !empty($preparedTsvRows) || !empty($extraMenuItemsView))
 <div class="btn-group record-ops-group">
     <button type="button"
             class="btn btn-sm btn-outline-primary dropdown-toggle record-ops-toggle"
             data-bs-toggle="dropdown"
+            data-bs-auto-close="outside"
             aria-expanded="false">
         <i class="bi bi-sliders me-1"></i><span class="record-ops-label">{{ $opsLabel ?? 'عمليات' }}</span>
     </button>
-    <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="min-width: 240px;">
         @if(!empty($preparedCopyBlocks))
         <li>
             <button type="button"
@@ -63,6 +64,12 @@
                 <i class="bi bi-file-earmark-excel me-2 text-success"></i><span class="record-tsv-label">{{ $tsvLabel ?? 'نسخ لإكسل' }}</span>
             </button>
         </li>
+        @endif
+        @if(!empty($extraMenuItemsView))
+            @if(!empty($preparedCopyBlocks) || !empty($preparedTsvRows))
+            <li><hr class="dropdown-divider"></li>
+            @endif
+            @include($extraMenuItemsView, $extraMenuItemsData ?? [])
         @endif
     </ul>
 </div>

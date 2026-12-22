@@ -6,10 +6,20 @@
 @endphp
 @if(preg_match('/^\d{1,20}$/', $deathsIdentity))
     @canany(['عرض قسم إدارة السجل المدني', 'إضافة مواطن'])
-        <button type="button" class="btn btn-sm btn-outline-danger add-to-deaths-btn"
-                data-identity="{{ $deathsIdentity }}"
-                data-name="{{ $deathsName }}">
-            <i class="bi bi-plus-circle"></i> إضافة إلى قائمة الوفيات
-        </button>
+        @if(!empty($dropdownItem))
+            <li>
+                <button type="button" class="dropdown-item add-to-deaths-btn text-danger"
+                        data-identity="{{ $deathsIdentity }}"
+                        data-name="{{ $deathsName }}">
+                    <i class="bi bi-plus-circle me-2"></i>إضافة إلى قائمة الوفيات
+                </button>
+            </li>
+        @else
+            <button type="button" class="btn btn-sm btn-outline-danger add-to-deaths-btn"
+                    data-identity="{{ $deathsIdentity }}"
+                    data-name="{{ $deathsName }}">
+                <i class="bi bi-plus-circle"></i> إضافة إلى قائمة الوفيات
+            </button>
+        @endif
     @endcanany
 @endif
