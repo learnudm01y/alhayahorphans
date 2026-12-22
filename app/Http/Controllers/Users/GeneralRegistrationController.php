@@ -21,6 +21,7 @@ use App\Models\HealthStatus;
 use App\Models\HousingStatus;
 use App\Models\MaritalStatus;
 use App\Models\MemberTransferRequest;
+use App\Models\PortalSetting;
 use App\Models\Province;
 use App\Models\RePeople;
 use App\Models\SponsorshipStatus;
@@ -28,6 +29,7 @@ use App\Models\TypeOfAccommodation;
 use App\Models\TypeOfGuarantee;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Models\GuardianBankAccount;
@@ -297,8 +299,14 @@ class GeneralRegistrationController extends Controller
         return $fileIdNumber;
     }
 
-    public function index(): View
+    public function index(): View|Response
     {
+        if (PortalSetting::registrationClosed()) {
+            return response()
+                ->view('user.generalRegistration.maintenance')
+                ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        }
+
         // (3.3) لا نحجز رقماً جديداً عند كل زيارة — نعيد استخدام رقم الجلسة المحجوز
         $file_id_number = $this->resolveReservedFileNumber();
 
@@ -388,6 +396,15 @@ class GeneralRegistrationController extends Controller
      */
     public function store(Request $request)
     {
+        if (PortalSetting::registrationClosed()) {
+            $message = 'عذرا مغلق للصيانة';
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(array_merge(['success' => false], PortalErrorMessages::payload($message)), 503);
+            }
+
+            return redirect()->route('generalRegistration.index');
+        }
+
         $requestId = $this->sanitizeRequestId($request->header('X-Request-Id') ?: $request->input('request_id'));
 
         if ($requestId === null) {

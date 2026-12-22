@@ -80,6 +80,9 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::post('manage-user-requests/auto-accept-bulk', [ManageTheUserRequestController::class, 'autoAcceptBulk'])
         ->middleware('permission:عرض قسم إدارة التسجيلات|إدارة طلبات المستخدمين')
         ->name('manage.user.requests.autoAcceptBulk');
+    Route::post('manage-user-requests/registration-toggle', [ManageTheUserRequestController::class, 'updateRegistrationToggle'])
+        ->middleware('permission:عرض قسم إدارة التسجيلات|إدارة طلبات المستخدمين')
+        ->name('manage.user.requests.registrationToggle');
 
     // طابور طلبات نقل الأفراد بين المعيلين: القائمة + الموافقة/الرفض
     Route::get('member-transfer-requests', [MemberTransferRequestController::class, 'index'])

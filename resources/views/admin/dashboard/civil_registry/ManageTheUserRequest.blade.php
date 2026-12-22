@@ -2,6 +2,36 @@
 
 @section('content')
     <div class="w-100 px-3 py-4">
+        @php($registrationClosed = $registrationClosed ?? false)
+        <div class="card shadow border-0 rounded-lg mb-4">
+            <div class="card-body bg-white p-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
+                <div>
+                    <h6 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                        <i class="fas fa-toggle-on text-primary"></i>
+                        حالة التسجيل على الصفحة الرئيسية
+                        <span id="reg-state-badge" class="badge {{ $registrationClosed ? 'bg-danger' : 'bg-success' }}">
+                            {{ $registrationClosed ? 'مغلق للصيانة' : 'مفتوح الآن' }}
+                        </span>
+                    </h6>
+                    <small class="text-muted">
+                        عند الإغلاق يرى الزوار رسالة «عذرا مغلق للصيانة» ويُمنع حفظ أي تسجيل جديد.
+                        <a href="/" target="_blank" class="ms-1 text-primary">معاينة الصفحة الرئيسية ↗</a>
+                    </small>
+                </div>
+                <div class="reg-toggle-box" role="radiogroup" aria-label="حالة التسجيل على الصفحة الرئيسية">
+                    <label class="reg-toggle-option option-open {{ !$registrationClosed ? 'active-open' : '' }}">
+                        <input type="radio" name="registration_closed_radio" value="0" {{ !$registrationClosed ? 'checked' : '' }}>
+                        <i class="fas fa-unlock"></i>
+                        <span>التسجيل مفتوح</span>
+                    </label>
+                    <label class="reg-toggle-option option-closed {{ $registrationClosed ? 'active-closed' : '' }}">
+                        <input type="radio" name="registration_closed_radio" value="1" {{ $registrationClosed ? 'checked' : '' }}>
+                        <i class="fas fa-lock"></i>
+                        <span>مغلق للصيانة</span>
+                    </label>
+                </div>
+            </div>
+        </div>
         <div class="card shadow border-0 rounded-lg animate__animated animate__fadeIn">
             <div class="card-header bg-primary text-white d-flex align-items-center justify-content-between" style="border-top-right-radius: .5rem; border-top-left-radius: .5rem;">
                 <h5 class="mb-0 text-white"><i class="fas fa-users-cog me-2 text-white"></i> إدارة طلبات المستخدمين</h5>
@@ -54,6 +84,43 @@
         .card {
             border-radius: .75rem;
         }
+        .reg-toggle-box {
+            display: inline-flex;
+            background: #f1f4f9;
+            border-radius: 14px;
+            padding: 5px;
+            gap: 5px;
+        }
+        .reg-toggle-option {
+            position: relative;
+            cursor: pointer;
+            margin: 0;
+            padding: .55rem 1.2rem;
+            border-radius: 10px;
+            font-weight: 700;
+            font-size: .95rem;
+            color: #5e6278;
+            border: 1.5px solid transparent;
+            transition: all .2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: .45rem;
+        }
+        .reg-toggle-option.option-open input { accent-color: #18a957; }
+        .reg-toggle-option.option-closed input { accent-color: #f1416c; }
+        .reg-toggle-option.active-open {
+            background: #fff;
+            color: #18a957;
+            border-color: rgba(24, 169, 87, .4);
+            box-shadow: 0 4px 12px rgba(24, 169, 87, .14);
+        }
+        .reg-toggle-option.active-closed {
+            background: #fff;
+            color: #e0395d;
+            border-color: rgba(241, 65, 108, .4);
+            box-shadow: 0 4px 12px rgba(241, 65, 108, .14);
+        }
+        .reg-toggle-option:hover { opacity: .9; }
         .card-header {
             border-top-right-radius: .75rem;
             border-top-left-radius: .75rem;
@@ -487,5 +554,57 @@
                 runBulkAutoAccept(button, statusId);
             });
         });
+
+        (function() {
+            var radios = $('input[name="registration_closed_radio"]');
+            var lastValue = radios.filter(':checked').val() || '0';
+            var saving = false;
+
+            function paintRegToggle(closed) {
+                $('.reg-toggle-option.option-open').toggleClass('active-open', !closed);
+                $('.reg-toggle-option.option-closed').toggleClass('active-closed', closed);
+                $('#reg-state-badge')
+                    .toggleClass('bg-success', !closed)
+                    .toggleClass('bg-danger', closed)
+                    .text(closed ? 'مغلق للصيانة' : 'مفتوح الآن');
+            }
+
+            radios.on('change', function() {
+                if (saving) {
+                    return;
+                }
+                var chosen = $(this).val();
+                saving = true;
+                radios.prop('disabled', true);
+
+                $.ajax({
+                    type: 'POST',
+                    url: '{{ route('admin.manage.user.requests.registrationToggle') }}',
+                    data: { _token: '{{ csrf_token() }}', closed: chosen },
+                    success: function(response) {
+                        lastValue = response.closed ? '1' : '0';
+                        radios.filter('[value="' + lastValue + '"]').prop('checked', true);
+                        paintRegToggle(!!response.closed);
+                        if (typeof toastr !== 'undefined') {
+                            toastr.success(response.message);
+                        }
+                    },
+                    error: function(xhr) {
+                        radios.filter('[value="' + lastValue + '"]').prop('checked', true);
+                        paintRegToggle(lastValue === '1');
+                        var msg = (xhr.responseJSON && xhr.responseJSON.message) || 'تعذّر تحديث حالة التسجيل، يرجى المحاولة مرة أخرى.';
+                        if (typeof toastr !== 'undefined') {
+                            toastr.error(msg);
+                        } else {
+                            alert(msg);
+                        }
+                    },
+                    complete: function() {
+                        saving = false;
+                        radios.prop('disabled', false);
+                    }
+                });
+            });
+        })();
     </script>
 @endpush

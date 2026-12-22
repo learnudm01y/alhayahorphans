@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use App\DataTables\ManageTheUserRequestDataTable;
 use App\Models\Data;
 use App\Models\MemberTransferRequest;
+use App\Models\PortalSetting;
 use App\Models\RequestStatus;
 use App\Services\RegistrationAutoAcceptService;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +19,27 @@ class ManageTheUserRequestController extends Controller
     // عرض الصفحة مع الداتاتابل
     public function index(ManageTheUserRequestDataTable $dataTable)
     {
-        return $dataTable->render('admin.dashboard.civil_registry.ManageTheUserRequest');
+        return $dataTable->render('admin.dashboard.civil_registry.ManageTheUserRequest', [
+            'registrationClosed' => PortalSetting::registrationClosed(),
+        ]);
+    }
+
+    /**
+     * مفتاح فتح/إغلاق التسجيل العام على الصفحة الرئيسية (إغلاق للصيانة).
+     */
+    public function updateRegistrationToggle(Request $request): JsonResponse
+    {
+        $request->validate(['closed' => 'required|boolean']);
+        $closed = $request->boolean('closed');
+        PortalSetting::setRegistrationClosed($closed);
+
+        return response()->json([
+            'success' => true,
+            'closed' => $closed,
+            'message' => $closed
+                ? 'تم إغلاق التسجيل — الزوار يرون الآن «عذرا مغلق للصيانة».'
+                : 'تم فتح التسجيل — الصفحة الرئيسية تعمل بشكل طبيعي.',
+        ]);
     }
 
     /**
