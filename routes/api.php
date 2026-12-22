@@ -552,7 +552,7 @@ Route::prefix('gallery')->middleware(['web', 'auth', 'verified', 'rolebreeze:adm
 });
 
 // ====================================================================
-// API لجلب تفاصيل شخص من السجل المدني مع حساباته البنكية
+// API لجلب تفاصيل شخص من السجل المدني مع بيانات التواصل والعنوان
 // ====================================================================
 Route::get('/civil-registry/person-details/{personId}', function ($personId) {
     try {
@@ -574,32 +574,47 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
             ->where('data_id_number', $person->CI_ID_NUM)
             ->first();
 
-        // جلب الحسابات البنكية إذا كان هناك سجل مطابق
-        $bankAccounts = collect();
+        // اسم المدينة من جدول السجل المدني المرجعي (قاعدة civilregistry)
+        $registryCityName = null;
+        if (!empty($person->CITY)) {
+            $registryCityName = DB::connection('civilregistry')->table('city')
+                ->where('id', $person->CITY)
+                ->value('city');
+        }
+
+        $contactInfo = [
+            'phone' => null,
+            'alt_phone' => null,
+        ];
+        $addressInfo = [
+            'city' => $registryCityName ?: null,
+            'street' => ($person->STREET !== null && $person->STREET !== '') ? $person->STREET : null,
+            'house_no' => ($person->HOUSE_NO !== null && $person->HOUSE_NO !== '') ? $person->HOUSE_NO : null,
+            'province' => null,
+            'system_city' => null,
+            'current_address' => null,
+            'address_before_displacement' => null,
+        ];
+
         if ($dataRecord) {
-            $bankAccounts = DB::table('guardian_bank_accounts')
-                ->leftJoin('bank_names', 'guardian_bank_accounts.bank_name', '=', 'bank_names.id')
-                ->where('guardian_bank_accounts.guardian_registration', $dataRecord->file_id_number)
-                ->select(
-                    'guardian_bank_accounts.*',
-                    'bank_names.description as bank_name_text'
-                )
-                ->get()
-                ->map(function ($account) {
-                    return [
-                        'id' => $account->id,
-                        'bank_name' => $account->bank_name_text,
-                        'bank_name_text' => $account->bank_name_text,
-                        'iban_usd' => $account->iban_usd,
-                        'iban_shekel' => $account->iban_shekel,
-                        're_guardian_name' => $account->re_guardian_name,
-                        're_phone_number' => $account->re_phone_number,
-                        'person_owner_identity_number' => $account->person_owner_identity_number,
-                        'check_account' => $account->check_account,
-                        'is_approved' => $account->check_account == 1
-                    ];
-                })
-                ->values();
+            $phone = (string) ($dataRecord->data_phone_number ?? '');
+            $altPhone = (string) ($dataRecord->data_alt_phone_number ?? '');
+            $contactInfo['phone'] = ($phone !== '' && $phone !== '0') ? $phone : null;
+            $contactInfo['alt_phone'] = ($altPhone !== '' && $altPhone !== '0') ? $altPhone : null;
+
+            $addressInfo['current_address'] = !empty($dataRecord->data_current_address) ? $dataRecord->data_current_address : null;
+            $addressInfo['address_before_displacement'] = !empty($dataRecord->data_address_before_displacement) ? $dataRecord->data_address_before_displacement : null;
+
+            if (!empty($dataRecord->data_province)) {
+                $addressInfo['province'] = DB::table('provinces')
+                    ->where('id', $dataRecord->data_province)
+                    ->value('description');
+            }
+            if (!empty($dataRecord->data_city)) {
+                $addressInfo['system_city'] = DB::table('city')
+                    ->where('id', $dataRecord->data_city)
+                    ->value('city');
+            }
         }
 
         // بناء الاسم الكامل
@@ -636,8 +651,8 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
                     'file_id_number' => $dataRecord->file_id_number,
                     'data_id_number' => $dataRecord->data_id_number
                 ] : null,
-                'bank_accounts' => $bankAccounts->toArray(),
-                'has_bank_accounts' => count($bankAccounts) > 0
+                'contact' => $contactInfo,
+                'address' => $addressInfo
             ]
         ]);
 

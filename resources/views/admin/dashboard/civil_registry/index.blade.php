@@ -822,7 +822,9 @@
                     const gender = person.CI_SEX_CD == 1 ? 'ذكر' : (person.CI_SEX_CD == 2 ? 'أنثى' : 'غير محدد');
                     const isAlive = !person.CI_DEAD_DT || Number(person.CI_DEAD_DT) === 0;
                     const status = isAlive ? '<span class="badge bg-success">حي</span>' : '<span class="badge bg-danger">متوفي</span>';
-                    const rowId = person.ID || person.id;
+                    const rowId = String(person.ID || person.id || '').replace(/[^0-9]/g, '');
+                    const idNumber = String(person.CI_ID_NUM || person.id_number || '').replace(/[^0-9]/g, '');
+                    const editUrl = rowId ? (@json(url('/admin/civil-registry')) + '/' + rowId + '/edit') : '';
 
                     html += `
                         <tr>
@@ -833,9 +835,17 @@
                             <td>${age}</td>
                             <td>${status}</td>
                             <td>
-                                ${rowId ? `<button class="btn btn-sm btn-outline-info" onclick="showPersonDetails('${rowId}')">
-                                    <i class="fas fa-eye"></i> عرض
-                                </button>` : ''}
+                                <div class="d-flex flex-wrap gap-1 justify-content-center">
+                                    ${rowId ? `<button type="button" class="btn btn-sm btn-outline-info" onclick="showPersonDetails('${rowId}')">
+                                        <i class="fas fa-eye"></i> عرض
+                                    </button>` : ''}
+                                    ${editUrl ? `<a href="${editUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">
+                                        <i class="fas fa-edit"></i> تعديل
+                                    </a>` : ''}
+                                    ${idNumber ? `<button type="button" class="btn btn-sm btn-outline-success" onclick="selectPersonAndSearch('${idNumber}')">
+                                        <i class="fas fa-users"></i> أفراد الأسرة
+                                    </button>` : ''}
+                                </div>
                             </td>
                         </tr>
                     `;
@@ -1332,10 +1342,11 @@
         // دالة عرض تفاصيل الشخص
         function displayPersonDetails(data) {
             const person = data.person;
-            const bankAccounts = data.bank_accounts;
-            const hasBankAccounts = data.has_bank_accounts;
+            const contact = data.contact || {};
+            const address = data.address || {};
+            const showVal = (v, fallback = 'غير محدد') => (v !== null && v !== undefined && String(v).trim() !== '') ? v : fallback;
 
-            // بناء HTML للبيانات الأساسية
+            // بناء HTML للبيانات الأساسية وبيانات التواصل والعنوان
             let html = `
                 <div class="container-fluid">
                     <!-- معلومات الشخص الأساسية -->
@@ -1347,15 +1358,15 @@
                             <div class="row">
                                 <div class="col-md-6 mb-3">
                                     <strong><i class="fas fa-user text-primary me-2"></i>الاسم الكامل:</strong>
-                                    <p class="mb-0">${person.full_name}</p>
+                                    <p class="mb-0">${showVal(person.full_name)}</p>
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <strong><i class="fas fa-id-badge text-info me-2"></i>رقم الهوية:</strong>
-                                    <p class="mb-0">${person.id_number || 'غير محدد'}</p>
+                                    <p class="mb-0">${showVal(person.id_number)}</p>
                                 </div>
                                 <div class="col-md-4 mb-3">
                                     <strong><i class="fas fa-venus-mars text-secondary me-2"></i>الجنس:</strong>
-                                    <p class="mb-0">${person.sex}</p>
+                                    <p class="mb-0">${showVal(person.sex)}</p>
                                 </div>
                                 <div class="col-md-4 mb-3">
                                     <strong><i class="fas fa-calendar text-warning me-2"></i>تاريخ الميلاد:</strong>
@@ -1371,133 +1382,78 @@
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <strong><i class="fas fa-female text-pink me-2"></i>اسم الأم:</strong>
-                                    <p class="mb-0">${person.mother_name || 'غير محدد'}</p>
+                                    <p class="mb-0">${showVal(person.mother_name)}</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- بيانات التواصل -->
+                    <div class="card mb-3">
+                        <div class="card-header bg-info text-white">
+                            <h6 class="mb-0"><i class="fas fa-phone-alt me-2"></i>بيانات التواصل</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <strong><i class="fas fa-phone text-success me-2"></i>رقم الهاتف:</strong>
+                                    <p class="mb-0">${showVal(contact.phone, 'غير مسجل')}</p>
                                 </div>
                                 <div class="col-md-6 mb-3">
-                                    <strong><i class="fas fa-map-marker-alt text-success me-2"></i>المدينة:</strong>
-                                    <p class="mb-0">${person.city || 'غير محدد'}</p>
+                                    <strong><i class="fas fa-phone-volume text-primary me-2"></i>الهاتف البديل:</strong>
+                                    <p class="mb-0">${showVal(contact.alt_phone, 'غير مسجل')}</p>
                                 </div>
-                                ${person.street ? `
-                                <div class="col-md-6 mb-3">
-                                    <strong><i class="fas fa-road text-muted me-2"></i>الشارع:</strong>
-                                    <p class="mb-0">${person.street}</p>
-                                </div>
-                                ` : ''}
-                                ${person.house_no ? `
-                                <div class="col-md-6 mb-3">
-                                    <strong><i class="fas fa-home text-muted me-2"></i>رقم المنزل:</strong>
-                                    <p class="mb-0">${person.house_no}</p>
+                                ${!data.data_record ? `
+                                <div class="col-12">
+                                    <small class="text-muted"><i class="fas fa-info-circle me-1"></i>هذا الشخص غير مسجل في ملفات النظام — أرقام الهاتف تُقرأ من سجل الملف في النظام.</small>
                                 </div>
                                 ` : ''}
                             </div>
                         </div>
                     </div>
 
-                    <!-- الحسابات البنكية -->
+                    <!-- العنوان -->
                     <div class="card">
-                        <div class="card-header ${hasBankAccounts ? 'bg-success' : 'bg-warning'} text-white d-flex justify-content-between align-items-center">
-                            <h6 class="mb-0">
-                                <i class="fas fa-university me-2"></i>
-                                الحسابات البنكية
-                                ${hasBankAccounts
-                                    ? `<span class="badge bg-light text-success ms-2">${bankAccounts.length} حساب</span>`
-                                    : '<span class="badge bg-light text-warning ms-2">لا توجد حسابات</span>'}
-                            </h6>
-                            ${data.data_record ? `
-                            <button type="button" class="btn btn-light btn-sm" onclick="showAddBankAccountForm(${data.data_record.file_id_number}, '${data.person.id_number}', '${data.person.full_name}')">
-                                <i class="fas fa-plus me-1"></i>إضافة حساب بنكي
-                            </button>
-                            ` : ''}
+                        <div class="card-header bg-success text-white">
+                            <h6 class="mb-0"><i class="fas fa-map-marked-alt me-2"></i>العنوان</h6>
                         </div>
                         <div class="card-body">
-            `;
-
-            if (hasBankAccounts) {
-                bankAccounts.forEach((account, index) => {
-                    const isApproved = account.check_account == 1;
-                    html += `
-                        <div class="bank-account-form border rounded p-4 mb-4 position-relative"
-                             style="border: 2px dashed ${isApproved ? '#50cd89' : '#009ef7'} !important; background-color: ${isApproved ? '#e8fff3' : '#f1faff'};">
-                            <h6 class="mb-4 fw-bold" style="color: ${isApproved ? '#50cd89' : '#009ef7'};">
-                                <i class="fas fa-university me-2"></i>حساب بنكي رقم ${index + 1}
-                            </h6>
-                            <div class="row g-4">
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">اسم البنك</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa;">
-                                        ${account.bank_name_text || 'غير محدد'}
-                                    </div>
+                            <div class="row">
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-map-marker-alt text-success me-2"></i>المدينة (السجل المدني):</strong>
+                                    <p class="mb-0">${showVal(address.city)}</p>
                                 </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">اسم صاحب الحساب</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa;">
-                                        ${account.re_guardian_name || '-'}
-                                    </div>
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-road text-muted me-2"></i>الشارع:</strong>
+                                    <p class="mb-0">${showVal(address.street)}</p>
                                 </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">رقم هوية صاحب الحساب</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa;">
-                                        ${account.person_owner_identity_number || '-'}
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">رقم هاتف صاحب الحساب</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa;">
-                                        ${account.re_phone_number || '-'}
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">رقم IBAN بالدولار</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa; font-family: monospace;">
-                                        ${account.iban_usd || '-'}
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold text-muted">رقم IBAN بالشيكل</label>
-                                    <div class="form-control form-control-solid bg-light" style="background-color: #f5f8fa; font-family: monospace;">
-                                        ${account.iban_shekel || '-'}
-                                    </div>
-                                </div>
-                                <div class="col-12">
-                                    <div class="alert ${isApproved ? 'alert-success' : 'alert-warning'} d-flex align-items-center justify-content-between mb-0">
-                                        <span>
-                                            ${isApproved
-                                                ? '<i class="fas fa-check-circle me-2"></i>تم اعتماد هذا الحساب'
-                                                : '<i class="fas fa-exclamation-triangle me-2"></i>هذا الحساب في انتظار الاعتماد'}
-                                        </span>
-                                        ${!isApproved ? `
-                                        <button type="button" class="btn btn-sm btn-success approve-civil-bank-account"
-                                                data-account-id="${account.id}">
-                                            <i class="fas fa-check me-1"></i>اعتماد الحساب
-                                        </button>
-                                        ` : ''}
-                                    </div>
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-home text-muted me-2"></i>رقم المنزل:</strong>
+                                    <p class="mb-0">${showVal(address.house_no)}</p>
                                 </div>
                             </div>
-                        </div>
-                    `;
-                });
-            } else {
-                if (data.data_record) {
-                    html += `
-                        <div class="alert alert-info">
-                            <i class="fas fa-info-circle me-2"></i>
-                            <strong>ملاحظة:</strong> هذا الشخص مسجل في النظام (رقم ملف: ${data.data_record.file_id_number})
-                            ولكن لم يتم إضافة أي حسابات بنكية له بعد.
-                        </div>
-                    `;
-                } else {
-                    html += `
-                        <div class="alert alert-warning">
-                            <i class="fas fa-exclamation-triangle me-2"></i>
-                            <strong>تنبيه:</strong> هذا الشخص موجود في السجل المدني فقط ولم يتم تسجيله في نظام الحياة للأيتام بعد.
-                            لإضافة حسابات بنكية، يجب أولاً تسجيل الشخص في النظام.
-                        </div>
-                    `;
-                }
-            }
-
-            html += `
+                            ${data.data_record ? `
+                            <hr>
+                            <h6 class="text-muted fw-bold mb-3"><i class="fas fa-folder-open me-2"></i>العنوان المسجل في ملف النظام (رقم الملف: ${data.data_record.file_id_number})</h6>
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <strong><i class="fas fa-globe text-info me-2"></i>المحافظة:</strong>
+                                    <p class="mb-0">${showVal(address.province)}</p>
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <strong><i class="fas fa-city text-primary me-2"></i>المدينة (ملف النظام):</strong>
+                                    <p class="mb-0">${showVal(address.system_city)}</p>
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <strong><i class="fas fa-location-arrow text-success me-2"></i>العنوان الحالي:</strong>
+                                    <p class="mb-0">${showVal(address.current_address)}</p>
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <strong><i class="fas fa-history text-secondary me-2"></i>العنوان قبل النزوح:</strong>
+                                    <p class="mb-0">${showVal(address.address_before_displacement)}</p>
+                                </div>
+                            </div>
+                            ` : ''}
                         </div>
                     </div>
                 </div>
