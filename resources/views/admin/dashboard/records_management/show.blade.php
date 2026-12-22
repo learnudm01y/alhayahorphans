@@ -231,9 +231,18 @@
                 <span>القسم: {{ optional($data->section)->description }}</span>
             </div>
             <div class="d-flex gap-2 flex-wrap">
+                @php
+                    $guardianFullName = trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? ''));
+                    $guardianPhone = ($data->data_phone_number && (string) $data->data_phone_number !== '0') ? (string) $data->data_phone_number : '';
+                    $guardianAltPhone = ($data->data_alt_phone_number && (string) $data->data_alt_phone_number !== '0') ? (string) $data->data_alt_phone_number : '';
+                    $guardianCity = optional($data->city)->city ?: '';
+                    $guardianAddress = $data->data_current_address ?: ($data->data_address_before_displacement ?: '');
+                @endphp
                 @include('admin.dashboard.records_management.partials.copy_person_button', [
                     'copyLabel' => 'نسخ البيانات',
                     'copyBtnExtraClass' => 'guardian-copy-btn',
+                    'tsvBtnExtraClass' => 'guardian-tsv-btn',
+                    'copyTsv' => [[ $guardianFullName, $data->data_id_number, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress ]],
                     'copyBlocks' => [[
                         'title' => 'بيانات المعيل',
                         'rows' => [
@@ -664,6 +673,10 @@
                     ],
                 ];
             })->values()->all();
+            $memberCopyTsvRows = ($data->rePeople ?? collect())->map(function ($member) use ($data, $guardianFullName, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress) {
+                $memberFullName = trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? ''));
+                return [$memberFullName, $member->person_id, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress];
+            })->values()->all();
         @endphp
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
             <h5 class="mb-0">أفراد الأسرة</h5>
@@ -671,6 +684,9 @@
                 'copyLabel' => 'نسخ جميع الأفراد',
                 'copyBtnExtraClass' => 'all-members-copy-btn',
                 'copyBlocks' => $memberCopyBlocks,
+                'tsvLabel' => 'نسخ الكل لإكسل',
+                'tsvBtnExtraClass' => 'all-members-tsv-btn',
+                'copyTsv' => $memberCopyTsvRows,
             ])
         </div>
         @if($data->rePeople && count($data->rePeople))
@@ -753,6 +769,8 @@
                                             'copyLabel' => 'نسخ',
                                             'copyBtnExtraClass' => 'member-copy-btn',
                                             'copyBlocks' => [$memberCopyBlocks[$loop->index]],
+                                            'tsvBtnExtraClass' => 'member-tsv-btn',
+                                            'copyTsv' => [$memberCopyTsvRows[$loop->index]],
                                         ])
                                         <button type="button" class="btn btn-sm btn-info view-more-btn"
                                                 data-type="family_member"
@@ -803,10 +821,16 @@
     <div class="card card-custom p-3 mb-4">
         @php
             $deceasedCopyBlocks = [];
+            $deceasedTsvRows = [];
             $fatherCopyBlock = null;
             $motherCopyBlock = null;
+            $fatherTsvRow = null;
+            $motherTsvRow = null;
+            $adDeceasedTsvRows = [];
             if ($data->deadPepole) {
                 if ($data->deadPepole->father_first_name || $data->deadPepole->father_last_name || $data->deadPepole->father_id) {
+                    $fatherTsvRow = [trim(($data->deadPepole->father_first_name ?? '') . ' ' . ($data->deadPepole->father_second_name ?? '') . ' ' . ($data->deadPepole->father_third_name ?? '') . ' ' . ($data->deadPepole->father_last_name ?? '')), $data->deadPepole->father_id, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress];
+                    $deceasedTsvRows[] = $fatherTsvRow;
                     $fatherCopyBlock = [
                         'title' => 'الأب',
                         'rows' => [
@@ -820,6 +844,8 @@
                     ];
                 }
                 if ($data->deadPepole->mother_first_name || $data->deadPepole->mother_last_name || $data->deadPepole->mother_id) {
+                    $motherTsvRow = [trim(($data->deadPepole->mother_first_name ?? '') . ' ' . ($data->deadPepole->mother_second_name ?? '') . ' ' . ($data->deadPepole->mother_third_name ?? '') . ' ' . ($data->deadPepole->mother_last_name ?? '')), $data->deadPepole->mother_id, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress];
+                    $deceasedTsvRows[] = $motherTsvRow;
                     $motherCopyBlock = [
                         'title' => 'الأم',
                         'rows' => [
@@ -849,6 +875,9 @@
                 ];
                 $adDeceasedCopyBlocks[$adItem->id] = $blk;
                 $deceasedCopyBlocks[] = $blk;
+                $adTsvRow = [$adFullName, $adItem->person_id, $guardianFullName, $data->data_id_number, $guardianPhone, $guardianAltPhone, $guardianCity, $guardianAddress];
+                $adDeceasedTsvRows[$adItem->id] = $adTsvRow;
+                $deceasedTsvRows[] = $adTsvRow;
             }
         @endphp
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -857,6 +886,9 @@
                 'copyLabel' => 'نسخ جميع الوفيات',
                 'copyBtnExtraClass' => 'all-deceased-copy-btn',
                 'copyBlocks' => $deceasedCopyBlocks,
+                'tsvLabel' => 'نسخ الكل لإكسل',
+                'tsvBtnExtraClass' => 'all-deceased-tsv-btn',
+                'copyTsv' => $deceasedTsvRows,
             ])
         </div>
         @if($data->deadPepole)
@@ -921,6 +953,8 @@
                                             'copyLabel' => 'نسخ بيانات الأب',
                                             'copyBtnExtraClass' => 'father-copy-btn',
                                             'copyBlocks' => [$fatherCopyBlock],
+                                            'tsvBtnExtraClass' => 'father-tsv-btn',
+                                            'copyTsv' => [$fatherTsvRow],
                                         ])
                                     </div>
                                 @endif
@@ -988,6 +1022,8 @@
                                             'copyLabel' => 'نسخ بيانات الأم',
                                             'copyBtnExtraClass' => 'mother-copy-btn',
                                             'copyBlocks' => [$motherCopyBlock],
+                                            'tsvBtnExtraClass' => 'mother-tsv-btn',
+                                            'copyTsv' => [$motherTsvRow],
                                         ])
                                     </div>
                                 @endif
@@ -1076,6 +1112,8 @@
                                                     'copyLabel' => 'نسخ البيانات',
                                                     'copyBtnExtraClass' => 'ad-deceased-copy-btn',
                                                     'copyBlocks' => [$adDeceasedCopyBlocks[$adDeceased->id]],
+                                                    'tsvBtnExtraClass' => 'ad-deceased-tsv-btn',
+                                                    'copyTsv' => [$adDeceasedTsvRows[$adDeceased->id]],
                                                 ])
                                             </div>
                                         @endif
@@ -2177,22 +2215,37 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    function formatTsvText(rows) {
+        return (rows || []).map(function(row) {
+            var cells = [];
+            for (var i = 0; i < 8; i++) {
+                var v = (row && row[i] !== undefined && row[i] !== null) ? String(row[i]) : '';
+                cells.push(v.replace(/[\t\r\n]+/g, ' ').trim());
+            }
+            return cells.join('\t');
+        }).join('\n');
+    }
+
     document.addEventListener('click', function(ev) {
-        var btn = ev.target && ev.target.closest ? ev.target.closest('button.record-copy-btn') : null;
+        var btn = ev.target && ev.target.closest ? ev.target.closest('button.record-copy-btn, button.record-tsv-btn') : null;
         if (!btn) { return; }
         ev.preventDefault();
         ev.stopPropagation();
 
-        var payload;
+        var isTsv = btn.classList.contains('record-tsv-btn');
+        var text = '';
         try {
-            payload = JSON.parse(btn.getAttribute('data-copy-payload') || '{}');
+            if (isTsv) {
+                text = formatTsvText(JSON.parse(btn.getAttribute('data-copy-tsv') || '[]'));
+            } else {
+                text = formatPayloadText(JSON.parse(btn.getAttribute('data-copy-payload') || '{}'));
+            }
         } catch (e) {
-            payload = { blocks: [] };
+            text = '';
         }
-        var text = formatPayloadText(payload);
         if (!text) { return; }
 
-        var labelEl = btn.querySelector('.record-copy-label');
+        var labelEl = btn.querySelector(isTsv ? '.record-tsv-label' : '.record-copy-label');
         var originalLabel = btn.getAttribute('data-original-label') || (labelEl ? labelEl.textContent : 'نسخ البيانات');
         btn.setAttribute('data-original-label', originalLabel);
 

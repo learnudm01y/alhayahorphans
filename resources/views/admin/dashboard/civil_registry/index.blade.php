@@ -848,6 +848,9 @@
                                     ${rowId ? `<button type="button" class="btn btn-sm btn-outline-secondary civil-copy-row-btn" onclick="copyCivilPersonDetailsByPk('${rowId}')">
                                         <i class="fas fa-copy"></i> نسخ
                                     </button>` : ''}
+                                    ${rowId ? `<button type="button" class="btn btn-sm btn-outline-success civil-excel-copy-row-btn" title="نسخ صف بأعمدة قابل للصق في إكسل" onclick="copyCivilExcelByPk('${rowId}')">
+                                        <i class="fas fa-file-excel"></i> نسخ لإكسل
+                                    </button>` : ''}
                                 </div>
                             </td>
                         </tr>
@@ -1045,14 +1048,33 @@
             const familyMembers = data.family_members;
             const stats = data.statistics;
             const searchedIdNumber = String(person.id_number || '').replace(/[^0-9]/g, '');
+            const familyExcelIds = [];
+            const seenExcelIds = new Set();
+            const pushExcelId = (raw) => {
+                const clean = String(raw || '').replace(/[^0-9]/g, '');
+                if (clean && !seenExcelIds.has(clean)) { seenExcelIds.add(clean); familyExcelIds.push(clean); }
+            };
+            (Array.isArray(familyMembers) ? familyMembers : []).forEach(m => {
+                pushExcelId(m.id_number);
+                (Array.isArray(m.children) ? m.children : []).forEach(c => pushExcelId(c.id_number));
+            });
+            window._lastFamilyExcelIds = familyExcelIds;
 
             let html = `
                 <div class="alert alert-success">
                     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <h5 class="mb-0"><i class="fas fa-user-circle"></i> معلومات الشخص المبحوث عنه:</h5>
-                        ${searchedIdNumber ? `<button type="button" class="btn btn-sm btn-primary family-copy-main-btn" onclick="copyCivilPersonDetailsByIdNumber('${searchedIdNumber}')">
-                            <i class="fas fa-copy"></i> نسخ البيانات المتوفرة
-                        </button>` : ''}
+                        <div class="d-flex gap-2 flex-wrap">
+                            ${searchedIdNumber ? `<button type="button" class="btn btn-sm btn-primary family-copy-main-btn" onclick="copyCivilPersonDetailsByIdNumber('${searchedIdNumber}')">
+                                <i class="fas fa-copy"></i> نسخ البيانات المتوفرة
+                            </button>` : ''}
+                            ${searchedIdNumber ? `<button type="button" class="btn btn-sm btn-success family-excel-main-btn" onclick="copyCivilExcelByIdNumber('${searchedIdNumber}')">
+                                <i class="fas fa-file-excel"></i> نسخ لإكسل
+                            </button>` : ''}
+                            ${window._lastFamilyExcelIds.length ? `<button type="button" class="btn btn-sm btn-outline-success family-excel-all-btn" onclick="copyAllCivilFamilyExcel()">
+                                <i class="fas fa-file-excel"></i> نسخ جميع الأفراد لإكسل
+                            </button>` : ''}
+                        </div>
                     </div>
                     <div class="row mt-3">
                         <div class="col-md-6">
@@ -1190,6 +1212,9 @@
                             <td>
                                 ${memberIdNumber ? `<button type="button" class="btn btn-sm btn-outline-secondary family-copy-member-btn" onclick="copyCivilPersonDetailsByIdNumber('${memberIdNumber}')">
                                     <i class="fas fa-copy"></i> نسخ
+                                </button>` : ''}
+                                ${memberIdNumber ? `<button type="button" class="btn btn-sm btn-outline-success family-excel-member-btn" onclick="copyCivilExcelByIdNumber('${memberIdNumber}')">
+                                    <i class="fas fa-file-excel"></i> نسخ لإكسل
                                 </button>` : ''}
                             </td>
                         </tr>
@@ -1374,9 +1399,12 @@
             // بناء HTML للبيانات الأساسية وبيانات التواصل والعنوان
             let html = `
                 <div class="container-fluid">
-                    <div class="d-flex justify-content-end mb-3">
+                    <div class="d-flex justify-content-end gap-2 mb-3">
                         <button type="button" class="btn btn-primary btn-sm details-copy-btn" onclick="copyCurrentPersonDetails()">
                             <i class="fas fa-copy me-1"></i> نسخ البيانات إلى الحافظة
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm details-excel-copy-btn" onclick="copyCurrentPersonDetailsExcel()">
+                            <i class="fas fa-file-excel me-1"></i> نسخ لإكسل
                         </button>
                     </div>
                     <!-- معلومات الشخص الأساسية -->
@@ -1620,6 +1648,86 @@
                 window.showCopyResult(ok);
             } catch (e) {
                 window.showCopyResult(false, 'حدث خطأ أثناء النسخ');
+            }
+        };
+
+        window.buildCivilExcelTsvRow = function(data) {
+            const cleanCell = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+            const p = (data && data.person) || {};
+            const g = (data && data.guardian) || null;
+            const c = (data && data.contact) || {};
+            const a = (data && data.address) || {};
+            const civilStreet = a.street || p.street;
+            const civilHouse = a.house_no || p.house_no;
+            const civilLine = [civilStreet, civilHouse].filter(v => v !== null && v !== undefined && String(v).trim() !== '').join(' ');
+            return [
+                p.full_name || '',
+                p.id_number || '',
+                g ? (g.full_name || '') : '',
+                g ? (g.id_number || '') : '',
+                c.phone || '',
+                c.alt_phone || '',
+                a.system_city || a.city || '',
+                a.current_address || civilLine || a.address_before_displacement || ''
+            ].map(cleanCell).join('\t');
+        };
+
+        window.fetchCivilPersonDetailsByIdNumber = async function(idNumber) {
+            const resp = await fetch(`/api/civil-registry/person-details-by-id/${encodeURIComponent(idNumber)}`, { headers: { 'Accept': 'application/json' } });
+            const json = await resp.json();
+            if (!resp.ok || !json.success || !json.data) {
+                throw new Error(json.message || 'تعذّر جلب بيانات الشخص');
+            }
+            return json.data;
+        };
+
+        window.copyCurrentPersonDetailsExcel = async function() {
+            if (!window._lastPersonDetailsData) {
+                window.showCopyResult(false, 'لا توجد بيانات محمّلة للنسخ');
+                return;
+            }
+            const ok = await window.copyTextToClipboard(window.buildCivilExcelTsvRow(window._lastPersonDetailsData));
+            window.showCopyResult(ok);
+        };
+
+        window.copyCivilExcelByPk = async function(rowId) {
+            try {
+                const resp = await fetch(`/api/civil-registry/person-details/${rowId}`, { headers: { 'Accept': 'application/json' } });
+                const json = await resp.json();
+                if (!resp.ok || !json.success || !json.data) {
+                    window.showCopyResult(false, json.message || 'تعذّر جلب بيانات الشخص');
+                    return;
+                }
+                const ok = await window.copyTextToClipboard(window.buildCivilExcelTsvRow(json.data));
+                window.showCopyResult(ok);
+            } catch (e) {
+                window.showCopyResult(false, 'حدث خطأ أثناء النسخ');
+            }
+        };
+
+        window.copyCivilExcelByIdNumber = async function(idNumber) {
+            try {
+                const data = await window.fetchCivilPersonDetailsByIdNumber(idNumber);
+                const ok = await window.copyTextToClipboard(window.buildCivilExcelTsvRow(data));
+                window.showCopyResult(ok);
+            } catch (e) {
+                window.showCopyResult(false, 'حدث خطأ أثناء النسخ');
+            }
+        };
+
+        window.copyAllCivilFamilyExcel = async function() {
+            const ids = window._lastFamilyExcelIds || [];
+            if (!ids.length) {
+                window.showCopyResult(false, 'لا يوجد أفراد لنسخهم');
+                return;
+            }
+            try {
+                const details = await Promise.all(ids.map(id => window.fetchCivilPersonDetailsByIdNumber(id)));
+                const tsv = details.map(d => window.buildCivilExcelTsvRow(d)).join('\n');
+                const ok = await window.copyTextToClipboard(tsv);
+                window.showCopyResult(ok);
+            } catch (e) {
+                window.showCopyResult(false, 'تعذّر جلب بيانات كل الأفراد — لم يُنسخ أي صف');
             }
         };
 
