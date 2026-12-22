@@ -126,6 +126,8 @@ class NormalizedSearchService
 
         // المحاولة الأولى: بحث سريع مع INDEX (مع المسافات)
         $results = $query->select(
+            'ID',
+            'CI_ID_NUM',
             'CI_ID_NUM as id_number',
             'CI_FIRST_ARB',
             'CI_FATHER_ARB',
