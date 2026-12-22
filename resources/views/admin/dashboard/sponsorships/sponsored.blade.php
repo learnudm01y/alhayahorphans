@@ -340,8 +340,7 @@
                     </div>
                     <div class="col-md-3">
                         <label class="form-label fw-semibold">حالة الكفالة</label>
-                        <select class="form-select form-select-solid" id="filter_sponsorship_status" data-control="select2" data-placeholder="جميع الحالات" data-allow-clear="true">
-                            <option value="">جميع الحالات</option>
+                        <select class="form-select form-select-solid" id="filter_sponsorship_status" data-control="select2" data-placeholder="جميع الحالات" multiple>
                             @foreach($sponsorshipStatuses as $status)
                                 <option value="{{ $status->id }}">{{ $status->description }}</option>
                             @endforeach
@@ -1083,10 +1082,12 @@
                     let baseUrl = window.location.pathname;
                     const params = [];
 
-                    if (sponsorFilter) params.push('sponsor_id=' + sponsorFilter);
-                    if (typeFilter) params.push('sponsorship_type_id=' + typeFilter);
-                    if (statusFilter) params.push('sponsorship_status_id=' + statusFilter);
-                    if (deathFilter) params.push('death_status=' + deathFilter);
+                    if (sponsorFilter) params.push('sponsor_id=' + encodeURIComponent(sponsorFilter));
+                    if (typeFilter) params.push('sponsorship_type_id=' + encodeURIComponent(typeFilter));
+                    (statusFilter || []).forEach(function(statusId) {
+                        params.push('sponsorship_status_id[]=' + encodeURIComponent(statusId));
+                    });
+                    if (deathFilter) params.push('death_status=' + encodeURIComponent(deathFilter));
 
                     const queryString = params.length > 0 ? '?' + params.join('&') : '';
 
@@ -2017,7 +2018,7 @@
                     data.new_status_id = $('#bulk_status_id').val();
                     data.sponsor_id = $('#filter_sponsor').val() || '';
                     data.sponsorship_type_id = $('#filter_sponsorship_type').val() || '';
-                    data.sponsorship_status_id = $('#filter_sponsorship_status').val() || '';
+                    data.sponsorship_status_id = $('#filter_sponsorship_status').val() || [];
                 }
 
                 if (preview) {
@@ -2099,11 +2100,15 @@
 
                 filters.forEach(function(filter) {
                     const value = $(filter.el).val();
+                    const hasValue = Array.isArray(value) ? value.length > 0 : Boolean(value);
 
-                    if (value) {
+                    if (hasValue) {
                         activeCount++;
+                        const selectedTexts = $(filter.el).find('option:selected').map(function() {
+                            return $(this).text();
+                        }).get().join('، ');
                         chips.push('<span class="badge badge-light-primary fs-7">' + filter.label + ': ' +
-                            $(filter.el).find('option:selected').text() + '</span>');
+                            selectedTexts + '</span>');
                     } else {
                         chips.push('<span class="badge badge-light-secondary fs-7">' + filter.label + ': ' +
                             filter.all + '</span>');
@@ -2932,9 +2937,11 @@
                 // إضافة نوع التصدير
                 params.push('export_type=' + type);
 
-                if (sponsorFilter) params.push('sponsor_id=' + sponsorFilter);
-                if (typeFilter) params.push('sponsorship_type_id=' + typeFilter);
-                if (statusFilter) params.push('sponsorship_status_id=' + statusFilter);
+                if (sponsorFilter) params.push('sponsor_id=' + encodeURIComponent(sponsorFilter));
+                if (typeFilter) params.push('sponsorship_type_id=' + encodeURIComponent(typeFilter));
+                (statusFilter || []).forEach(function(statusId) {
+                    params.push('sponsorship_status_id[]=' + encodeURIComponent(statusId));
+                });
 
                 // إضافة البحث من DataTable
                 const searchValue = $('#sponsorships-table_filter input').val();

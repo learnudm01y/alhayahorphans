@@ -397,6 +397,22 @@ class SponsorshipsDataTable extends DataTable
     }
 
     /**
+     * معرّفات حالات الكفالة المختارة في الفلتر: قيمة مفردة أو مصفوفة.
+     * القيم غير الرقمية تُتجاهل حتى لا يُفتح الفلتر بالخطأ على كل الصفوف.
+     */
+    public static function statusFilterIds(): array
+    {
+        $ids = [];
+        foreach ((array) request()->get('sponsorship_status_id') as $value) {
+            if (is_scalar($value) && ctype_digit((string) $value)) {
+                $ids[] = (int) $value;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
      * تطبيق فلاتر الصفحة الحالية على أي استعلام (نفس منطق عرض جدول الكفالات)
      * يقرأ من request: sponsor_id, sponsorship_type_id, sponsorship_status_id, search[value]
      */
@@ -421,10 +437,11 @@ class SponsorshipsDataTable extends DataTable
                 }
 
                 // ============================================
-                // فلاتر حالة الكفالة
+                // فلاتر حالة الكفالة (واحد أو أكثر)
                 // ============================================
-                if (request()->has('sponsorship_status_id') && !empty(request()->get('sponsorship_status_id'))) {
-                    $query->where('sponsorship_status_id', request()->get('sponsorship_status_id'));
+                $statusIds = self::statusFilterIds();
+                if ($statusIds) {
+                    $query->whereIn('sponsorship_status_id', $statusIds);
                 }
 
                 // ============================================

@@ -2428,10 +2428,12 @@ class SponsorshipController extends Controller
             ];
         }
 
-        if (!empty(request('sponsorship_status_id'))) {
+        $statusIds = SponsorshipsDataTable::statusFilterIds();
+        if ($statusIds) {
+            $names = SponsorshipStatus::whereIn('id', $statusIds)->orderBy('id')->pluck('description')->all();
             $filters[] = [
                 'label' => 'الحالة',
-                'value' => optional(SponsorshipStatus::find(request('sponsorship_status_id')))->description ?: request('sponsorship_status_id'),
+                'value' => $names ? implode('، ', $names) : implode('، ', $statusIds),
             ];
         }
 
@@ -2548,9 +2550,10 @@ class SponsorshipController extends Controller
                 $query->where('sponsorship_type_id', $request->get('sponsorship_type_id'));
             }
 
-            // تطبيق فلتر حالة الكفالة
-            if ($request->has('sponsorship_status_id') && !empty($request->get('sponsorship_status_id'))) {
-                $query->where('sponsorship_status_id', $request->get('sponsorship_status_id'));
+            // تطبيق فلتر حالة الكفالة (واحد أو أكثر)
+            $statusIds = SponsorshipsDataTable::statusFilterIds();
+            if ($statusIds) {
+                $query->whereIn('sponsorship_status_id', $statusIds);
             }
 
             // تطبيق فلتر البحث

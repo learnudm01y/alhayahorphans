@@ -148,3 +148,5 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/AttachmentAuditDuplicatesTest.php
 !/tests/Feature/SponsoredIdentityPrefillTest.php
 !/tests/sponsored-identity-prefill.test.mjs
+!/tests/Feature/SponsoredStatusMultiFilterTest.php
+!/tests/sponsored-status-multi-filter.test.mjs
