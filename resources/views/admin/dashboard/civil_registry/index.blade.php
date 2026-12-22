@@ -845,6 +845,9 @@
                                     ${idNumber ? `<button type="button" class="btn btn-sm btn-outline-success" onclick="selectPersonAndSearch('${idNumber}')">
                                         <i class="fas fa-users"></i> أفراد الأسرة
                                     </button>` : ''}
+                                    ${rowId ? `<button type="button" class="btn btn-sm btn-outline-secondary civil-copy-row-btn" onclick="copyCivilPersonDetailsByPk('${rowId}')">
+                                        <i class="fas fa-copy"></i> نسخ
+                                    </button>` : ''}
                                 </div>
                             </td>
                         </tr>
@@ -1041,10 +1044,16 @@
             const person = data.person;
             const familyMembers = data.family_members;
             const stats = data.statistics;
+            const searchedIdNumber = String(person.id_number || '').replace(/[^0-9]/g, '');
 
             let html = `
                 <div class="alert alert-success">
-                    <h5><i class="fas fa-user-circle"></i> معلومات الشخص المبحوث عنه:</h5>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <h5 class="mb-0"><i class="fas fa-user-circle"></i> معلومات الشخص المبحوث عنه:</h5>
+                        ${searchedIdNumber ? `<button type="button" class="btn btn-sm btn-primary family-copy-main-btn" onclick="copyCivilPersonDetailsByIdNumber('${searchedIdNumber}')">
+                            <i class="fas fa-copy"></i> نسخ البيانات المتوفرة
+                        </button>` : ''}
+                    </div>
                     <div class="row mt-3">
                         <div class="col-md-6">
                             <p><strong>رقم الهوية:</strong> <span class="badge bg-primary fs-6">${person.id_number}</span></p>
@@ -1153,6 +1162,7 @@
                                     <th>الجنس</th>
                                     <th>العمر</th>
                                     <th>الحالة</th>
+                                    <th>الإجراءات</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1166,6 +1176,7 @@
                     // تنسيق خاص للمستوى الأول (الأب، الأم)
                     const rowClass = member.level === 0 ? 'table-info fw-bold' : '';
                     const namePrefix = member.level === 1 ? '&nbsp;&nbsp;&nbsp;↳ ' : '';
+                    const memberIdNumber = String(member.id_number || '').replace(/[^0-9]/g, '');
 
                     html += `
                         <tr class="${rowClass}">
@@ -1176,6 +1187,11 @@
                             <td>${member.gender}</td>
                             <td>${member.age}</td>
                             <td>${statusBadge}</td>
+                            <td>
+                                ${memberIdNumber ? `<button type="button" class="btn btn-sm btn-outline-secondary family-copy-member-btn" onclick="copyCivilPersonDetailsByIdNumber('${memberIdNumber}')">
+                                    <i class="fas fa-copy"></i> نسخ
+                                </button>` : ''}
+                            </td>
                         </tr>
                     `;
                 });
@@ -1341,14 +1357,28 @@
 
         // دالة عرض تفاصيل الشخص
         function displayPersonDetails(data) {
+            window._lastPersonDetailsData = data;
             const person = data.person;
+            const guardian = data.guardian || null;
             const contact = data.contact || {};
             const address = data.address || {};
             const showVal = (v, fallback = 'غير محدد') => (v !== null && v !== undefined && String(v).trim() !== '') ? v : fallback;
+            const sourceLabels = {
+                owner: 'صاحب الملف في النظام',
+                re_people: 'مرتبط عبر أفراد الأسرة (re_people)',
+                dead_people: 'مرتبط عبر جدول المتوفين (dead_people)',
+                additional_deceased: 'مرتبط عبر المتوفين الإضافيين (additional_deceased)'
+            };
+            const isGuardianView = guardian && guardian.link_source !== 'owner';
 
             // بناء HTML للبيانات الأساسية وبيانات التواصل والعنوان
             let html = `
                 <div class="container-fluid">
+                    <div class="d-flex justify-content-end mb-3">
+                        <button type="button" class="btn btn-primary btn-sm details-copy-btn" onclick="copyCurrentPersonDetails()">
+                            <i class="fas fa-copy me-1"></i> نسخ البيانات إلى الحافظة
+                        </button>
+                    </div>
                     <!-- معلومات الشخص الأساسية -->
                     <div class="card mb-3">
                         <div class="card-header bg-primary text-white">
@@ -1390,11 +1420,26 @@
 
                     <!-- بيانات التواصل -->
                     <div class="card mb-3">
-                        <div class="card-header bg-info text-white">
-                            <h6 class="mb-0"><i class="fas fa-phone-alt me-2"></i>بيانات التواصل</h6>
+                        <div class="card-header bg-info text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <h6 class="mb-0"><i class="fas fa-phone-alt me-2"></i>${isGuardianView ? 'بيانات تواصل المعيل' : 'بيانات التواصل'}</h6>
+                            ${guardian ? `<span class="badge bg-light text-dark">${sourceLabels[guardian.link_source] || ''}</span>` : ''}
                         </div>
                         <div class="card-body">
                             <div class="row">
+                                ${guardian ? `
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-user-shield text-primary me-2"></i>اسم المعيل (صاحب الملف):</strong>
+                                    <p class="mb-0">${showVal(guardian.full_name)}</p>
+                                </div>
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-id-badge text-info me-2"></i>رقم هوية المعيل:</strong>
+                                    <p class="mb-0">${showVal(guardian.id_number)}</p>
+                                </div>
+                                <div class="col-md-4 mb-3">
+                                    <strong><i class="fas fa-folder text-warning me-2"></i>رقم الملف:</strong>
+                                    <p class="mb-0">${showVal(guardian.file_id_number)}</p>
+                                </div>
+                                ` : ''}
                                 <div class="col-md-6 mb-3">
                                     <strong><i class="fas fa-phone text-success me-2"></i>رقم الهاتف:</strong>
                                     <p class="mb-0">${showVal(contact.phone, 'غير مسجل')}</p>
@@ -1403,9 +1448,9 @@
                                     <strong><i class="fas fa-phone-volume text-primary me-2"></i>الهاتف البديل:</strong>
                                     <p class="mb-0">${showVal(contact.alt_phone, 'غير مسجل')}</p>
                                 </div>
-                                ${!data.data_record ? `
+                                ${!guardian ? `
                                 <div class="col-12">
-                                    <small class="text-muted"><i class="fas fa-info-circle me-1"></i>هذا الشخص غير مسجل في ملفات النظام — أرقام الهاتف تُقرأ من سجل الملف في النظام.</small>
+                                    <small class="text-muted"><i class="fas fa-info-circle me-1"></i>الشخص غير موجود كصاحب ملف، ولم يُطابق ضمن أفراد الأسرة (re_people) أو جدول المتوفين أو المتوفين الإضافيين في قاعدة البيانات الرئيسية.</small>
                                 </div>
                                 ` : ''}
                             </div>
@@ -1434,7 +1479,7 @@
                             </div>
                             ${data.data_record ? `
                             <hr>
-                            <h6 class="text-muted fw-bold mb-3"><i class="fas fa-folder-open me-2"></i>العنوان المسجل في ملف النظام (رقم الملف: ${data.data_record.file_id_number})</h6>
+                            <h6 class="text-muted fw-bold mb-3"><i class="fas fa-folder-open me-2"></i>${isGuardianView ? 'عنوان ملف المعيل في النظام' : 'العنوان المسجل في ملف النظام'} (رقم الملف: ${data.data_record.file_id_number})</h6>
                             <div class="row">
                                 <div class="col-md-6 mb-3">
                                     <strong><i class="fas fa-globe text-info me-2"></i>المحافظة:</strong>
@@ -1461,6 +1506,122 @@
 
             $('#personDetailsData').html(html);
         }
+
+        // تجهيز النص المنسوخ من البيانات المتوفرة فقط
+        window.formatPersonDetailsForCopy = function(data) {
+            const person = data.person || {};
+            const guardian = data.guardian || null;
+            const contact = data.contact || {};
+            const address = data.address || {};
+            const hasVal = v => v !== null && v !== undefined && String(v).trim() !== '';
+            const lines = [];
+            const push = (label, val) => { if (hasVal(val)) lines.push(label + ': ' + val); };
+
+            push('الاسم الكامل', person.full_name);
+            push('رقم الهوية', person.id_number);
+            push('الجنس', person.sex);
+            push('تاريخ الميلاد', person.birth_date);
+            push('الحالة', person.is_alive ? 'على قيد الحياة' : 'متوفى');
+            push('اسم الأم', person.mother_name);
+
+            if (guardian || hasVal(contact.phone) || hasVal(contact.alt_phone)) {
+                lines.push('', guardian && guardian.link_source !== 'owner' ? '— بيانات المعيل (صاحب الملف) —' : '— بيانات التواصل —');
+                if (guardian) {
+                    push('اسم المعيل', guardian.full_name);
+                    push('رقم هوية المعيل', guardian.id_number);
+                    push('رقم الملف', guardian.file_id_number);
+                }
+                push('رقم الهاتف', contact.phone);
+                push('الهاتف البديل', contact.alt_phone);
+            }
+
+            const addrLines = [];
+            const pushAddr = (label, val) => { if (hasVal(val)) addrLines.push(label + ': ' + val); };
+            pushAddr('المدينة (السجل المدني)', address.city);
+            pushAddr('الشارع', address.street);
+            pushAddr('رقم المنزل', address.house_no);
+            pushAddr('المحافظة', address.province);
+            pushAddr('المدينة (ملف النظام)', address.system_city);
+            pushAddr('العنوان الحالي', address.current_address);
+            pushAddr('العنوان قبل النزوح', address.address_before_displacement);
+            if (addrLines.length) {
+                lines.push('', guardian && guardian.link_source !== 'owner' ? '— العنوان وعنوان ملف المعيل —' : '— العنوان —');
+                lines.push(...addrLines);
+            }
+
+            return lines.join('\n');
+        };
+
+        window.copyTextToClipboard = async function(text) {
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                }
+            } catch (e) { /* fallback below */ }
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+            document.body.removeChild(ta);
+            return ok;
+        };
+
+        window.showCopyResult = function(ok, message) {
+            if (window.Swal) {
+                Swal.fire({
+                    icon: ok ? 'success' : 'warning',
+                    title: ok ? 'تم النسخ إلى الحافظة' : 'تعذّر النسخ',
+                    text: ok ? undefined : (message || 'يرجى المحاولة مرة أخرى'),
+                    timer: ok ? 1500 : undefined,
+                    showConfirmButton: !ok
+                });
+            }
+        };
+
+        window.copyCurrentPersonDetails = async function() {
+            if (!window._lastPersonDetailsData) {
+                window.showCopyResult(false, 'لا توجد بيانات محمّلة للنسخ');
+                return;
+            }
+            const ok = await window.copyTextToClipboard(window.formatPersonDetailsForCopy(window._lastPersonDetailsData));
+            window.showCopyResult(ok);
+        };
+
+        window.copyCivilPersonDetailsByPk = async function(rowId) {
+            try {
+                const resp = await fetch(`/api/civil-registry/person-details/${rowId}`, { headers: { 'Accept': 'application/json' } });
+                const json = await resp.json();
+                if (!resp.ok || !json.success) {
+                    window.showCopyResult(false, json.message || 'تعذّر جلب بيانات الشخص');
+                    return;
+                }
+                const ok = await window.copyTextToClipboard(window.formatPersonDetailsForCopy(json.data));
+                window.showCopyResult(ok);
+            } catch (e) {
+                window.showCopyResult(false, 'حدث خطأ أثناء النسخ');
+            }
+        };
+
+        window.copyCivilPersonDetailsByIdNumber = async function(idNumber) {
+            try {
+                const resp = await fetch(`/api/civil-registry/person-details-by-id/${encodeURIComponent(idNumber)}`, { headers: { 'Accept': 'application/json' } });
+                const json = await resp.json();
+                if (!resp.ok || !json.success) {
+                    window.showCopyResult(false, json.message || 'تعذّر جلب بيانات الشخص');
+                    return;
+                }
+                const ok = await window.copyTextToClipboard(window.formatPersonDetailsForCopy(json.data));
+                window.showCopyResult(ok);
+            } catch (e) {
+                window.showCopyResult(false, 'حدث خطأ أثناء النسخ');
+            }
+        };
 
         // دالة لإظهار نموذج إضافة حساب بنكي
         window.showAddBankAccountForm = function(fileIdNumber, idNumber, fullName) {

@@ -552,9 +552,171 @@ Route::prefix('gallery')->middleware(['web', 'auth', 'verified', 'rolebreeze:adm
 });
 
 // ====================================================================
-// API لجلب تفاصيل شخص من السجل المدني مع بيانات التواصل والعنوان
+// API لجلب تفاصيل شخص من السجل المدني مع بيانات التواصل والعنوان للمعيل
 // ====================================================================
-Route::get('/civil-registry/person-details/{personId}', function ($personId) {
+$buildCivilPersonDetailsPayload = function (object $person): array {
+    $idNumber = (string) $person->CI_ID_NUM;
+
+    // أولاً صاحب الملف نفسه، ثم فرد أسرة re_people، ثم المتوفى في dead_people أو additional_deceased للوصول إلى ملف المعيل
+    $dataRecord = DB::table('data')->where('data_id_number', $idNumber)->first();
+    $linkSource = $dataRecord ? 'owner' : null;
+
+    if (!$dataRecord) {
+        $member = DB::table('re_people')->where('person_id', $idNumber)->first();
+        if ($member && $member->registration_id !== null && $member->registration_id !== '') {
+            $dataRecord = DB::table('data')->where('file_id_number', (string) $member->registration_id)->first();
+            if ($dataRecord) {
+                $linkSource = 're_people';
+            }
+        }
+    }
+
+    if (!$dataRecord) {
+        $deadRow = DB::table('dead_people')
+            ->where(function ($q) use ($idNumber) {
+                $q->where('father_id', $idNumber)->orWhere('mother_id', $idNumber);
+            })
+            ->first();
+        if ($deadRow && $deadRow->re_file_id !== null && $deadRow->re_file_id !== '') {
+            $dataRecord = DB::table('data')->where('file_id_number', (string) $deadRow->re_file_id)->first();
+            if ($dataRecord) {
+                $linkSource = 'dead_people';
+            }
+        }
+    }
+
+    if (!$dataRecord) {
+        $additional = DB::table('additional_deceased')->where('person_id', $idNumber)->first();
+        if ($additional && $additional->re_file_id !== null && $additional->re_file_id !== '') {
+            $dataRecord = DB::table('data')->where('file_id_number', (string) $additional->re_file_id)->first();
+            if ($dataRecord) {
+                $linkSource = 'additional_deceased';
+            }
+        }
+    }
+
+    // اسم المدينة من جدول السجل المدني المرجعي (قاعدة civilregistry)
+    $registryCityName = null;
+    if (!empty($person->CITY)) {
+        $registryCityName = DB::connection('civilregistry')->table('city')
+            ->where('id', $person->CITY)
+            ->value('city');
+    }
+
+    $contactInfo = [
+        'phone' => null,
+        'alt_phone' => null,
+    ];
+    $addressInfo = [
+        'city' => $registryCityName ?: null,
+        'street' => ($person->STREET !== null && $person->STREET !== '') ? $person->STREET : null,
+        'house_no' => ($person->HOUSE_NO !== null && $person->HOUSE_NO !== '') ? $person->HOUSE_NO : null,
+        'province' => null,
+        'system_city' => null,
+        'current_address' => null,
+        'address_before_displacement' => null,
+    ];
+    $guardianInfo = null;
+
+    if ($dataRecord) {
+        $phone = (string) ($dataRecord->data_phone_number ?? '');
+        $altPhone = (string) ($dataRecord->data_alt_phone_number ?? '');
+        $contactInfo['phone'] = ($phone !== '' && $phone !== '0') ? $phone : null;
+        $contactInfo['alt_phone'] = ($altPhone !== '' && $altPhone !== '0') ? $altPhone : null;
+
+        $addressInfo['current_address'] = !empty($dataRecord->data_current_address) ? $dataRecord->data_current_address : null;
+        $addressInfo['address_before_displacement'] = !empty($dataRecord->data_address_before_displacement) ? $dataRecord->data_address_before_displacement : null;
+
+        if (!empty($dataRecord->data_province)) {
+            $addressInfo['province'] = DB::table('provinces')
+                ->where('id', $dataRecord->data_province)
+                ->value('description');
+        }
+        if (!empty($dataRecord->data_city)) {
+            $addressInfo['system_city'] = DB::table('city')
+                ->where('id', $dataRecord->data_city)
+                ->value('city');
+        }
+
+        $guardianName = trim(
+            ($dataRecord->data_first_name ?? '') . ' ' .
+            ($dataRecord->data_father_name ?? '') . ' ' .
+            ($dataRecord->data_grand_father_name ?? '') . ' ' .
+            ($dataRecord->data_family_name ?? '')
+        );
+        $guardianInfo = [
+            'file_id_number' => (string) $dataRecord->file_id_number,
+            'id_number' => $dataRecord->data_id_number !== null ? (string) $dataRecord->data_id_number : null,
+            'full_name' => $guardianName !== '' ? $guardianName : null,
+            'link_source' => $linkSource,
+        ];
+    }
+
+    // بناء الاسم الكامل
+    $fullName = trim(
+        ($person->CI_FIRST_ARB ?? '') . ' ' .
+        ($person->CI_FATHER_ARB ?? '') . ' ' .
+        ($person->CI_GRAND_FATHER_ARB ?? '') . ' ' .
+        ($person->CI_FAMILY_ARB ?? '')
+    );
+
+    return [
+        'person' => [
+            'id' => $person->ID,
+            'id_number' => $person->CI_ID_NUM,
+            'full_name' => $fullName,
+            'first_name' => $person->CI_FIRST_ARB,
+            'father_name' => $person->CI_FATHER_ARB,
+            'grand_father_name' => $person->CI_GRAND_FATHER_ARB,
+            'family_name' => $person->CI_FAMILY_ARB,
+            'mother_name' => $person->MOTHER_NAME1,
+            'birth_date' => $person->CI_BIRTH_DT,
+            'sex' => $person->CI_SEX_CD == 1 ? 'ذكر' : ($person->CI_SEX_CD == 2 ? 'أنثى' : 'غير محدد'),
+            'personal_status' => $person->CI_PERSONAL_CD,
+            'city' => $person->CITY,
+            'street' => $person->STREET,
+            'house_no' => $person->HOUSE_NO,
+            'is_alive' => empty($person->CI_DEAD_DT) || $person->CI_DEAD_DT == 0,
+            'death_date' => $person->CI_DEAD_DT
+        ],
+        'data_record' => $dataRecord ? [
+            'id' => $dataRecord->id,
+            'file_id_number' => (string) $dataRecord->file_id_number,
+            'data_id_number' => $dataRecord->data_id_number
+        ] : null,
+        'guardian' => $guardianInfo,
+        'contact' => $contactInfo,
+        'address' => $addressInfo
+    ];
+};
+
+Route::get('/civil-registry/person-details-by-id/{idNumber}', function ($idNumber) use ($buildCivilPersonDetailsPayload) {
+    try {
+        $person = DB::connection('civilregistry')
+            ->table('persons')
+            ->where('CI_ID_NUM', (string) $idNumber)
+            ->first();
+
+        if (!$person) {
+            return response()->json([
+                'success' => false,
+                'message' => 'الشخص غير موجود في السجل المدني'
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => $buildCivilPersonDetailsPayload($person)
+        ]);
+    } catch (\Throwable $e) {
+        return response()->json([
+            'success' => false,
+            'message' => 'حدث خطأ: ' . $e->getMessage()
+        ], 500);
+    }
+})->middleware(['web', 'auth', 'verified', 'rolebreeze:admin']);
+
+Route::get('/civil-registry/person-details/{personId}', function ($personId) use ($buildCivilPersonDetailsPayload) {
     try {
         // جلب بيانات الشخص من السجل المدني
         $person = DB::connection('civilregistry')
@@ -569,91 +731,9 @@ Route::get('/civil-registry/person-details/{personId}', function ($personId) {
             ], 404);
         }
 
-        // البحث عن سجل مطابق في جدول data بناءً على رقم الهوية
-        $dataRecord = DB::table('data')
-            ->where('data_id_number', $person->CI_ID_NUM)
-            ->first();
-
-        // اسم المدينة من جدول السجل المدني المرجعي (قاعدة civilregistry)
-        $registryCityName = null;
-        if (!empty($person->CITY)) {
-            $registryCityName = DB::connection('civilregistry')->table('city')
-                ->where('id', $person->CITY)
-                ->value('city');
-        }
-
-        $contactInfo = [
-            'phone' => null,
-            'alt_phone' => null,
-        ];
-        $addressInfo = [
-            'city' => $registryCityName ?: null,
-            'street' => ($person->STREET !== null && $person->STREET !== '') ? $person->STREET : null,
-            'house_no' => ($person->HOUSE_NO !== null && $person->HOUSE_NO !== '') ? $person->HOUSE_NO : null,
-            'province' => null,
-            'system_city' => null,
-            'current_address' => null,
-            'address_before_displacement' => null,
-        ];
-
-        if ($dataRecord) {
-            $phone = (string) ($dataRecord->data_phone_number ?? '');
-            $altPhone = (string) ($dataRecord->data_alt_phone_number ?? '');
-            $contactInfo['phone'] = ($phone !== '' && $phone !== '0') ? $phone : null;
-            $contactInfo['alt_phone'] = ($altPhone !== '' && $altPhone !== '0') ? $altPhone : null;
-
-            $addressInfo['current_address'] = !empty($dataRecord->data_current_address) ? $dataRecord->data_current_address : null;
-            $addressInfo['address_before_displacement'] = !empty($dataRecord->data_address_before_displacement) ? $dataRecord->data_address_before_displacement : null;
-
-            if (!empty($dataRecord->data_province)) {
-                $addressInfo['province'] = DB::table('provinces')
-                    ->where('id', $dataRecord->data_province)
-                    ->value('description');
-            }
-            if (!empty($dataRecord->data_city)) {
-                $addressInfo['system_city'] = DB::table('city')
-                    ->where('id', $dataRecord->data_city)
-                    ->value('city');
-            }
-        }
-
-        // بناء الاسم الكامل
-        $fullName = trim(
-            ($person->CI_FIRST_ARB ?? '') . ' ' .
-            ($person->CI_FATHER_ARB ?? '') . ' ' .
-            ($person->CI_GRAND_FATHER_ARB ?? '') . ' ' .
-            ($person->CI_FAMILY_ARB ?? '')
-        );
-
         return response()->json([
             'success' => true,
-            'data' => [
-                'person' => [
-                    'id' => $person->ID,
-                    'id_number' => $person->CI_ID_NUM,
-                    'full_name' => $fullName,
-                    'first_name' => $person->CI_FIRST_ARB,
-                    'father_name' => $person->CI_FATHER_ARB,
-                    'grand_father_name' => $person->CI_GRAND_FATHER_ARB,
-                    'family_name' => $person->CI_FAMILY_ARB,
-                    'mother_name' => $person->MOTHER_NAME1,
-                    'birth_date' => $person->CI_BIRTH_DT,
-                    'sex' => $person->CI_SEX_CD == 1 ? 'ذكر' : ($person->CI_SEX_CD == 2 ? 'أنثى' : 'غير محدد'),
-                    'personal_status' => $person->CI_PERSONAL_CD,
-                    'city' => $person->CITY,
-                    'street' => $person->STREET,
-                    'house_no' => $person->HOUSE_NO,
-                    'is_alive' => empty($person->CI_DEAD_DT) || $person->CI_DEAD_DT == 0,
-                    'death_date' => $person->CI_DEAD_DT
-                ],
-                'data_record' => $dataRecord ? [
-                    'id' => $dataRecord->id,
-                    'file_id_number' => $dataRecord->file_id_number,
-                    'data_id_number' => $dataRecord->data_id_number
-                ] : null,
-                'contact' => $contactInfo,
-                'address' => $addressInfo
-            ]
+            'data' => $buildCivilPersonDetailsPayload($person)
         ]);
 
     } catch (\Throwable $e) {
