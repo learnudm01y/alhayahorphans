@@ -230,7 +230,34 @@
                 <span style="border-right: 2px solid #bbb; height: 22px; margin: 0 12px;"></span>
                 <span>القسم: {{ optional($data->section)->description }}</span>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 flex-wrap">
+                @include('admin.dashboard.records_management.partials.copy_person_button', [
+                    'copyLabel' => 'نسخ البيانات',
+                    'copyBtnExtraClass' => 'guardian-copy-btn',
+                    'copyBlocks' => [[
+                        'title' => 'بيانات المعيل',
+                        'rows' => [
+                            'رقم الملف' => (string) $data->file_id_number,
+                            'رقم الهوية' => $data->data_id_number,
+                            'الاسم الكامل' => trim(($data->data_first_name ?? '') . ' ' . ($data->data_father_name ?? '') . ' ' . ($data->data_grand_father_name ?? '') . ' ' . ($data->data_family_name ?? '')),
+                            'تاريخ الميلاد' => $data->data_birth_date,
+                            'حالة الطلب' => optional($data->requestStatus)->description,
+                            'صلة القرابة' => optional($data->categoryOfRelation)->attribute,
+                            'الحالة الصحية' => optional($data->healthStatus)->description,
+                            'رقم الجوال' => ($data->data_phone_number && (string) $data->data_phone_number !== '0') ? $data->data_phone_number : null,
+                            'رقم جوال إضافي' => ($data->data_alt_phone_number && (string) $data->data_alt_phone_number !== '0') ? $data->data_alt_phone_number : null,
+                            'الحالة الاجتماعية' => optional($data->ciPersonalCd)->CI_PERSONAL_CD ?? optional($data->maritalStatus)->CI_PERSONAL_CD,
+                            'المؤهل العلمي' => optional($data->academicQualification)->description,
+                            'المدينة' => optional($data->city)->city,
+                            'المحافظة' => optional($data->province)->description,
+                            'العنوان الحالي' => $data->data_current_address ?? null,
+                            'العنوان قبل النزوح' => $data->data_address_before_displacement ?? null,
+                            'حالة عمل العائل' => optional($data->employmentStatusBreadwinner)->description,
+                            'الحالة السكنية' => optional($data->housingStatus)->description,
+                            'نوع السكن الحالي' => optional($data->currentHousingType)->description,
+                        ],
+                    ]],
+                ])
                 <a href="{{ route('admin.records.management.edit', $data->id) }}" class="btn btn-primary btn-sm" style="white-space: nowrap; min-width: 80px;">
                     <i class="bi bi-pencil-square"></i> تعديل
                 </a>
@@ -619,7 +646,33 @@
 
     {{-- أفراد الأسرة --}}
     <div class="card card-custom p-3 mb-4">
-        <h5 class="mb-3">أفراد الأسرة</h5>
+        @php
+            $memberCopyBlocks = ($data->rePeople ?? collect())->map(function ($member) use ($data) {
+                $memberFullName = trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? ''));
+                return [
+                    'title' => $memberFullName !== '' ? 'فرد الأسرة: ' . $memberFullName : 'فرد الأسرة',
+                    'rows' => [
+                        'رقم الملف' => (string) $data->file_id_number,
+                        'رقم الهوية' => $member->person_id,
+                        'الاسم الكامل' => $memberFullName,
+                        'العمر' => $member->person_age,
+                        'الجنس' => $member->person_gender == 1 ? 'ذكر' : ($member->person_gender == 2 ? 'أنثى' : null),
+                        'تاريخ الميلاد' => $member->person_birth_date,
+                        'الحالة الصحية' => optional($member->healthStatus)->description,
+                        'نوع الكفالة' => optional($member->guaranteeType)->description,
+                        'حالة الكفالة' => optional($member->sponsorshipStatus)->description,
+                    ],
+                ];
+            })->values()->all();
+        @endphp
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h5 class="mb-0">أفراد الأسرة</h5>
+            @include('admin.dashboard.records_management.partials.copy_person_button', [
+                'copyLabel' => 'نسخ جميع الأفراد',
+                'copyBtnExtraClass' => 'all-members-copy-btn',
+                'copyBlocks' => $memberCopyBlocks,
+            ])
+        </div>
         @if($data->rePeople && count($data->rePeople))
             <div class="row family-scroll-row">
                 @foreach($data->rePeople as $member)
@@ -696,6 +749,11 @@
                                     @endif
 
                                     <div class="d-flex gap-2 justify-content-center flex-wrap">
+                                        @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                            'copyLabel' => 'نسخ',
+                                            'copyBtnExtraClass' => 'member-copy-btn',
+                                            'copyBlocks' => [$memberCopyBlocks[$loop->index]],
+                                        ])
                                         <button type="button" class="btn btn-sm btn-info view-more-btn"
                                                 data-type="family_member"
                                                 data-person-id="{{ $member->person_id }}"
@@ -743,7 +801,64 @@
 
     {{-- بيانات المتوفين --}}
     <div class="card card-custom p-3 mb-4">
-        <h5 class="mb-3">بيانات المتوفين</h5>
+        @php
+            $deceasedCopyBlocks = [];
+            $fatherCopyBlock = null;
+            $motherCopyBlock = null;
+            if ($data->deadPepole) {
+                if ($data->deadPepole->father_first_name || $data->deadPepole->father_last_name || $data->deadPepole->father_id) {
+                    $fatherCopyBlock = [
+                        'title' => 'الأب',
+                        'rows' => [
+                            'الاسم الكامل' => trim(($data->deadPepole->father_first_name ?? '') . ' ' . ($data->deadPepole->father_second_name ?? '') . ' ' . ($data->deadPepole->father_third_name ?? '') . ' ' . ($data->deadPepole->father_last_name ?? '')),
+                            'رقم الهوية' => $data->deadPepole->father_id,
+                            'صلة القرابة' => 'الأب',
+                            'تاريخ الوفاة' => $data->deadPepole->father_death_date,
+                            'سبب الوفاة' => optional($data->deadPepole->fatherDeathReason)->description,
+                            'رقم الملف' => (string) $data->file_id_number,
+                        ],
+                    ];
+                }
+                if ($data->deadPepole->mother_first_name || $data->deadPepole->mother_last_name || $data->deadPepole->mother_id) {
+                    $motherCopyBlock = [
+                        'title' => 'الأم',
+                        'rows' => [
+                            'الاسم الكامل' => trim(($data->deadPepole->mother_first_name ?? '') . ' ' . ($data->deadPepole->mother_second_name ?? '') . ' ' . ($data->deadPepole->mother_third_name ?? '') . ' ' . ($data->deadPepole->mother_last_name ?? '')),
+                            'رقم الهوية' => $data->deadPepole->mother_id,
+                            'صلة القرابة' => 'الأم',
+                            'تاريخ الوفاة' => $data->deadPepole->mother_death_date,
+                            'سبب الوفاة' => optional($data->deadPepole->motherDeathReason)->description,
+                            'رقم الملف' => (string) $data->file_id_number,
+                        ],
+                    ];
+                }
+                $deceasedCopyBlocks = array_values(array_filter([$fatherCopyBlock, $motherCopyBlock]));
+            }
+            $adDeceasedCopyBlocks = [];
+            foreach (($additionalDeceased ?? collect()) as $adItem) {
+                $adFullName = trim(($adItem->first_name ?? '') . ' ' . ($adItem->second_name ?? '') . ' ' . ($adItem->third_name ?? '') . ' ' . ($adItem->last_name ?? ''));
+                $blk = [
+                    'title' => 'متوفى إضافي' . ($adFullName !== '' ? ': ' . $adFullName : ''),
+                    'rows' => [
+                        'الاسم الكامل' => $adFullName,
+                        'صلة القرابة' => $adItem->relationship_text ?? $adItem->relationship,
+                        'رقم الهوية' => $adItem->person_id,
+                        'تاريخ الوفاة' => $adItem->death_date ? $adItem->death_date->format('Y-m-d') : null,
+                        'رقم الملف' => (string) $data->file_id_number,
+                    ],
+                ];
+                $adDeceasedCopyBlocks[$adItem->id] = $blk;
+                $deceasedCopyBlocks[] = $blk;
+            }
+        @endphp
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h5 class="mb-0">بيانات المتوفين</h5>
+            @include('admin.dashboard.records_management.partials.copy_person_button', [
+                'copyLabel' => 'نسخ جميع الوفيات',
+                'copyBtnExtraClass' => 'all-deceased-copy-btn',
+                'copyBlocks' => $deceasedCopyBlocks,
+            ])
+        </div>
         @if($data->deadPepole)
             <div class="row">
                 {{-- الأب --}}
@@ -800,6 +915,15 @@
                                     'fileId' => $data->file_id_number,
                                     'sponsors' => $personSponsors->get($data->deadPepole->father_id, collect()),
                                 ])
+                                @if($fatherCopyBlock)
+                                    <div class="mt-2 w-100 d-flex justify-content-center">
+                                        @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                            'copyLabel' => 'نسخ بيانات الأب',
+                                            'copyBtnExtraClass' => 'father-copy-btn',
+                                            'copyBlocks' => [$fatherCopyBlock],
+                                        ])
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -858,6 +982,15 @@
                                     'fileId' => $data->file_id_number,
                                     'sponsors' => $personSponsors->get($data->deadPepole->mother_id, collect()),
                                 ])
+                                @if($motherCopyBlock)
+                                    <div class="mt-2 w-100 d-flex justify-content-center">
+                                        @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                            'copyLabel' => 'نسخ بيانات الأم',
+                                            'copyBtnExtraClass' => 'mother-copy-btn',
+                                            'copyBlocks' => [$motherCopyBlock],
+                                        ])
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -937,6 +1070,15 @@
                                             'sponsors' => $personSponsors->get($adDeceased->person_id, collect()),
                                             'additionalId' => $adDeceased->id,
                                         ])
+                                        @if(isset($adDeceasedCopyBlocks[$adDeceased->id]))
+                                            <div class="mt-2 w-100 d-flex justify-content-center">
+                                                @include('admin.dashboard.records_management.partials.copy_person_button', [
+                                                    'copyLabel' => 'نسخ البيانات',
+                                                    'copyBtnExtraClass' => 'ad-deceased-copy-btn',
+                                                    'copyBlocks' => [$adDeceasedCopyBlocks[$adDeceased->id]],
+                                                ])
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                             </div>
@@ -1991,6 +2133,81 @@ document.addEventListener('DOMContentLoaded', function() {
         })
         .catch(function() {
             Swal.fire('خطأ!', 'تعذّر فحص مرفقات الفرد.', 'error');
+        });
+    });
+})();
+</script>
+<script>
+(function() {
+    function formatPayloadText(payload) {
+        return (payload.blocks || []).map(function(blk) {
+            var lines = [];
+            if (blk.title) { lines.push(blk.title); }
+            Object.keys(blk.rows || {}).forEach(function(k) {
+                var v = blk.rows[k];
+                if (v !== null && v !== undefined) {
+                    var s = String(v).trim();
+                    if (s !== '' && s !== '-') { lines.push(k + ': ' + s); }
+                }
+            });
+            return lines.join('\n');
+        }).filter(Boolean).join('\n\n');
+    }
+
+    function writeClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function(resolve, reject) {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try {
+                var ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                ok ? resolve() : reject(new Error('copy failed'));
+            } catch (err) {
+                document.body.removeChild(ta);
+                reject(err);
+            }
+        });
+    }
+
+    document.addEventListener('click', function(ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest('button.record-copy-btn') : null;
+        if (!btn) { return; }
+        ev.preventDefault();
+        ev.stopPropagation();
+
+        var payload;
+        try {
+            payload = JSON.parse(btn.getAttribute('data-copy-payload') || '{}');
+        } catch (e) {
+            payload = { blocks: [] };
+        }
+        var text = formatPayloadText(payload);
+        if (!text) { return; }
+
+        var labelEl = btn.querySelector('.record-copy-label');
+        var originalLabel = btn.getAttribute('data-original-label') || (labelEl ? labelEl.textContent : 'نسخ البيانات');
+        btn.setAttribute('data-original-label', originalLabel);
+
+        writeClipboard(text).then(function() {
+            btn.classList.add('btn-success', 'record-copy-done');
+            if (labelEl) { labelEl.textContent = 'تم النسخ'; }
+            if (btn._copyTimer) { clearTimeout(btn._copyTimer); }
+            btn._copyTimer = setTimeout(function() {
+                btn.classList.remove('btn-success', 'record-copy-done');
+                if (labelEl) { labelEl.textContent = originalLabel; }
+            }, 1600);
+        }).catch(function() {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire('خطأ', 'تعذّر النسخ إلى الحافظة.', 'error');
+            }
         });
     });
 })();
