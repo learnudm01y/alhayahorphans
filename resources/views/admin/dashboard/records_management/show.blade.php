@@ -298,6 +298,24 @@
         font-size: 13px !important;
         margin-left: 4px;
     }
+
+    .sponsor-org-badge {
+        background-color: #eef5ff;
+        color: #1d5bd8;
+        border: 1px solid #cfe0ff;
+        font-weight: 600;
+        font-size: 12px;
+        padding: 5px 9px;
+        border-radius: 6px;
+        line-height: 1.4;
+        white-space: normal;
+        text-align: right;
+    }
+    .sponsor-org-badge.sponsor-org-cancelled {
+        background-color: #fff1f4;
+        color: #d92d4f;
+        border-color: #ffd4dc;
+    }
     .record-ops-menu .record-ops-select {
         width: 100%;
         font-size: 13px !important;
@@ -396,6 +414,7 @@
                             'حالة عمل العائل' => optional($data->employmentStatusBreadwinner)->description,
                             'الحالة السكنية' => optional($data->housingStatus)->description,
                             'نوع السكن الحالي' => optional($data->currentHousingType)->description,
+                            'المؤسسة الكافلة' => ($cardSponsorOrgs ?? collect())->get((string) $data->data_id_number, collect())->pluck('display')->implode('، ') ?: null,
                         ],
                     ]],
                 ])
@@ -477,6 +496,11 @@
             <div class="col-md-4 col-6 mb-2">
                 <div class="info-label">نوع السكن الحالي</div>
                 <div class="info-value">{{ optional($data->currentHousingType)->description }}</div>
+            </div>
+            <div class="col-12 mb-2 sponsor-orgs-guardian">
+                @include('admin.dashboard.records_management.partials.sponsor_organizations', [
+                    'items' => ($cardSponsorOrgs ?? collect())->get((string) $data->data_id_number, collect()),
+                ])
             </div>
             <div class="col-12 mb-2">
                 <div class="info-label">وصف الاحتياج</div>
@@ -756,7 +780,7 @@
     {{-- أفراد الأسرة --}}
     <div class="card card-custom p-3 mb-4">
         @php
-            $memberCopyBlocks = ($data->rePeople ?? collect())->map(function ($member) use ($data) {
+            $memberCopyBlocks = ($data->rePeople ?? collect())->map(function ($member) use ($data, $cardSponsorOrgs) {
                 $memberFullName = trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? ''));
                 return [
                     'title' => $memberFullName !== '' ? 'فرد الأسرة: ' . $memberFullName : 'فرد الأسرة',
@@ -770,6 +794,7 @@
                         'الحالة الصحية' => optional($member->healthStatus)->description,
                         'نوع الكفالة' => optional($member->guaranteeType)->description,
                         'حالة الكفالة' => optional($member->sponsorshipStatus)->description,
+                        'المؤسسة الكافلة' => ($cardSponsorOrgs ?? collect())->get((string) $member->person_id, collect())->pluck('display')->implode('، ') ?: null,
                     ],
                 ];
             })->values()->all();
@@ -807,6 +832,9 @@
                                 <div class="info-label mb-1">الحالة الصحية: <span class="info-value">{{ optional($member->healthStatus)->description ?? '-' }}</span></div>
                                 <div class="info-label mb-1">نوع الكفالة: <span class="info-value">{{ optional($member->guaranteeType)->description ?? '-' }}</span></div>
                                 <div class="info-label mb-1">حالة الكفالة: <span class="info-value">{{ optional($member->sponsorshipStatus)->description ?? '-' }}</span></div>
+                                @include('admin.dashboard.records_management.partials.sponsor_organizations', [
+                                    'items' => ($cardSponsorOrgs ?? collect())->get((string) $member->person_id, collect()),
+                                ])
 
                                 {{-- مرفقات الشخص --}}
                                 @if($member->attachments && count($member->attachments) > 0)
@@ -840,14 +868,9 @@
 
                                 {{-- أزرار الإجراءات --}}
                                 <div class="mt-3 w-100 d-flex flex-column gap-2">
-                                    {{-- جلب الجمعيات المرتبطة بالشخص من جدول sponsorships --}}
+                                    {{-- الجمعيات المرتبطة بالشخص مجمّعة مسبقًا في الكنترولر باستعلام واحد --}}
                                     @php
-                                        $memberSponsors = DB::table('sponsorships')
-                                            ->join('sponsors', 'sponsorships.sponsor_id', '=', 'sponsors.id')
-                                            ->where('sponsorships.identity_number', $member->person_id)
-                                            ->select('sponsors.id', 'sponsors.sponsor_name')
-                                            ->distinct()
-                                            ->get();
+                                        $memberSponsors = ($personSponsors ?? collect())->get($member->person_id, collect());
                                     @endphp
 
                                     <div class="d-flex justify-content-center flex-wrap">
@@ -898,6 +921,7 @@
                             'صلة القرابة' => 'الأب',
                             'تاريخ الوفاة' => $data->deadPepole->father_death_date,
                             'سبب الوفاة' => optional($data->deadPepole->fatherDeathReason)->description,
+                            'المؤسسة الكافلة' => ($cardSponsorOrgs ?? collect())->get((string) $data->deadPepole->father_id, collect())->pluck('display')->implode('، ') ?: null,
                             'رقم الملف' => (string) $data->file_id_number,
                         ],
                     ];
@@ -913,6 +937,7 @@
                             'صلة القرابة' => 'الأم',
                             'تاريخ الوفاة' => $data->deadPepole->mother_death_date,
                             'سبب الوفاة' => optional($data->deadPepole->motherDeathReason)->description,
+                            'المؤسسة الكافلة' => ($cardSponsorOrgs ?? collect())->get((string) $data->deadPepole->mother_id, collect())->pluck('display')->implode('، ') ?: null,
                             'رقم الملف' => (string) $data->file_id_number,
                         ],
                     ];
@@ -929,6 +954,7 @@
                         'صلة القرابة' => $adItem->relationship_text ?? $adItem->relationship,
                         'رقم الهوية' => $adItem->person_id,
                         'تاريخ الوفاة' => $adItem->death_date ? $adItem->death_date->format('Y-m-d') : null,
+                        'المؤسسة الكافلة' => ($cardSponsorOrgs ?? collect())->get((string) $adItem->person_id, collect())->pluck('display')->implode('، ') ?: null,
                         'رقم الملف' => (string) $data->file_id_number,
                     ],
                 ];
@@ -965,6 +991,9 @@
                                 <div class="info-label mb-1">رقم الهوية: <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($data->deadPepole->father_id, $deceasedLabels) }}">{{ $data->deadPepole->father_id ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($data->deadPepole->father_id, $deceasedLabels) !!}</span></div>
                                 <div class="info-label mb-1">تاريخ الوفاة: <span class="info-value">{{ $data->deadPepole->father_death_date ?? '-' }}</span></div>
                                 <div class="info-label mb-1">سبب الوفاة: <span class="info-value">{{ optional($data->deadPepole->fatherDeathReason)->description ?? '-' }}</span></div>
+                                @include('admin.dashboard.records_management.partials.sponsor_organizations', [
+                                    'items' => ($cardSponsorOrgs ?? collect())->get((string) $data->deadPepole->father_id, collect()),
+                                ])
                                 {{-- مرفقات الأب --}}
                                 <div class="mt-2 w-100">
                                     <div class="info-label mb-1">المرفقات:</div>
@@ -1034,6 +1063,9 @@
                                 <div class="info-label mb-1">رقم الهوية: <span class="{{ \App\Support\DeceasedIdentityIndex::idClasses($data->deadPepole->mother_id, $deceasedLabels) }}">{{ $data->deadPepole->mother_id ?? '-' }}{!! \App\Support\DeceasedIdentityIndex::badge($data->deadPepole->mother_id, $deceasedLabels) !!}</span></div>
                                 <div class="info-label mb-1">تاريخ الوفاة: <span class="info-value">{{ $data->deadPepole->mother_death_date ?? '-' }}</span></div>
                                 <div class="info-label mb-1">سبب الوفاة: <span class="info-value">{{ optional($data->deadPepole->motherDeathReason)->description ?? '-' }}</span></div>
+                                @include('admin.dashboard.records_management.partials.sponsor_organizations', [
+                                    'items' => ($cardSponsorOrgs ?? collect())->get((string) $data->deadPepole->mother_id, collect()),
+                                ])
                                 {{-- مرفقات الأم --}}
                                 <div class="mt-2 w-100">
                                     <div class="info-label mb-1">المرفقات:</div>
@@ -1120,6 +1152,9 @@
                                                 <span class="info-value">{{ $adDeceased->death_date }}</span>
                                             </div>
                                         @endif
+                                        @include('admin.dashboard.records_management.partials.sponsor_organizations', [
+                                            'items' => ($cardSponsorOrgs ?? collect())->get((string) $adDeceased->person_id, collect()),
+                                        ])
 
                                         @php
                                             $adAttachments = $adDeceased->attachments ?? collect();

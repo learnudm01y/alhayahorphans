@@ -269,17 +269,19 @@ class RecordsManagementEditController extends Controller
             ->where('re_file_id', $data->file_id_number)
             ->get();
 
-        // الجمعيات الكافلة للمعيل والأب والأم والمتوفين الإضافيين في استعلام واحد
+        // الجمعيات الكافلة للمعيل والأفراد والأب والأم والمتوفين الإضافيين في استعلام واحد
         $cardIdentities = collect([
             $data->data_id_number,
             $data->deadPepole->father_id ?? null,
             $data->deadPepole->mother_id ?? null,
-        ])->merge($additionalDeceased->pluck('person_id'))
+        ])->merge($data->rePeople->pluck('person_id'))
+            ->merge($additionalDeceased->pluck('person_id'))
             ->filter(fn($identity) => trim((string) $identity) !== '')
             ->unique()
             ->values();
 
         $personSponsors = collect();
+        $cardSponsorOrgs = collect();
         if ($cardIdentities->isNotEmpty()) {
             $sponsorRows = DB::table('sponsorships')
                 ->join('sponsors', 'sponsorships.sponsor_id', '=', 'sponsors.id')
@@ -288,9 +290,40 @@ class RecordsManagementEditController extends Controller
                 ->distinct()
                 ->get();
 
-            // المفتاح هو هوية البطاقة نفسها حتى لا يختلف تنسيق الرقم المخزن في sponsorships
             foreach ($cardIdentities as $identity) {
                 $personSponsors->put($identity, $sponsorRows->where('identity_number', $identity)->values());
+            }
+
+            $sponsorStatusRows = DB::table('sponsorships')
+                ->leftJoin('sponsors', 'sponsorships.sponsor_id', '=', 'sponsors.id')
+                ->leftJoin('sponsorship_statuses', 'sponsorships.sponsorship_status_id', '=', 'sponsorship_statuses.id')
+                ->whereIn('sponsorships.identity_number', $cardIdentities)
+                ->orderBy('sponsorships.id')
+                ->get([
+                    'sponsorships.identity_number',
+                    'sponsors.sponsor_name',
+                    'sponsorships.sponsoring_organization',
+                    'sponsorship_statuses.description as status_description',
+                ]);
+
+            foreach ($cardIdentities as $identity) {
+                $entries = collect();
+                foreach ($sponsorStatusRows->where('identity_number', $identity) as $row) {
+                    $orgName = trim((string) ($row->sponsor_name ?: $row->sponsoring_organization));
+                    if ($orgName === '') {
+                        continue;
+                    }
+                    $statusText = trim((string) ($row->status_description ?? ''));
+                    $key = $orgName . '|' . $statusText;
+                    if ($entries->has($key)) {
+                        continue;
+                    }
+                    $entries->put($key, [
+                        'display' => $statusText !== '' ? $orgName . ' (' . $statusText . ')' : $orgName,
+                        'isCancelled' => $statusText === 'ملغي',
+                    ]);
+                }
+                $cardSponsorOrgs->put((string) $identity, $entries->values());
             }
         }
 
@@ -311,7 +344,7 @@ class RecordsManagementEditController extends Controller
                 ->push($livingMotherFields->get('field_living_mother_id')?->field_value)
         );
 
-        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'documentKind', 'recordTimestamps', 'deceasedLabels'));
+        return view('admin.dashboard.records_management.show', compact('data', 'guardianSponsorships', 'guardianPortalFields', 'liveMother', 'motherPortalFields', 'livingMotherFields', 'additionalDeceased', 'personSponsors', 'cardSponsorOrgs', 'documentKind', 'recordTimestamps', 'deceasedLabels'));
     }
 
     /**
