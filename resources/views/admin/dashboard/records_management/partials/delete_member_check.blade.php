@@ -1,7 +1,7 @@
 {{-- زر حذف الفرد: المعالج في show.blade.php يسأل نقطة المعاينة أولاً، فالقرار كله عند الخادم --}}
 @can('تعديل سجل')
     @if(!empty($dropdownItem))
-        <li>
+        <li class="{{ trim($liExtraClass ?? '') }}">
             <button type="button" class="dropdown-item delete-member-check text-danger"
                     data-member-id="{{ $memberId }}"
                     data-member-identity="{{ $memberIdentity }}"

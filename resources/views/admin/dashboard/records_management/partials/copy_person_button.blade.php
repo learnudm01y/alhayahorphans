@@ -45,9 +45,9 @@
             aria-expanded="false">
         <i class="bi bi-sliders me-1"></i><span class="record-ops-label">{{ $opsLabel ?? 'عمليات' }}</span>
     </button>
-    <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="min-width: 240px;">
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm record-ops-menu">
         @if(!empty($preparedCopyBlocks))
-        <li>
+        <li class="ops-grp-copy">
             <button type="button"
                     class="dropdown-item record-copy-btn {{ $copyBtnExtraClass ?? '' }}"
                     data-copy-payload='@json(['blocks' => $preparedCopyBlocks], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_TAG)'>
@@ -56,7 +56,7 @@
         </li>
         @endif
         @if(!empty($preparedTsvRows))
-        <li>
+        <li class="ops-grp-copy">
             <button type="button"
                     title="نسخ بصيغة أعمدة تُلصق مباشرة في إكسل: اسم الفرد، هوية الفرد، اسم المعيل، هوية المعيل، رقم الجوال، الجوال البديل، المدينة، العنوان"
                     class="dropdown-item record-tsv-btn {{ $tsvBtnExtraClass ?? '' }}"
@@ -66,9 +66,6 @@
         </li>
         @endif
         @if(!empty($extraMenuItemsView))
-            @if(!empty($preparedCopyBlocks) || !empty($preparedTsvRows))
-            <li><hr class="dropdown-divider"></li>
-            @endif
             @include($extraMenuItemsView, $extraMenuItemsData ?? [])
         @endif
     </ul>

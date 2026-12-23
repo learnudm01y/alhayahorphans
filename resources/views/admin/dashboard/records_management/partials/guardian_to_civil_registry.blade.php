@@ -6,7 +6,7 @@
 @if(preg_match('/^\d{1,20}$/', $registryIdentity))
     @can('إضافة مواطن')
         @if(!empty($dropdownItem))
-            <li>
+            <li class="{{ trim($liExtraClass ?? '') }}">
                 <a href="{{ route('admin.records-management.guardian-to-civil-registry', $recordId ?? 0) }}"
                    class="dropdown-item"
                    title="يفتح نموذج السجل المدني معبّأًا ببيانات المعيل، ويكتب بعد مراجعتك">

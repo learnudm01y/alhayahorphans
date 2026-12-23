@@ -11,7 +11,7 @@
     'memberId' => $member->id,
 ])
 @can('تعديل سجل')
-    <li>
+    <li class="ops-grp-admin">
         <button type="button" class="dropdown-item transfer-family-member"
                 data-member-id="{{ $member->id }}"
                 data-mode="show"
@@ -24,10 +24,12 @@
     'dropdownItem' => true,
     'personIdentity' => $member->person_id,
     'personName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
+    'liExtraClass' => 'ops-grp-danger',
 ])
 @include('admin.dashboard.records_management.partials.delete_member_check', [
     'dropdownItem' => true,
     'memberId' => $member->id,
     'memberIdentity' => $member->person_id,
     'memberName' => trim(($member->first_name ?? '') . ' ' . ($member->second_name ?? '') . ' ' . ($member->third_name ?? '') . ' ' . ($member->last_name ?? '')),
+    'liExtraClass' => 'ops-grp-danger',
 ])

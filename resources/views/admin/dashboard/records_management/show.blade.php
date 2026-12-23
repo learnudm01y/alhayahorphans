@@ -185,6 +185,127 @@
         color: #222;
         font-size: 1rem;
     }
+
+    /* قوائم «عمليات»: توحيد الزر وعناصر القائمة ومنع تأثير قواعد .main-header-row */
+    .main-header-row .record-ops-group .record-ops-toggle,
+    .record-ops-group .record-ops-toggle {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        line-height: 1.4 !important;
+        padding: 6px 14px !important;
+        min-height: 34px;
+        min-width: 112px !important;
+        border: 1px solid #3E97FF !important;
+        border-radius: 8px !important;
+        background-color: #ffffff !important;
+        color: #3E97FF !important;
+        box-shadow: none !important;
+    }
+    .record-ops-group .record-ops-toggle:hover,
+    .record-ops-group .record-ops-toggle.show,
+    .record-ops-group .record-ops-toggle:focus-visible {
+        background-color: #3E97FF !important;
+        border-color: #3E97FF !important;
+        color: #ffffff !important;
+    }
+    .record-ops-group .record-ops-toggle > i.bi {
+        font-size: 14px !important;
+        color: inherit !important;
+        margin: 0 !important;
+        width: auto;
+    }
+    .record-ops-group .record-ops-toggle > .record-ops-label,
+    .main-header-row .record-ops-group .record-ops-toggle > .record-ops-label {
+        font-size: 13px !important;
+        color: inherit !important;
+        line-height: 1.4;
+    }
+
+    .record-ops-menu {
+        min-width: 264px !important;
+        max-width: calc(100vw - 24px);
+        padding: 6px 0 !important;
+        border: 1px solid #e4e6ef !important;
+        border-radius: 10px !important;
+        background-color: #ffffff !important;
+        font-family: inherit;
+    }
+    .record-ops-menu .dropdown-item {
+        display: flex !important;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px !important;
+        font-weight: 400;
+        line-height: 1.5 !important;
+        padding: 8px 14px !important;
+        white-space: nowrap;
+        text-align: right;
+        min-height: 36px;
+    }
+    .record-ops-menu .dropdown-item:not(.text-danger) {
+        color: #071437;
+    }
+    .record-ops-menu .dropdown-item:not(.text-danger):hover {
+        background-color: #f4f7ff !important;
+        color: #3E97FF !important;
+    }
+    .record-ops-menu .dropdown-item span {
+        font-size: 13px !important;
+    }
+    .record-ops-menu .dropdown-item > i.bi {
+        width: 18px;
+        flex: 0 0 18px;
+        text-align: center;
+        font-size: 14px !important;
+        color: inherit !important;
+        margin: 0 !important;
+    }
+    .record-ops-menu .dropdown-item > .spinner-border {
+        flex: 0 0 14px;
+        margin: 0 2px !important;
+    }
+    .record-ops-menu .dropdown-item.text-danger {
+        color: #d92d4f !important;
+    }
+    .record-ops-menu .dropdown-item.text-danger:hover {
+        background-color: #fff1f4 !important;
+    }
+    .record-ops-menu > li.ops-grp-copy + li.ops-grp-view,
+    .record-ops-menu > li.ops-grp-view + li.ops-grp-admin,
+    .record-ops-menu > li.ops-grp-view + li.ops-grp-danger,
+    .record-ops-menu > li.ops-grp-admin + li.ops-grp-danger {
+        border-top: 1px solid #e4e6ef !important;
+        margin-top: 6px;
+        padding-top: 6px;
+    }
+    .record-ops-menu .ops-select-item {
+        padding: 6px 14px 4px !important;
+        font-size: 13px;
+        text-align: right;
+    }
+    .record-ops-menu .record-ops-select-label {
+        font-size: 12.5px !important;
+        font-weight: 500;
+        color: #5e6278 !important;
+        margin-bottom: 6px !important;
+    }
+    .record-ops-menu .record-ops-select-label i.bi {
+        color: #5e6278 !important;
+        font-size: 13px !important;
+        margin-left: 4px;
+    }
+    .record-ops-menu .record-ops-select {
+        width: 100%;
+        font-size: 13px !important;
+        min-height: 34px;
+        border-color: #d5d9e8;
+        border-radius: 7px;
+        background-color: #fff;
+    }
 </style>
 <!-- Modal HTML -->
 <div class="modal fade" id="attachmentsModal" tabindex="-1" aria-labelledby="attachmentsModalLabel" aria-hidden="true">
@@ -878,7 +999,7 @@
 
                                 <div class="mt-2 w-100 d-flex justify-content-center">
                                     @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                        'copyLabel' => 'نسخ بيانات الأب',
+                                        'copyLabel' => 'نسخ البيانات',
                                         'copyBtnExtraClass' => 'father-copy-btn',
                                         'copyBlocks' => [$fatherCopyBlock],
                                         'tsvBtnExtraClass' => 'father-tsv-btn',
@@ -947,7 +1068,7 @@
 
                                 <div class="mt-2 w-100 d-flex justify-content-center">
                                     @include('admin.dashboard.records_management.partials.copy_person_button', [
-                                        'copyLabel' => 'نسخ بيانات الأم',
+                                        'copyLabel' => 'نسخ البيانات',
                                         'copyBtnExtraClass' => 'mother-copy-btn',
                                         'copyBlocks' => [$motherCopyBlock],
                                         'tsvBtnExtraClass' => 'mother-tsv-btn',
@@ -2217,6 +2338,26 @@ document.addEventListener('DOMContentLoaded', function() {
         }).catch(function() {
             if (typeof Swal !== 'undefined') {
                 Swal.fire('خطأ', 'تعذّر النسخ إلى الحافظة.', 'error');
+            }
+        });
+    });
+
+    // إبقاء الإغلاق عند النقر خارج القائمة مع منع تضارب نسختي Bootstrap المحمّلتين في القالب العام
+    var OPS_DD_CONFIG = {
+        autoClose: 'outside',
+        popperConfig: {
+            modifiers: [
+                { name: 'preventOverflow', options: { boundary: 'viewport', altAxis: true, padding: 12 } },
+                { name: 'flip', options: { boundary: 'viewport' } }
+            ]
+        }
+    };
+    document.querySelectorAll('.record-ops-toggle').forEach(function(toggleBtn) {
+        toggleBtn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof bootstrap !== 'undefined' && bootstrap.Dropdown) {
+                bootstrap.Dropdown.getOrCreateInstance(toggleBtn, OPS_DD_CONFIG).toggle();
             }
         });
     });

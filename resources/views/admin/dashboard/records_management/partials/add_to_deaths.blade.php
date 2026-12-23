@@ -7,7 +7,7 @@
 @if(preg_match('/^\d{1,20}$/', $deathsIdentity))
     @canany(['عرض قسم إدارة السجل المدني', 'إضافة مواطن'])
         @if(!empty($dropdownItem))
-            <li>
+            <li class="{{ trim($liExtraClass ?? '') }}">
                 <button type="button" class="dropdown-item add-to-deaths-btn text-danger"
                         data-identity="{{ $deathsIdentity }}"
                         data-name="{{ $deathsName }}">
