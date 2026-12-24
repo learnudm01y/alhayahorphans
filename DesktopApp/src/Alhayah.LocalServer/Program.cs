@@ -83,7 +83,7 @@ builder.Services.AddSingleton<IAttachmentKeyProvider>(
     new WindowsCredentialKeyProvider(storage.AttachmentCredentialTarget));
 builder.Services.AddSingleton<LocalDbConnectionFactory>();
 builder.Services.AddDbContext<LocalDbContext>((provider, options) =>
-    provider.GetRequiredService<LocalDbConnectionFactory>().Configure(options));
+    provider.GetRequiredService<LocalDbConnectionFactory>().Configure((DbContextOptionsBuilder<LocalDbContext>)options));
 builder.Services.AddSingleton<LocalBackupService>();
 builder.Services.AddScoped<LocalMigrationService>();
 builder.Services.AddSingleton<EncryptedAttachmentStore>();

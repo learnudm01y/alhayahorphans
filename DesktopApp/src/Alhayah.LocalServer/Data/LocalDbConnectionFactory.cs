@@ -86,7 +86,7 @@ internal sealed class SqlitePragmaInterceptor(
     private readonly int _busyTimeoutMilliseconds = busyTimeoutMilliseconds;
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
-        throw new NotSupportedException("Open encrypted LocalServer connections asynchronously.");
+        ConnectionOpenedAsync(connection, eventData, CancellationToken.None).GetAwaiter().GetResult();
 
     public override async Task ConnectionOpenedAsync(
         DbConnection connection,

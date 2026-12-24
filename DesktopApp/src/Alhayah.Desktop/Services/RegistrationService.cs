@@ -1,3 +1,5 @@
+using System.IO;
+using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.Desktop.Models;
 using Alhayah.Desktop.Repositories;

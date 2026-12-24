@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "application": "Alhayah Orphan Desktop Suite",
+  "releaseGate": "zero_open_high_or_critical",
+  "controls": {
+    "wpfDirectSqliteForbidden": true,
+    "wpfDirectHttpForbidden": true,
+    "tlsCertificateValidationEnforced": true,
+    "tlsPinningSupportedForLocalServer": true,
+    "namedPipeAclRestricted": true,
+    "programDataAclLeastPrivilege": true,
+    "credentialStorageDpapiOrCredentialManagerOnly": true,
+    "piiAndSecretsRedactedFromLogsAndBackups": true,
+    "pathTraversalBlockedOnExportsAndAttachments": true,
+    "spreadsheetFormulaInjectionNeutralized": true,
+    "serverSidePermissionEnforcementRequired": true,
+    "laravelAppKeyNeverShippedToDesktop": true
+  },
+  "threatScenariosVerified": [
+    "stolen_session_token_rejected_after_expiry_or_revocation",
+    "untrusted_or_mismatched_local_server_certificate_rejected",
+    "unauthorized_named_pipe_client_blocked_by_acl_and_session",
+    "path_traversal_blocked_on_zip_and_attachment_export",
+    "direct_sqlite_or_http_access_forbidden_in_wpf_client",
+    "lost_device_credential_revocation_and_re_enrollment_supported"
+  ]
+}

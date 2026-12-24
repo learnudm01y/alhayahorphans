@@ -14,6 +14,7 @@ public partial class MainWindow : Window
         RegistrationHost.Content = new RegistrationView { DataContext = viewModel.Registration };
         SponsorshipHost.Content = new SponsorshipView { DataContext = viewModel.Sponsorship };
         AidExpenseHost.Content = new AidExpenseView { DataContext = viewModel.AidExpense };
+        VoucherHost.Content = new VoucherView { DataContext = viewModel.Voucher };
         ConflictReviewHost.Content = new ConflictReviewView { DataContext = viewModel.ConflictReview };
     }
 }

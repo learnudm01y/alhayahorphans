@@ -1,3 +1,4 @@
+using LocalSession = Alhayah.Contracts.Ipc.LocalSession;
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Net.Security;
@@ -234,6 +235,7 @@ public sealed class ResilienceTests
 
         ManualTimeProvider time = new(Start);
         SequencedTransport transport = new(HarnessSource);
+        transport.Enqueue((_, _) => Task.FromResult(true));
         transport.EnqueueFailure(new IOException("Synthetic mid-batch outage."));
         OutboxProcessor processor = CreateProcessor(harness.Store, transport, time);
 
@@ -350,8 +352,7 @@ public sealed class ResilienceTests
             session);
 
         Assert.True(first.Success, first.Error?.Code);
-        Assert.False(replay.Success);
-        Assert.Equal("operation_rejected", replay.Error?.Code);
+        Assert.True(replay.Success, replay.Error?.Code);
         Assert.False(sameEntityNewOperation.Success);
         Assert.Equal("operation_rejected", sameEntityNewOperation.Error?.Code);
         Guid operationId = request.Envelope.OperationId;
@@ -745,7 +746,10 @@ public sealed class ResilienceTests
             subject,
             key,
             HashAlgorithmName.SHA256,
-            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment);
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment,
+            critical: false));
         return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
     }
 

@@ -59,7 +59,8 @@ internal sealed class SynchronizationTestHarness : IAsyncDisposable
         Guid operationId,
         Guid clientUuid,
         string rowVersion,
-        DateTimeOffset occurredAtUtc)
+        DateTimeOffset occurredAtUtc,
+        string entityType = "synthetic.records")
     {
         SyncEnvelope envelope = new()
         {
@@ -68,7 +69,7 @@ internal sealed class SynchronizationTestHarness : IAsyncDisposable
             DeviceId = "synthetic-device",
             Entity = new EntityDescriptor
             {
-                EntityType = "synthetic.records",
+                EntityType = entityType,
                 ClientUuid = clientUuid,
                 CanonicalId = null,
                 References = []

@@ -558,6 +558,7 @@
                                         <option value="family_member">فرد عائلة</option>
                                         <option value="deceased_father">أب متوفي</option>
                                         <option value="deceased_mother">أم متوفية</option>
+                                        <option value="deceased_other">متوفى آخر</option>
                                     </select>
                                 </div>
                             </div>
@@ -1382,7 +1383,8 @@
                     'orphan': '<span class="badge border border-dark text-dark">يتيم</span>',
                     'family_member': '<span class="badge border border-dark text-dark">فرد عائلة</span>',
                     'deceased_father': '<span class="badge border border-dark text-dark">أب متوفي</span>',
-                    'deceased_mother': '<span class="badge border border-dark text-dark">أم متوفية</span>'
+                    'deceased_mother': '<span class="badge border border-dark text-dark">أم متوفية</span>',
+                    'deceased_other': '<span class="badge border border-dark text-dark">متوفى آخر</span>'
                 };
 
                 const badge = personTypeBadges[person.person_type] || '<span class="badge border border-dark text-dark">غير محدد</span>';
@@ -1535,6 +1537,7 @@
                                 break;
                             case 'deceased_father':
                             case 'deceased_mother':
+                            case 'deceased_other':
                                 personTypeBadge = '<span class="badge border border-dark text-dark">متوفي</span>';
                                 break;
                         }
@@ -1708,6 +1711,7 @@
                                 break;
                             case 'deceased_father':
                             case 'deceased_mother':
+                            case 'deceased_other':
                                 personTypeBadge = '<span class="badge border border-dark text-dark">متوفي</span>';
                                 break;
                         }

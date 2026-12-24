@@ -44,6 +44,6 @@ public sealed class RetryPolicy
             throw new InvalidOperationException("The retry jitter sample must be in the interval [0, 1).");
         }
 
-        return TimeSpan.FromMilliseconds(boundedDelay * (0.5 + sample));
+        return TimeSpan.FromTicks((long)Math.Round(boundedDelay * (0.5 + sample) * TimeSpan.TicksPerMillisecond));
     }
 }

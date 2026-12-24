@@ -1,3 +1,4 @@
+using Alhayah.LocalServer.Hubs;
 using System.Data.Common;
 using Alhayah.Contracts.Domain;
 using Alhayah.LocalServer.Data;
@@ -324,23 +325,23 @@ public sealed class OperationsTests
 
     private sealed class FailAidInsertInterceptor : DbCommandInterceptor
     {
-        public override InterceptionResult<int> CommandExecuting(
+        public override InterceptionResult<int> NonQueryExecuting(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result)
         {
             ThrowForAidInsert(command);
-            return base.CommandExecuting(command, eventData, result);
+            return base.NonQueryExecuting(command, eventData, result);
         }
 
-        public override ValueTask<InterceptionResult<int>> CommandExecutingAsync(
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
             ThrowForAidInsert(command);
-            return base.CommandExecutingAsync(command, eventData, result, cancellationToken);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
 
         private static void ThrowForAidInsert(DbCommand command)

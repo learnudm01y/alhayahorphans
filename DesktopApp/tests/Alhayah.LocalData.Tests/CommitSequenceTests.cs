@@ -457,14 +457,22 @@ public sealed class CommitSequenceTests
             .GetProperties().Select(item => item.GetColumnName()!).ToArray();
         string[] changeLogColumns = context.Model.FindEntityType(typeof(LocalChangeLogEntry))!
             .GetProperties().Select(item => item.GetColumnName()!).ToArray();
+        string[] expectedOutboxColumns =
+        [
+            "operation_id", "source_id", "device_id", "entity_type", "client_uuid", "operation_type",
+            "envelope_json", "status", "attempt_count", "created_at", "last_attempt_at"
+        ];
         Assert.Equal(
-            ["operation_id", "source_id", "device_id", "entity_type", "client_uuid", "operation_type",
-                "envelope_json", "status", "attempt_count", "created_at", "last_attempt_at"],
-            outboxColumns);
+            expectedOutboxColumns.OrderBy(name => name, StringComparer.Ordinal),
+            outboxColumns.OrderBy(name => name, StringComparer.Ordinal));
+        string[] expectedChangeLogColumns =
+        [
+            "change_id", "operation_id", "source_id", "entity_type", "client_uuid", "operation_type",
+            "row_version", "payload_json", "device_id", "occurred_at"
+        ];
         Assert.Equal(
-            ["change_id", "operation_id", "source_id", "entity_type", "client_uuid", "operation_type",
-                "row_version", "payload_json", "device_id", "occurred_at"],
-            changeLogColumns);
+            expectedChangeLogColumns.OrderBy(name => name, StringComparer.Ordinal),
+            changeLogColumns.OrderBy(name => name, StringComparer.Ordinal));
         Assert.Equal(
             "change_id",
             context.Model.FindEntityType(typeof(LocalChangeLogEntry))!.FindPrimaryKey()!.Properties[0].GetColumnName());

@@ -1,3 +1,4 @@
+using LocalSession = Alhayah.Contracts.Ipc.LocalSession;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -46,7 +47,18 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
     private SyncServiceIpcHarness(string root, IEnumerable<ISyncChannel>? channels)
     {
         _root = root;
-        _signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Directory.CreateDirectory(root);
+        string keyPath = Path.Combine(root, "test-permission-authority.ecdsa");
+        if (File.Exists(keyPath))
+        {
+            _signingKey = ECDsa.Create();
+            _signingKey.ImportECPrivateKey(File.ReadAllBytes(keyPath), out _);
+        }
+        else
+        {
+            _signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            File.WriteAllBytes(keyPath, _signingKey.ExportECPrivateKey());
+        }
         _logs = new TestLogSink();
         Store = new SyntheticSyncStore(root);
         Secrets = new InMemorySecretStore();
@@ -174,7 +186,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
         await context.SaveChangesAsync();
     }
 
-    public async Task<LocalSession> LoginAsync(string userName, string password)
+    public async Task<Alhayah.Contracts.Ipc.LocalSession> LoginAsync(string userName, string password)
     {
         SyncServiceResponse response = await Client.SendAsync(
             SyncServiceCommands.Login,

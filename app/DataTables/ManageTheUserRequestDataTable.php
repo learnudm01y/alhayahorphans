@@ -99,7 +99,7 @@ class ManageTheUserRequestDataTable extends DataTable
                     . '<i class="fa fa-magic"></i> فحص وقبول تلقائي</button>';
                 return '
                     <a href="' . $editUrl . '" class="btn btn-sm btn-primary"><i class="fa fa-edit"></i> تعديل</a>
-                    <a href="' . $showUrl . '" class="btn btn-sm btn-info"><i class="fa fa-eye"></i> عرض</a>
+                    <a href="' . $showUrl . '" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-info"><i class="fa fa-eye"></i> عرض</a>
                     ' . $dropdown . '
                     ' . $autoAccept . '
                 ';

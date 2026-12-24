@@ -626,7 +626,11 @@ public sealed class SponsorshipTests
                 new BackupClient(h.Client, NullAppLogger.Instance), new RestoreClient(h.Client, NullAppLogger.Instance)),
             new ConflictReviewViewModel(new ConflictReviewClient(h.Client, h.Authentication, NullAppLogger.Instance)),
             new RegistrationViewModel(new RegistrationService(new RegistrationRepository(h.Client), h.Authentication,
-                new AuditService(h.Client), NullAppLogger.Instance), () => null), vm);
+                new AuditService(h.Client), NullAppLogger.Instance), () => null), vm,
+            new AidExpenseViewModel(new AidExpenseService(new AidExpenseRepository(h.Client), h.Authentication,
+                new AuditService(h.Client), NullAppLogger.Instance)),
+            new VoucherViewModel(new VoucherService(new VoucherRepository(h.Client, new QrCodeService()), new QrCodeService(),
+                h.Authentication, new AuditService(h.Client), NullAppLogger.Instance), new QrCodeService()));
         Assert.Equal(commands, h.Host.Commands.Count);
         Assert.Null(vm.Edit);
         await main.NavigateToSponsorshipCommand.ExecuteAsync(null);
@@ -645,7 +649,9 @@ public sealed class SponsorshipTests
             Entity = new RepositoryEntity
             {
                 ClientUuid = Guid.NewGuid(), SourceId = "laravel:other", EntityType = EntityTypes.Sponsorship,
-                PayloadJson = "{}"
+                PayloadJson = "{}",
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
             }
         }));
         SponsorshipSubmission submission = h.Service.Prepare(h.Service.NewEdit())!;

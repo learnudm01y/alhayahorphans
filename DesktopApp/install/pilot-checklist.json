@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.0",
+  "phase": "pilot_and_pre_production_gate",
+  "approvalRequiredBeforeProduction": true,
+  "approvedBy": null,
+  "approvedAtUtc": null,
+  "gates": [
+    {
+      "id": "GATE-OFFLINE-01",
+      "category": "offline_workflows",
+      "description": "All core workflows (login, registration, search, edit, sponsorship, aid, expenses, vouchers, reports, export, print preview) verified fully offline with network disabled.",
+      "status": "pending_verification"
+    },
+    {
+      "id": "GATE-SYNC-02",
+      "category": "multi_device_sync",
+      "description": "Multi-device reconnect sync verified to Laravel and Local Server with zero data loss, zero duplication, and deterministic conflict routing.",
+      "status": "pending_verification"
+    },
+    {
+      "id": "GATE-SECURITY-03",
+      "category": "security_baseline",
+      "description": "Zero open High/Critical findings; WPF uses IPC only (no direct SQLite/HTTP); TLS pinning and least-privilege ProgramData ACLs verified.",
+      "status": "pending_verification"
+    },
+    {
+      "id": "GATE-BACKUP-04",
+      "category": "backup_restore_revocation",
+      "description": "Verified backup-all.ps1 / restore-all.ps1 drill with SHA-256 checks and lost-device credential revocation + re-enrollment runbook.",
+      "status": "pending_verification"
+    },
+    {
+      "id": "GATE-PRINT-05",
+      "category": "printing_and_exports",
+      "description": "A4 4-voucher template verified at 100% and 125% Windows DPI scaling with scannable QR anchored to stable VoucherId; Excel/CSV/PDF/ZIP verified.",
+      "status": "pending_verification"
+    },
+    {
+      "id": "GATE-PILOT-06",
+      "category": "pilot_soak",
+      "description": "Pilot deployment on 2-3 Windows devices completed with clean reconciliation report and zero unresolved critical sync incidents.",
+      "status": "pending_verification"
+    }
+  ],
+  "lostDeviceRunbook": [
+    "1. Revoke device token/session on Laravel and Local Server immediately.",
+    "2. Mark device as revoked in SyncService device registry so future sync attempts fail with 401/revoked.",
+    "3. Reconcile any unconfirmed provisional vouchers issued by the lost device in the conflict queue.",
+    "4. Provision replacement device with a fresh deviceId, certificate trust pin, and user sign-in."
+  ]
+}

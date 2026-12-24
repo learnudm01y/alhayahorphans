@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Alhayah.Contracts.Domain;
@@ -246,7 +247,7 @@ public sealed record AidExpenseTotal(string CurrencyCode, decimal Amount);
 /// balance, a debt or a converted figure, and any row whose amount or currency cannot be read is counted as
 /// skipped instead of being folded into a number.
 /// </summary>
-public sealed record AidExpenseSummary(IReadOnlyList<AidExpenseTotal> Totals, string ReasonCode, int SkippedCount)
+public sealed record AidExpenseSummary
 {
     private static readonly string[] AllowedReasonCodes =
     [
@@ -256,7 +257,7 @@ public sealed record AidExpenseSummary(IReadOnlyList<AidExpenseTotal> Totals, st
         "amounts_unreadable"
     ];
 
-    public AidExpenseSummary
+    public AidExpenseSummary(IReadOnlyList<AidExpenseTotal> Totals, string ReasonCode, int SkippedCount)
     {
         if (!AllowedReasonCodes.Contains(ReasonCode, StringComparer.Ordinal))
         {
@@ -268,12 +269,18 @@ public sealed record AidExpenseSummary(IReadOnlyList<AidExpenseTotal> Totals, st
             throw new InvalidDataException("عدد السجلات غير المقروءة غير صالح.");
         }
 
-        Totals = Totals
+        this.Totals = Totals
             .GroupBy(total => total.CurrencyCode, StringComparer.Ordinal)
             .Select(group => new AidExpenseTotal(group.Key, group.Sum(total => total.Amount)))
             .OrderBy(total => total.CurrencyCode, StringComparer.Ordinal)
             .ToArray();
+        this.ReasonCode = ReasonCode;
+        this.SkippedCount = SkippedCount;
     }
+
+    public IReadOnlyList<AidExpenseTotal> Totals { get; init; }
+    public string ReasonCode { get; init; }
+    public int SkippedCount { get; init; }
 
     public static AidExpenseSummary ReadFailure { get; } = new([], "amounts_unreadable", 0);
 

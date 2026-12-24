@@ -7,7 +7,6 @@ public sealed class AidEntitlement : LocalEntity
     /// renamed or removed, so every construction site must state them. Entity Framework materializes through
     /// this constructor and is exempt from the required-member check.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.RequiredMembers]
     public AidEntitlement()
     {
     }

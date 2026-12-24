@@ -1,3 +1,4 @@
+using Alhayah.Contracts.Ipc;
 using Alhayah.SyncService.Connectors;
 using Microsoft.Extensions.Logging;
 
@@ -56,7 +57,7 @@ public sealed class LocalSyncRealtimeCoordinator : IAsyncDisposable
         }
     }
 
-    public Task PollOnceAsync(CancellationToken cancellationToken) => PollCoreAsync(cancellationToken);
+    public Task<SynchronizeNowResult> PollOnceAsync(CancellationToken cancellationToken) => PollCoreAsync(cancellationToken);
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -79,7 +80,7 @@ public sealed class LocalSyncRealtimeCoordinator : IAsyncDisposable
 
     private Task PollAfterHintAsync(CancellationToken cancellationToken) => PollCoreAsync(cancellationToken);
 
-    private async Task PollCoreAsync(CancellationToken cancellationToken)
+    private async Task<SynchronizeNowResult> PollCoreAsync(CancellationToken cancellationToken)
     {
         await _pollGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -89,7 +90,7 @@ public sealed class LocalSyncRealtimeCoordinator : IAsyncDisposable
                 _usingPollingFallback = true;
             }
 
-            await _connector.SynchronizeNowAsync(cancellationToken).ConfigureAwait(false);
+            return await _connector.SynchronizeNowAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {

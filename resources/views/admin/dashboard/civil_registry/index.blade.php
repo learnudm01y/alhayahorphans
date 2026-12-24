@@ -684,7 +684,9 @@
         });
 
         // تنفيذ البحث
+        window._lastCivilSearchIds = [];
         function performCivilRegistrySearch() {
+            window._lastCivilSearchIds = [];
             showCivilRegistryLoading(true);
 
             const formData = new FormData($('#civilRegistrySearchForm')[0]);
@@ -779,6 +781,16 @@
                 results = results ? [results] : [];
             }
 
+            const seenSearchIds = new Set();
+            window._lastCivilSearchIds = [];
+            results.forEach(p => {
+                const cleanId = String((p && (p.CI_ID_NUM || p.id_number)) || '').replace(/[^0-9]/g, '');
+                if (cleanId && !seenSearchIds.has(cleanId)) {
+                    seenSearchIds.add(cleanId);
+                    window._lastCivilSearchIds.push(cleanId);
+                }
+            });
+
             if (results.length === 0) {
                 $('#civilRegistryResultsContent').html(`
                     <div class="alert alert-warning text-center">
@@ -789,9 +801,14 @@
                 `);
             } else {
                 let html = `
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <h6>عدد النتائج: ${results.length}</h6>
-                        <small class="text-muted">وقت البحث: ${searchDuration} ثانية</small>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                        <h6 class="mb-0">عدد النتائج: ${results.length}</h6>
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <small class="text-muted">وقت البحث: ${searchDuration} ثانية</small>
+                            ${window._lastCivilSearchIds.length ? `<button type="button" class="btn btn-sm btn-success civil-copy-all-results-btn" onclick="copyAllCivilSearchResults(this)">
+                                <i class="fas fa-copy"></i> نسخ جميع النتائج مع العنوان والهاتف
+                            </button>` : ''}
+                        </div>
                     </div>
                     <div class="table-responsive">
                         <table class="table table-striped table-hover">
@@ -945,6 +962,7 @@
 
         // عرض قائمة الأشخاص المتعددين للاختيار
         function displayMultiplePersonsSelection(persons, searchDuration) {
+            window._lastCivilSearchIds = [];
             let html = `
                 <div class="alert alert-warning">
                     <h5><i class="fas fa-exclamation-triangle"></i> تم العثور على ${persons.length} شخص مطابق!</h5>
@@ -1042,6 +1060,7 @@
 
         // عرض نتائج البحث العائلي في Modal السجل المدني
         function displayFamilyRelationsInModal(data, searchDuration) {
+            window._lastCivilSearchIds = [];
             showCivilRegistryLoading(false);
 
             const person = data.person;
@@ -1271,6 +1290,7 @@
 
         // مسح النموذج
         $('#civilClearForm').on('click', function() {
+            window._lastCivilSearchIds = [];
             $('#civilRegistrySearchForm')[0].reset();
             $('#familySearchHint').hide();
             $('#civilRegistryResults').hide();
@@ -1728,6 +1748,76 @@
                 window.showCopyResult(ok);
             } catch (e) {
                 window.showCopyResult(false, 'تعذّر جلب بيانات كل الأفراد — لم يُنسخ أي صف');
+            }
+        };
+
+        window.buildCivilSearchResultCopyLine = function(data) {
+            const p = (data && data.person) || {};
+            const c = (data && data.contact) || {};
+            const a = (data && data.address) || {};
+            const clean = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+            const phone = clean(c.phone);
+            const civilAddress = [a.city, a.street, a.house_no].map(clean).filter(Boolean).join(' - ');
+            const address = clean(a.current_address) || civilAddress;
+
+            const parts = ['الاسم: ' + clean(p.full_name), 'الهوية: ' + clean(p.id_number)];
+            if (phone && phone !== '0') parts.push('الهاتف: ' + phone);
+            if (address) parts.push('العنوان: ' + address);
+            return parts.join(' | ');
+        };
+
+        window.copyAllCivilSearchResults = async function(btn) {
+            if (window._civilCopyAllInFlight) return;
+            const ids = window._lastCivilSearchIds || [];
+            if (!ids.length) {
+                window.showCopyResult(false, 'لا توجد نتائج ظاهرة لنسخها');
+                return;
+            }
+
+            window._civilCopyAllInFlight = true;
+            const originalHtml = btn ? btn.innerHTML : '';
+            if (btn) btn.disabled = true;
+
+            try {
+                const details = new Array(ids.length);
+                let nextIndex = 0;
+                let completed = 0;
+                let failedCount = 0;
+
+                const worker = async () => {
+                    while (nextIndex < ids.length) {
+                        const idx = nextIndex++;
+                        try {
+                            details[idx] = await window.fetchCivilPersonDetailsByIdNumber(ids[idx]);
+                        } catch (e) {
+                            details[idx] = null;
+                            failedCount++;
+                        }
+                        completed++;
+                        if (btn) {
+                            btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> جاري التجهيز... ${completed}/${ids.length}`;
+                        }
+                    }
+                };
+
+                const workers = [];
+                for (let i = 0; i < Math.min(8, ids.length); i++) workers.push(worker());
+                await Promise.all(workers);
+
+                if (failedCount > 0) {
+                    window.showCopyResult(false, 'تعذّر جلب بيانات ' + failedCount + ' من الأشخاص — لم يُنسخ أي صف');
+                    return;
+                }
+
+                const text = details.map(d => window.buildCivilSearchResultCopyLine(d)).join('\n');
+                const ok = await window.copyTextToClipboard(text);
+                window.showCopyResult(ok);
+            } finally {
+                window._civilCopyAllInFlight = false;
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = originalHtml;
+                }
             }
         };
 

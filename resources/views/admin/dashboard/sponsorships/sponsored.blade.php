@@ -256,6 +256,7 @@
                 <strong>استيراد الكفالات في الخلفية</strong>
                 <div id="sponsorship_background_status" class="mt-2"></div>
                 <button type="button" id="sponsorship_import_result" class="btn btn-sm btn-light mt-3" hidden>عرض النتيجة</button>
+                <a id="sponsorship_import_report" class="btn btn-sm btn-light-primary mt-3" href="#" hidden>تنزيل تقرير CSV</a>
                 <div class="small mt-2">يمكنك مغادرة الصفحة؛ تستمر العملية على السيرفر وتظهر حالتها عند العودة.</div>
             </div>
             <!--begin::Card header-->
@@ -414,18 +415,17 @@
                             <div class="d-flex justify-content-between align-items-center">
                                 <div>
                                     <h5 class="mb-1">تعليمات رفع الملف</h5>
-                                    <span>يجب أن يحتوي ملف Excel على الأعمدة التالية بالترتيب:</span>
+                                    <span>تُقرأ الأعمدة بحسب عناوينها، ويمكن ترتيبها بأي شكل. العنوان المطلوب هو <strong>رقم هوية المكفول</strong>.</span>
                                     <small class="text-muted mt-2 d-block">
-                                        <strong>اسم الكافل*</strong> (مطلوب - سيتم إدخاله في عمود اسم الكافل)، <strong>هوية المعيل*</strong> (مطلوب)، هوية اليتيم، اسم اليتيم، اسم المعيل، رقم الملف الداخلي،
-                                        رقم الملف الخارجي، المؤسسة الراعية، تاريخ بدء الكفالة، تاريخ انتهاء الكفالة،
-                                        مدة الكفالة، المبلغ الشهري، ملاحظات، <strong>المحفظة</strong> (اسم البنك)، IBAN دولار، IBAN شيكل،
-                                        رقم الهاتف، رقم الحساب
+                                        الأعمدة المدعومة: ID، اسم المكفول، رقم هوية المكفول، نوع الشخص، اسم المعيل، هوية المعيل،
+                                        الهاتف، جوال بديل، المحافظة، المدينة، العنوان، اسم الكافل أو المؤسسة،
+                                        هوية صاحب المحفظة أو هوية المحفظة، صاحب المحفظة، المحفظة، جوال المحفظة.
                                     </small>
                                     <div class="alert alert-warning mt-3 mb-0 py-2">
                                         <small>
                                             <strong> مهم:</strong>
-                                            <strong>"هوية المعيل"</strong> = رقم هوية ولي الأمر (للتحقق من وجوده) |
-                                            <strong>"المحفظة"</strong> = اسم البنك
+                                            <strong>"نوع الشخص"</strong> يقبل: معيل، فرد أسرة، أب متوفي، أم متوفية، متوفى آخر |
+                                            <strong>"المحفظة"</strong> = اسم البنك كما هو مسجل في النظام
                                         </small>
                                     </div>
                                 </div>
@@ -494,6 +494,19 @@
                     <!--end::رفع الملف-->
 
                     <fieldset class="mb-7">
+                        <legend class="fs-6 fw-semibold">تحديث البيانات من Excel</legend>
+                        <label class="form-check form-check-inline form-check-solid me-5">
+                            <input class="form-check-input" type="radio" name="update_from_excel" value="0" checked>
+                            <span class="form-check-label">غير مفعّل: بيانات الموقع أولاً</span>
+                        </label>
+                        <label class="form-check form-check-inline form-check-solid">
+                            <input class="form-check-input" type="radio" name="update_from_excel" value="1">
+                            <span class="form-check-label">مفعّل: تحديث البيانات من Excel</span>
+                        </label>
+                        <div class="form-text">في وضع بيانات الموقع أولاً تُستخدم بيانات الشخص ومعيل ملف الأسرة الحي والاتصال والعنوان من الموقع، ويُستخدم Excel للقيم غير الموجودة فقط. لا يُستبدل هاتف موجود أو حساب بنكي نشط.</div>
+                    </fieldset>
+
+                    <fieldset class="mb-7">
                         <legend class="fs-6 fw-semibold">تعديل اسم المكفول من ملف Excel</legend>
                         <label class="form-check form-check-inline form-check-solid me-5">
                             <input class="form-check-input" type="radio" name="update_sponsored_name" value="0" checked>
@@ -529,6 +542,16 @@
                             <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
                                 <table class="table table-bordered">
                                     <thead><tr><th>الهوية</th><th>الاسم الحالي في الأفراد</th><th>اسم الملف</th><th>الإجراء</th></tr></thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div id="import_data_resolution" class="mt-5" hidden>
+                            <h4>الفروقات التي سيحدثها الاستيراد</h4>
+                            <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                                <table class="table table-bordered align-middle">
+                                    <thead><tr><th>صف Excel</th><th>الهوية</th><th>الحقل</th><th>القيمة الحالية</th><th>القيمة الجديدة</th><th>المصدر</th></tr></thead>
                                     <tbody></tbody>
                                 </table>
                             </div>
@@ -787,6 +810,7 @@
                                     <option value="family_member">فرد عائلة</option>
                                     <option value="deceased_father">أب متوفي</option>
                                     <option value="deceased_mother">أم متوفية</option>
+                                    <option value="deceased_other">متوفى آخر</option>
                                 </select>
                             </div>
                         </div>
@@ -3071,6 +3095,8 @@
                         if (status.stage === 'completed') {
                             sponsorshipImportResult = status.result;
                             $('#sponsorship_import_result').prop('hidden', false);
+                            const reportUrl = '{{ route("admin.sponsorships.import-report") }}?import_id=' + encodeURIComponent(status.import_id);
+                            $('#sponsorship_import_report').attr('href', reportUrl).prop('hidden', false);
                             if (!sponsorshipImportNotified) {
                                 sponsorshipImportNotified = true;
                                 if ($.fn.DataTable.isDataTable('#sponsorships-table')) {
@@ -3121,7 +3147,7 @@
             $('#importExcelForm').on('change', 'input, select', function() {
                 if (!sponsorshipImportPending) {
                     $('#import_submit_btn').hide();
-                    $('#import_name_changes').prop('hidden', true);
+                    $('#import_name_changes, #import_data_resolution').prop('hidden', true);
                 }
             });
 
@@ -3133,8 +3159,8 @@
                 sponsorshipImportId = null;
                 sponsorshipImportNotified = false;
                 sponsorshipImportResult = null;
-                $('#sponsorship_import_result').prop('hidden', true);
-                $('#import_name_changes').prop('hidden', true);
+                $('#sponsorship_import_result, #sponsorship_import_report').prop('hidden', true);
+                $('#import_name_changes, #import_data_resolution').prop('hidden', true);
 
                 // التحقق من الحقول المطلوبة
                 if (!$('#import_sponsor_id').val() || !$('#import_sponsorship_type_id').val() ||
@@ -3217,6 +3243,26 @@
                         });
                         $('#import_name_changes').prop('hidden', nameChanges.length === 0);
 
+                        const resolutions = response.validation?.data_resolution || [];
+                        const diffBody = $('#import_data_resolution tbody').empty();
+                        let diffCount = 0;
+                        resolutions.forEach(item => {
+                            (item.changes || []).forEach(change => {
+                                diffCount++;
+                                const tr = $('<tr>');
+                                [
+                                    item.row,
+                                    item.identity_number,
+                                    change.label || change.field,
+                                    change.old || '-',
+                                    change.new || '-',
+                                    change.source === 'site' ? 'الموقع' : 'Excel',
+                                ].forEach(val => tr.append($('<td>').text(val)));
+                                diffBody.append(tr);
+                            });
+                        });
+                        $('#import_data_resolution').prop('hidden', diffCount === 0);
+
                         // إكمال التقدم إلى 100%
                         updateProgress(100, 'اكتمل الفحص ✓');
                         $('#check_file_btn').prop('disabled', false);
@@ -3289,7 +3335,10 @@
                     'ام متوفيه': 'أم متوفية',
                     'الام المتوفيه': 'أم متوفية',
                     'أم متوفية': 'أم متوفية',
-                    'ام متوفية': 'أم متوفية'
+                    'ام متوفية': 'أم متوفية',
+                    'متوفى آخر': 'متوفى آخر',
+                    'متوفي اخر': 'متوفى آخر',
+                    'deceased_other': 'متوفى آخر'
                 };
                 return types[type] || type;
             }
@@ -3299,7 +3348,7 @@
                     return 'badge-primary';
                 } else if (type.includes('فرد')) {
                     return 'badge-info';
-                } else if (type.includes('متوفي') || type.includes('متوفيه') || type.includes('متوفية')) {
+                } else if (type.includes('متوفي') || type.includes('متوفى') || type.includes('متوفيه') || type.includes('متوفية') || type === 'deceased_other') {
                     return 'badge-secondary';
                 }
                 return 'badge-light';
@@ -3310,7 +3359,8 @@
                     'data': 'بيانات المعيلين',
                     're_people': 'أفراد الأسرة',
                     'dead_people (father)': 'المتوفين (أب)',
-                    'dead_people (mother)': 'المتوفين (أم)'
+                    'dead_people (mother)': 'المتوفين (أم)',
+                    'additional_deceased': 'المتوفين الإضافيين'
                 };
                 return tables[tableName] || tableName;
             }
@@ -4782,7 +4832,7 @@
                 $('#validation_results_container').hide();
                 $('#check_file_btn').prop('disabled', sponsorshipImportPending).show();
                 $('#import_submit_btn').prop('disabled', sponsorshipImportPending).hide();
-                $('#import_name_changes').prop('hidden', true);
+                $('#import_name_changes, #import_data_resolution').prop('hidden', true);
                 $('#import_sponsor_id, #import_sponsorship_type_id, #import_sponsorship_status_id').val('').trigger('change');
 
                 // تنظيف modal backdrop للتأكد

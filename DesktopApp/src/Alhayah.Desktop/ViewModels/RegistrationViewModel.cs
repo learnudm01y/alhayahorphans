@@ -497,7 +497,7 @@ public sealed class RegistrationViewModel : ViewModelBase
         IsBusy = true;
         try
         {
-            RecordState? state = await _registration.ReadStateAsync(selection.Value.EntityType, selection.Value.ClientUuid);
+            RecordState? state = await _registration.ReadStateAsync(selection.Value.entityType, selection.Value.clientUuid);
             if (state is null)
             {
                 SyncText = "تعذّر قراءة حالة السجل من خدمة الجهاز";
@@ -506,7 +506,7 @@ public sealed class RegistrationViewModel : ViewModelBase
             }
 
             ApplyState(true, state, StateReadMessage(state));
-            LoadAttachments(selection.Value.ClientUuid, selection.Value.EntityType);
+            LoadAttachments(selection.Value.clientUuid, selection.Value.entityType);
         }
         catch (UnauthorizedAccessException)
         {

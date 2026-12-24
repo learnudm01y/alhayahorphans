@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Alhayah.Contracts.Domain;
@@ -46,7 +47,7 @@ public sealed class RegistrationTests
 
         Assert.True(viewModel.Family.IsExisting);
         Assert.Contains("قاعدة الجهاز", viewModel.StatusMessage, StringComparison.Ordinal);
-        Assert.DoesNotContain("لم تؤكد", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.StatusMessage.Contains("لم تؤكد", StringComparison.Ordinal));
         StoredRow row = store.Require(EntityTypes.Family, viewModel.Family.ClientUuid);
         Assert.Equal("F-1001", row.Payload["file_id_number"]!.GetValue<string>());
         string[] commands = [.. harness.Host.Commands];
@@ -54,7 +55,7 @@ public sealed class RegistrationTests
         int saveIndex = Array.IndexOf(commands, RepositoryCommands.Save);
         int stateIndex = Array.IndexOf(commands, RepositoryCommands.EntityState);
         Assert.True(readIndex >= 0 && saveIndex > readIndex && stateIndex > saveIndex);
-        Assert.DoesNotContain(SyncServiceCommands.SynchronizeNow, commands, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyncServiceCommands.SynchronizeNow, commands, StringComparer.Ordinal);
     }
 
     [StaFact]
@@ -94,8 +95,8 @@ public sealed class RegistrationTests
         FamilyRecord match = Assert.Single(viewModel.FamilyResults);
         Assert.Equal("F-1003", match.FileIdNumber);
         Assert.Contains("محفوظ محليًا", viewModel.StatusMessage, StringComparison.Ordinal);
-        Assert.Contains(RepositoryCommands.Search, harness.Host.Commands, StringComparison.Ordinal);
-        Assert.DoesNotContain(SyncServiceCommands.SynchronizeNow, harness.Host.Commands, StringComparison.Ordinal);
+        Assert.Contains(RepositoryCommands.Search, harness.Host.Commands, StringComparer.Ordinal);
+        Assert.DoesNotContain(SyncServiceCommands.SynchronizeNow, harness.Host.Commands, StringComparer.Ordinal);
     }
 
     [StaFact]
@@ -124,7 +125,7 @@ public sealed class RegistrationTests
         Assert.Equal("F-1004", record.FileIdNumber);
         Assert.Equal(AddressMarker, record.CurrentAddress);
         Assert.Contains("أُعيد فتح", reopened.StatusMessage, StringComparison.Ordinal);
-        Assert.DoesNotContain(RepositoryCommands.Save, second.Host.Commands, StringComparison.Ordinal);
+        Assert.DoesNotContain(RepositoryCommands.Save, second.Host.Commands, StringComparer.Ordinal);
     }
 
     [StaFact]
@@ -345,7 +346,7 @@ public sealed class RegistrationTests
         await viewModel.RetryAttachmentsCommand.ExecuteAsync(null);
 
         Assert.Contains("مُرسلة 1", viewModel.AttachmentText, StringComparison.Ordinal);
-        Assert.DoesNotContain("بانتظار معرّف الخادم", viewModel.AttachmentText, StringComparison.Ordinal);
+        Assert.False(viewModel.AttachmentText.Contains("بانتظار معرّف الخادم", StringComparison.Ordinal));
         Assert.Equal("5678", store.Require(EntityTypes.Attachment, viewModel.Attachments.Single().ClientUuid)
             .References.Single().TargetCanonicalId);
         Assert.Single(store.RowsOf(EntityTypes.Attachment));
@@ -366,8 +367,8 @@ public sealed class RegistrationTests
 
         await viewModel.OpenAttachmentCommand.ExecuteAsync(null);
 
-        Assert.Contains(RepositoryCommands.OpenAttachment, harness.Host.Commands, StringComparison.Ordinal);
-        Assert.Contains(RepositoryCommands.ReleaseAttachment, harness.Host.Commands, StringComparison.Ordinal);
+        Assert.Contains(RepositoryCommands.OpenAttachment, harness.Host.Commands, StringComparer.Ordinal);
+        Assert.Contains(RepositoryCommands.ReleaseAttachment, harness.Host.Commands, StringComparer.Ordinal);
         Assert.Contains("تم فتح نسخة محلية مؤقتة", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.NotNull(harness.LastReleasedPath);
         Assert.False(File.Exists(harness.LastReleasedPath));
@@ -431,9 +432,9 @@ public sealed class RegistrationTests
         }));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => harness.Service.SearchFamiliesAsync("F", 10));
 
-        Assert.DoesNotContain(RepositoryCommands.Save, harness.Host.Commands, StringComparison.Ordinal);
-        Assert.DoesNotContain(RepositoryCommands.Search, harness.Host.Commands, StringComparison.Ordinal);
-        Assert.DoesNotContain(RepositoryCommands.StageAttachment, harness.Host.Commands, StringComparison.Ordinal);
+        Assert.DoesNotContain(RepositoryCommands.Save, harness.Host.Commands, StringComparer.Ordinal);
+        Assert.DoesNotContain(RepositoryCommands.Search, harness.Host.Commands, StringComparer.Ordinal);
+        Assert.DoesNotContain(RepositoryCommands.StageAttachment, harness.Host.Commands, StringComparer.Ordinal);
         Assert.Empty(store.Rows);
     }
 
@@ -498,30 +499,30 @@ public sealed class RegistrationTests
                 CurrentAddress = AddressMarker
             });
 
-            string serializedAudits = string.Join(Environment.NewLine, harness.AuditRequests.Select(JsonSerializer.Serialize));
+            string serializedAudits = string.Join(Environment.NewLine, harness.AuditRequests.Select(a => JsonSerializer.Serialize(a)));
             Assert.NotEmpty(harness.AuditRequests);
-            Assert.DoesNotContain(NameMarker, serializedAudits, StringComparison.Ordinal);
-            Assert.DoesNotContain(PhoneMarker, serializedAudits, StringComparison.Ordinal);
-            Assert.DoesNotContain(AddressMarker, serializedAudits, StringComparison.Ordinal);
-            Assert.DoesNotContain(DocumentMarker, serializedAudits, StringComparison.Ordinal);
+            Assert.False(serializedAudits.Contains(NameMarker, StringComparison.Ordinal));
+            Assert.False(serializedAudits.Contains(PhoneMarker, StringComparison.Ordinal));
+            Assert.False(serializedAudits.Contains(AddressMarker, StringComparison.Ordinal));
+            Assert.False(serializedAudits.Contains(DocumentMarker, StringComparison.Ordinal));
             Assert.All(harness.AuditRequests, audit => Assert.Equal(64, audit.PayloadSha256.Length));
 
             string summaries = string.Join(Environment.NewLine, recorder.Payloads);
             Assert.Contains(EntityTypes.Family, summaries, StringComparison.Ordinal);
-            Assert.DoesNotContain(NameMarker, summaries, StringComparison.Ordinal);
-            Assert.DoesNotContain(PhoneMarker, summaries, StringComparison.Ordinal);
-            Assert.DoesNotContain(AddressMarker, summaries, StringComparison.Ordinal);
-            Assert.DoesNotContain(DocumentMarker, summaries, StringComparison.Ordinal);
+            Assert.False(summaries.Contains(NameMarker, StringComparison.Ordinal));
+            Assert.False(summaries.Contains(PhoneMarker, StringComparison.Ordinal));
+            Assert.False(summaries.Contains(AddressMarker, StringComparison.Ordinal));
+            Assert.False(summaries.Contains(DocumentMarker, StringComparison.Ordinal));
         }
 
         string[] logLines = await File.ReadAllLinesAsync(logPath);
         Assert.NotEmpty(logLines);
         Assert.All(logLines, line => JsonObjectAssert.HasOnlyProperties(line, "timestampUtc", "eventName"));
         string logText = string.Join(Environment.NewLine, logLines);
-        Assert.DoesNotContain(NameMarker, logText, StringComparison.Ordinal);
-        Assert.DoesNotContain(PhoneMarker, logText, StringComparison.Ordinal);
-        Assert.DoesNotContain(AddressMarker, logText, StringComparison.Ordinal);
-        Assert.DoesNotContain(DocumentMarker, logText, StringComparison.Ordinal);
+        Assert.False(logText.Contains(NameMarker, StringComparison.Ordinal));
+        Assert.False(logText.Contains(PhoneMarker, StringComparison.Ordinal));
+        Assert.False(logText.Contains(AddressMarker, StringComparison.Ordinal));
+        Assert.False(logText.Contains(DocumentMarker, StringComparison.Ordinal));
     }
 
     [StaFact]
@@ -560,7 +561,7 @@ public sealed class RegistrationTests
         await viewModel.AddAttachmentCommand.ExecuteAsync(null);
 
         Assert.Equal("الملف المختار لم يعد موجودًا على الجهاز.", viewModel.StatusMessage);
-        Assert.DoesNotContain(RepositoryCommands.StageAttachment, harness.Host.Commands, StringComparison.Ordinal);
+        Assert.DoesNotContain(RepositoryCommands.StageAttachment, harness.Host.Commands, StringComparer.Ordinal);
     }
 
     [StaFact]
@@ -585,14 +586,18 @@ public sealed class RegistrationTests
             new ConflictReviewViewModel(new ConflictReviewClient(harness.Client, harness.Authentication, NullAppLogger.Instance)),
             registration,
             new SponsorshipViewModel(new SponsorshipService(new SponsorshipRepository(harness.Client), harness.Authentication,
-                new AuditService(harness.Client), NullAppLogger.Instance)));
+                new AuditService(harness.Client), NullAppLogger.Instance)),
+            new AidExpenseViewModel(new AidExpenseService(new AidExpenseRepository(harness.Client), harness.Authentication,
+                new AuditService(harness.Client), NullAppLogger.Instance)),
+            new VoucherViewModel(new VoucherService(new VoucherRepository(harness.Client, new QrCodeService()), new QrCodeService(),
+                harness.Authentication, new AuditService(harness.Client), NullAppLogger.Instance), new QrCodeService()));
 
         await main.NavigateToRegistrationCommand.ExecuteAsync(null);
 
         Assert.Equal(AppSection.Registration, main.SelectedSection);
         Assert.True(main.IsRegistrationSelected);
         Assert.Same(registration, main.Registration);
-        Assert.Contains(RepositoryCommands.Search, harness.Host.Commands, StringComparison.Ordinal);
+        Assert.Contains(RepositoryCommands.Search, harness.Host.Commands, StringComparer.Ordinal);
         Assert.Single(registration.FamilyResults);
     }
 

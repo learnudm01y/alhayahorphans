@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using System.Text.Json;
 
@@ -32,7 +33,14 @@ public enum AppLogEvent
     AidExpenseSaved,
     AidExpenseRejected,
     AidExpenseStateUnavailable,
-    AidExpenseAuditUnavailable
+    AidExpenseAuditUnavailable,
+    VoucherRead,
+    VoucherIssued,
+    VoucherDelivered,
+    VoucherRedeemed,
+    VoucherRejected,
+    VoucherStateUnavailable,
+    VoucherAuditUnavailable
 }
 
 public interface IAppLogger

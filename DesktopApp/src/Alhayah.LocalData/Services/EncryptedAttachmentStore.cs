@@ -78,18 +78,21 @@ public sealed class EncryptedAttachmentStore
 
             try
             {
-                await using FileStream output = new(
+                await using (FileStream output = new(
                     writePath,
                     FileMode.Create,
                     FileAccess.Write,
                     FileShare.None,
                     4096,
-                    useAsync: true);
-                await output.WriteAsync(new[] { FormatVersion }, cancellationToken).ConfigureAwait(false);
-                await output.WriteAsync(nonce, cancellationToken).ConfigureAwait(false);
-                await output.WriteAsync(tag, cancellationToken).ConfigureAwait(false);
-                await output.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
-                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    useAsync: true))
+                {
+                    await output.WriteAsync(new[] { FormatVersion }, cancellationToken).ConfigureAwait(false);
+                    await output.WriteAsync(nonce, cancellationToken).ConfigureAwait(false);
+                    await output.WriteAsync(tag, cancellationToken).ConfigureAwait(false);
+                    await output.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
+                    await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 File.Move(writePath, storagePath, overwrite: true);
             }
             catch

@@ -89,9 +89,13 @@ public sealed class LocalHttpClientFactory(
                     "The Local Server client certificate has no private key.");
             }
 
-            LocalSslHttpHandler handler = new(clientCertificate)
+            SocketsHttpHandler handler = new()
             {
-                AllowAutoRedirect = false
+                AllowAutoRedirect = false,
+                SslOptions = new SslClientAuthenticationOptions
+                {
+                    ClientCertificates = new X509CertificateCollection()
+                }
             };
             handler.SslOptions.ClientCertificates.Add(clientCertificate);
             handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
@@ -163,24 +167,6 @@ public sealed class WindowsLocalClientCertificateProvider : ILocalClientCertific
         finally
         {
             certificate.Dispose();
-        }
-    }
-}
-
-internal sealed class LocalSslHttpHandler(X509Certificate2 clientCertificate) : SocketsHttpHandler
-{
-    protected override void Dispose(bool disposing)
-    {
-        try
-        {
-            base.Dispose(disposing);
-        }
-        finally
-        {
-            if (disposing)
-            {
-                clientCertificate.Dispose();
-            }
         }
     }
 }

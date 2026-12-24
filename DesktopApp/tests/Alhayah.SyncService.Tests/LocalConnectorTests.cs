@@ -541,7 +541,7 @@ public sealed class LocalConnectorTests
         Assert.Equal(
             $"local:{redemptionId:D}",
             root.GetProperty("envelope").GetProperty("entity").GetProperty("canonicalId").GetString());
-        Assert.Equal(7, root.GetProperty("envelope").GetProperty("baseVersion").GetUInt64());
+        Assert.Equal(7UL, root.GetProperty("envelope").GetProperty("baseVersion").GetUInt64());
     }
 
     [Theory]
@@ -1129,8 +1129,9 @@ public sealed class LocalConnectorTests
             using SocketsHttpHandler handler = Assert.IsAssignableFrom<SocketsHttpHandler>(
                 await factory.CreateHandlerAsync(CancellationToken.None));
 
-            Assert.Contains(handler.SslOptions.ClientCertificates, certificate =>
-                string.Equals(certificate.Thumbprint, certificates.Certificate.Thumbprint, StringComparison.OrdinalIgnoreCase));
+            Assert.True(handler.SslOptions.ClientCertificates is not null && handler.SslOptions.ClientCertificates
+                .Cast<X509Certificate2>()
+                .Any(certificate => string.Equals(certificate.Thumbprint, certificates.Certificate.Thumbprint, StringComparison.OrdinalIgnoreCase)));
             Assert.NotNull(handler.SslOptions.RemoteCertificateValidationCallback);
             Assert.True(handler.SslOptions.RemoteCertificateValidationCallback(
                 null,

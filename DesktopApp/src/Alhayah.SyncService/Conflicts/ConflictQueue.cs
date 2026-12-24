@@ -119,16 +119,16 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
             .ToArrayAsync(cancellationToken);
         foreach (SyncConflict conflict in existing)
         {
-            if (!TryReadSnapshot(conflict, out ConflictSnapshot? snapshot))
+            if (!TryReadSnapshot(conflict, out ConflictSnapshot? existingSnapshot) || existingSnapshot is null)
             {
                 continue;
             }
 
-            if (string.Equals(snapshot.RemoteRowVersion, request.RemoteRowVersion, StringComparison.Ordinal) &&
-                string.Equals(snapshot.RemotePayloadJson, request.RemotePayloadJson, StringComparison.Ordinal) &&
-                string.Equals(snapshot.RemoteCanonicalId, request.RemoteCanonicalId, StringComparison.Ordinal) &&
-                snapshot.RemoteDeletedAtUtc == request.RemoteDeletedAtUtc &&
-                string.Equals(snapshot.RemoteDeletedByDeviceId, request.RemoteDeletedByDeviceId, StringComparison.Ordinal))
+            if (string.Equals(existingSnapshot.RemoteRowVersion, request.RemoteRowVersion, StringComparison.Ordinal) &&
+                string.Equals(existingSnapshot.RemotePayloadJson, request.RemotePayloadJson, StringComparison.Ordinal) &&
+                string.Equals(existingSnapshot.RemoteCanonicalId, request.RemoteCanonicalId, StringComparison.Ordinal) &&
+                existingSnapshot.RemoteDeletedAtUtc == request.RemoteDeletedAtUtc &&
+                string.Equals(existingSnapshot.RemoteDeletedByDeviceId, request.RemoteDeletedByDeviceId, StringComparison.Ordinal))
             {
                 await HoldPendingOperationsAsync(context, sourceId, request, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
@@ -214,12 +214,13 @@ public sealed class ConflictQueue(TimeProvider timeProvider)
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        SyncConflict[] conflicts = await context.SyncConflicts
+        SyncConflict[] conflicts = (await context.SyncConflicts
             .AsNoTracking()
             .Where(item => item.SourceId == sourceId)
+            .ToArrayAsync(cancellationToken))
             .OrderByDescending(item => item.CreatedAtUtc)
             .Take(200)
-            .ToArrayAsync(cancellationToken);
+            .ToArray();
         Guid[] clientIds = conflicts.Select(item => item.ClientUuid).Distinct().ToArray();
         Dictionary<Guid, string?> rowVersions = await context.CachedEntities
             .IgnoreQueryFilters()

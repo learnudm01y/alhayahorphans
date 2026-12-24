@@ -1,3 +1,4 @@
+using LocalSession = Alhayah.Contracts.Ipc.LocalSession;
 using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
@@ -274,7 +275,11 @@ public sealed class AirplaneModeTests
         SyntheticSyncChannel localServer = new(LocalSource) { CheckErrorCode = "connection_refused" };
         await using SyncServiceIpcHarness harness = await SyncServiceIpcHarness.CreateAsync(
             channels: [laravel, localServer]);
-        await harness.SeedUserAsync("synthetic-two-source-user", Marker, TestPermissions.All);
+        await harness.SeedUserWithGrantsAsync(
+            "synthetic-two-source-user",
+            Marker,
+            [new LocalSourcePermissionGrant { SourceId = LocalSource, Permissions = [LocalPermissions.ManageSettings] }],
+            TestPermissions.All);
         LocalSession session = await harness.LoginAsync("synthetic-two-source-user", Marker);
 
         SyncServiceResponse localCheck = await harness.Client.SendAsync(

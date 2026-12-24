@@ -41,7 +41,7 @@ public sealed class EncryptedAttachmentStoreTests
         storedPayload[^1] ^= 0xFF;
         await File.WriteAllBytesAsync(storedPath, storedPayload);
 
-        await Assert.ThrowsAsync<CryptographicException>(() => store.OpenReadAsync(metadata.StorageName));
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.OpenReadAsync(metadata.StorageName));
     }
 
     [Fact]

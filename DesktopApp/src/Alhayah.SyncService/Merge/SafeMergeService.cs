@@ -134,15 +134,16 @@ public sealed class SafeMergeService
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(cached);
-        List<OutboxOperation> localOperations = await context.OutboxOperations
+        List<OutboxOperation> localOperations = (await context.OutboxOperations
             .Where(operation => operation.SourceId == sourceId &&
                 operation.EntityType == change.EntityType &&
                 operation.ClientUuid == change.ClientUuid &&
                 (operation.Status == "Pending" || operation.Status == "Held") &&
                 operation.OperationType != "ConflictResolution")
+            .ToListAsync(cancellationToken).ConfigureAwait(false))
             .OrderBy(operation => operation.CreatedAtUtc)
             .ThenBy(operation => operation.OperationId)
-            .ToListAsync(cancellationToken).ConfigureAwait(false);
+            .ToList();
         List<SyncEnvelope> envelopes = localOperations.Select(operation =>
             JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson)
             ?? throw new JsonException("A local outbox envelope is empty.")).ToList();

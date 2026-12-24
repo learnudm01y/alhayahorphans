@@ -31,7 +31,7 @@ public sealed class ClientIdentityMapStore
         int changed = await RewritePendingReferencesAsync(
             context,
             identities,
-            excludedOperationIds: [],
+            excludedOperationIds: new HashSet<Guid>(),
             cancellationToken).ConfigureAwait(false);
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -130,22 +130,35 @@ public sealed class ClientIdentityMapStore
             .ToDictionaryAsync(entity => entity.ClientUuid, cancellationToken)
             .ConfigureAwait(false);
 
-        foreach (LaravelPushOperationResult result in applied)
-        {
-            identities = identities.Resolve(result.ClientUuid!.Value, result.CanonicalId!);
-        }
-
         DateTimeOffset resolvedAt = _timeProvider.GetUtcNow();
         foreach (LaravelPushOperationResult result in applied)
         {
             Guid clientUuid = result.ClientUuid!.Value;
-            ClientIdentityMappingEntity mapping = mappings[clientUuid];
-            mapping.CanonicalId = result.CanonicalId;
-            mapping.ResolvedAtUtc ??= resolvedAt;
             if (!cachedEntities.TryGetValue(clientUuid, out CachedEntity? cached))
             {
                 throw new InvalidOperationException("An applied result does not match a cached entity.");
             }
+
+            if (!mappings.TryGetValue(clientUuid, out ClientIdentityMappingEntity? mapping))
+            {
+                mapping = new ClientIdentityMappingEntity
+                {
+                    ClientUuid = clientUuid,
+                    EntityType = cached.EntityType,
+                    CanonicalId = result.CanonicalId,
+                    ResolvedAtUtc = resolvedAt
+                };
+                context.ClientIdentityMap.Add(mapping);
+                mappings[clientUuid] = mapping;
+                identities = identities.AddPending(cached.EntityType, clientUuid);
+            }
+            else
+            {
+                mapping.CanonicalId = result.CanonicalId;
+                mapping.ResolvedAtUtc ??= resolvedAt;
+            }
+
+            identities = identities.Resolve(clientUuid, result.CanonicalId!);
 
             cached.CanonicalId = result.CanonicalId;
             cached.RowVersion = result.RowVersion;
@@ -193,12 +206,14 @@ public sealed class ClientIdentityMapStore
         IReadOnlySet<Guid> excludedOperationIds,
         CancellationToken cancellationToken)
     {
-        List<OutboxOperation> operations = await context.OutboxOperations
-            .Where(operation => operation.Status == "Pending" &&
-                (operation.SourceId.StartsWith("laravel:", StringComparison.Ordinal) ||
-                    operation.SourceId.StartsWith("local:", StringComparison.Ordinal)))
+        List<OutboxOperation> operations = (await context.OutboxOperations
+            .Where(operation => operation.Status == "Pending")
             .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false))
+            .Where(operation =>
+                operation.SourceId.StartsWith("laravel:", StringComparison.Ordinal) ||
+                operation.SourceId.StartsWith("local:", StringComparison.Ordinal))
+            .ToList();
         int changed = 0;
         foreach (OutboxOperation operation in operations)
         {
@@ -253,14 +268,24 @@ public sealed class ClientIdentityMapStore
     /// </summary>
     private static SyncEnvelope? ReadPendingEnvelope(OutboxOperation operation)
     {
+        SyncEnvelope? envelope;
         try
         {
-            return JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson);
+            envelope = JsonSerializer.Deserialize<SyncEnvelope>(operation.EnvelopeJson);
         }
         catch (JsonException)
         {
             return null;
         }
+
+        if (envelope is null ||
+            envelope.OperationId != operation.OperationId ||
+            !string.Equals(envelope.SourceId.Value, operation.SourceId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return envelope;
     }
 
     private static void ValidateAppliedResult(LaravelPushOperationResult result)

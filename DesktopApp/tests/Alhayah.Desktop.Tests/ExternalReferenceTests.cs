@@ -95,6 +95,35 @@ public sealed class ExternalReferenceTests
         Assert.Null(stored);
     }
 
+    [Fact]
+    public async Task VoucherWithUnresolvedBeneficiaryReference_RemainsPendingUntilCanonicalIdArrives()
+    {
+        await using VoucherHarness h = await VoucherHarness.CreateAsync();
+        Guid beneficiaryUuid = h.SeedBeneficiary(canonicalId: null, fullName: "مستفيد قسيمة اصطناعي");
+        VoucherBeneficiaryLookup lookup = (await h.Service.BeneficiaryLookupsAsync()).Single(item => item.ClientUuid == beneficiaryUuid);
+
+        VoucherIssueDraft draft = h.Service.NewDraft();
+        draft.SupplierId = Guid.NewGuid();
+        draft.AmountText = "180.00";
+        draft.CurrencyCode = "ILS";
+        draft.SetBeneficiary(lookup);
+
+        VoucherOperationResult issued = await h.Service.IssueAsync(h.Service.PrepareIssue(draft));
+
+        Assert.True(issued.Committed);
+        Assert.Equal(IdentityStateCodes.PendingReference, issued.State!.IdentityState);
+        Assert.Equal(SyncStateCodes.Held, issued.State.SyncState);
+
+        string canonicalId = EntityTypes.LocalCanonicalId(beneficiaryUuid);
+        h.GrantCanonicalId(issued.Voucher!.VoucherId, "beneficiaryId", canonicalId);
+
+        EntityStateResponse afterGrant = await h.Service.ReadStateAsync(VoucherEntityTypes.Voucher, issued.Voucher.VoucherId);
+        Assert.Equal(IdentityStateCodes.Ready, afterGrant.IdentityState);
+        EntityStateReference reference = Assert.Single(afterGrant.References);
+        Assert.Equal(canonicalId, reference.TargetCanonicalId);
+        Assert.Equal(IdentityStateCodes.Ready, reference.State);
+    }
+
     private static AidExpenseEdit NewAidEdit(AidExpenseHarness h)
     {
         AidExpenseEdit edit = h.Service.NewEdit(AidExpenseKind.Aid);

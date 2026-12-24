@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Windows.Input;
+using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
 using Alhayah.Desktop.Services;
 
@@ -86,7 +87,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
     public bool CanDecide => CanResolveConflicts && !IsBusy && SelectedConflict is not null &&
         SelectedConflict.Status == "PendingReview";
 
-    public bool HasSelectedFields => ComparisonFields.Any(field => field.IsSelected);
+    public bool HasSelectedFields => ComparisonFields.Any(item => item.IsSelected);
 
     public int ConflictCount => Conflicts.Count;
 
@@ -109,9 +110,9 @@ public sealed class ConflictReviewViewModel : ViewModelBase
             ComparisonFields.Clear();
             if (value is not null)
             {
-                foreach (ConflictFieldReviewData field in value.Fields)
+                foreach (ConflictFieldReviewData fieldData in value.Fields)
                 {
-                    ConflictFieldViewModel model = new() { Field = field };
+                    ConflictFieldViewModel model = new() { Field = fieldData };
                     model.PropertyChanged += (_, args) =>
                     {
                         if (args.PropertyName == nameof(ConflictFieldViewModel.IsSelected))
@@ -241,7 +242,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
                         : "رفض الخادم القرار؛ راجع النسخة الحالية."
                     : "حُفظ القرار محلياً وهو بانتظار تأكيد الخادم؛ لم يُعد الاتصال مطلوباً لإتمام العمل المحلي.";
         }
-        catch (SyncServiceException exception) when (exception.Code is "version_mismatch" or "conflict_version_mismatch" or "stale_decision")
+        catch (SyncServiceException exception) when (exception.ErrorCode is "version_mismatch" or "conflict_version_mismatch" or "stale_decision")
         {
             StatusMessage = "تغير التعارض منذ فتحه؛ أعد تحميله قبل اتخاذ قرار جديد.";
         }

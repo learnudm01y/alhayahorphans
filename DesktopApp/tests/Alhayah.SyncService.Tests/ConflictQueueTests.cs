@@ -1,3 +1,4 @@
+using Alhayah.SyncService.Merge;
 using System.Text.Json;
 using Alhayah.Contracts.Domain;
 using Alhayah.Contracts.Ipc;
@@ -60,13 +61,13 @@ public sealed class ConflictQueueTests
         }
 
         await harness.SeedPatchAsync(Guid.NewGuid(), clientUuid, rowVersion, Now);
-        await using (LocalStoreDbContext verification = harness.Store.CreateContext())
+        await using (LocalStoreDbContext heldVerification = harness.Store.CreateContext())
         {
-            Assert.Equal(2, await verification.OutboxOperations.CountAsync(item => item.Status == "Held"));
+            Assert.Equal(2, await heldVerification.OutboxOperations.CountAsync(item => item.Status == "Held"));
         }
-        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        await using (LocalStoreDbContext holdContext = harness.Store.CreateContext())
         {
-            await HoldAsync(context, Hold(clientUuid, "remote-status"), CancellationToken.None);
+            await HoldAsync(holdContext, Hold(clientUuid, "remote-status"), CancellationToken.None);
         }
 
         await using LocalStoreDbContext verification = harness.Store.CreateContext();
@@ -241,6 +242,7 @@ public sealed class ConflictQueueTests
             await ResolveAsync(context,
                 Decision(conflictId, rowVersion) with { Decision = "server", ResolutionOperationId = resolutionOperationId },
                 User(), CancellationToken.None);
+            rowVersion = (await context.CachedEntities.AsNoTracking().SingleAsync()).RowVersion!;
         }
 
         SyncEnvelope newer = await harness.SeedPatchAsync(Guid.NewGuid(), clientUuid, rowVersion, Now.AddMinutes(1));
@@ -497,10 +499,10 @@ public sealed class ConflictQueueTests
         await harness.SeedCreateAsync(SourceId, Guid.NewGuid(), clientUuid);
         Guid conflictId;
         string rowVersion;
-        await using (LocalStoreDbContext context = harness.Store.CreateContext())
+        await using (LocalStoreDbContext rowContext = harness.Store.CreateContext())
         {
-            rowVersion = (await context.CachedEntities.SingleAsync()).RowVersion!;
-            conflictId = (await HoldAsync(context, Hold(clientUuid, "remote-status"), CancellationToken.None)).Id;
+            rowVersion = (await rowContext.CachedEntities.SingleAsync()).RowVersion!;
+            conflictId = (await HoldAsync(rowContext, Hold(clientUuid, "remote-status"), CancellationToken.None)).Id;
         }
 
         await using LocalStoreDbContext context = harness.Store.CreateContext();
@@ -1083,11 +1085,11 @@ public sealed class ConflictQueueTests
     /// </summary>
     private static async Task<Dictionary<Guid, string>> ReadCommittedBodiesAsync(LocalStoreDbContext context) =>
         (await context.OutboxOperations.AsNoTracking().ToListAsync())
-            .ToDictionary(item => item.OperationId, item => item.EnvelopeJson, StringComparer.Ordinal);
+            .ToDictionary(item => item.OperationId, item => item.EnvelopeJson);
 
     private static async Task<Dictionary<Guid, string>> ReadCommittedHistoryAsync(LocalStoreDbContext context) =>
         (await context.LocalChangeLog.AsNoTracking().ToListAsync())
-            .ToDictionary(item => item.OperationId, item => item.PayloadJson, StringComparer.Ordinal);
+            .ToDictionary(item => item.OperationId, item => item.PayloadJson);
 
     private static ConflictQueue Queue() => new(new ManualTimeProvider(Now));
 

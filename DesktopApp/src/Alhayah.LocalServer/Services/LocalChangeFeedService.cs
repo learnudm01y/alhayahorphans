@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Alhayah.Contracts.Domain;
+using Alhayah.LocalServer.Authentication;
 using Alhayah.LocalServer.Data;
 using Alhayah.LocalServer.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -62,7 +63,7 @@ public sealed class LocalChangeFeedService(
         return Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(payload));
     }
 
-    private string DecodeCursor(string? cursor)
+    private long DecodeCursor(string? cursor)
     {
         if (string.IsNullOrWhiteSpace(cursor))
         {

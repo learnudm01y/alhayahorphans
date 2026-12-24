@@ -63,7 +63,7 @@ public sealed class LocalSyncHubClient : ILocalSyncHubClient
                     options.Headers["Authorization"] = new AuthenticationHeaderValue("Device", credential).ToString();
                     options.Headers["X-Alhayah-Device-Id"] = _options.DeviceId;
                     options.Headers["X-Alhayah-User-Id"] = _options.UserId;
-                    options.HttpMessageHandlerFactory = _ => Task.FromResult(handler);
+                    options.HttpMessageHandlerFactory = _ => handler;
                 })
                 .WithAutomaticReconnect()
                 .Build();

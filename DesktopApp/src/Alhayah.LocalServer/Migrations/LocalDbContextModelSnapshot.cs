@@ -16,7 +16,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
     {
         modelBuilder.HasAnnotation("ProductVersion", "10.0.0");
 
-        modelBuilder.Entity("Alhayah.LocalServer.Data.DeliveryEvidence", entity =>
+        modelBuilder.Entity(typeof(DeliveryEvidence), entity =>
         {
             entity.Property<Guid>("Id")
                 .ValueGeneratedOnAdd()
@@ -75,7 +75,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("delivery_evidences");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Data.Disbursement", entity =>
+        modelBuilder.Entity(typeof(Disbursement), entity =>
         {
             entity.Property<Guid>("Id")
                 .ValueGeneratedOnAdd()
@@ -225,7 +225,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("device_users");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.AidOperation", entity =>
+        modelBuilder.Entity(typeof(AidOperation), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()
@@ -297,7 +297,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("aid_operations");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.AidEntitlement", entity =>
+        modelBuilder.Entity(typeof(AidEntitlement), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()
@@ -397,7 +397,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("aid_entitlements");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.Expense", entity =>
+        modelBuilder.Entity(typeof(Expense), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()
@@ -464,7 +464,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("expenses");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.Voucher", entity =>
+        modelBuilder.Entity(typeof(Voucher), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()
@@ -563,7 +563,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("vouchers");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.VoucherDelivery", entity =>
+        modelBuilder.Entity(typeof(VoucherDelivery), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()
@@ -623,7 +623,7 @@ public sealed class LocalDbContextModelSnapshot : ModelSnapshot
             entity.ToTable("voucher_deliveries");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Domain.Entities.VoucherRedemption", entity =>
+        modelBuilder.Entity(typeof(VoucherRedemption), entity =>
         {
             entity.Property<Guid>("Id")
                 .IsConcurrencyToken()

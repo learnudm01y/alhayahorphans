@@ -10,7 +10,8 @@ public enum AppSection
     ConflictReview,
     Registration,
     Sponsorship,
-    AidExpense
+    AidExpense,
+    Voucher
 }
 
 public sealed class MainViewModel : ViewModelBase
@@ -26,7 +27,8 @@ public sealed class MainViewModel : ViewModelBase
         ConflictReviewViewModel conflictReview,
         RegistrationViewModel registration,
         SponsorshipViewModel sponsorship,
-        AidExpenseViewModel aidExpense)
+        AidExpenseViewModel aidExpense,
+        VoucherViewModel voucher)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         ConnectionSettings = connectionSettings ?? throw new ArgumentNullException(nameof(connectionSettings));
@@ -34,8 +36,10 @@ public sealed class MainViewModel : ViewModelBase
         Registration = registration ?? throw new ArgumentNullException(nameof(registration));
         Sponsorship = sponsorship ?? throw new ArgumentNullException(nameof(sponsorship));
         AidExpense = aidExpense ?? throw new ArgumentNullException(nameof(aidExpense));
+        Voucher = voucher ?? throw new ArgumentNullException(nameof(voucher));
         NavigateToSponsorshipCommand = new AsyncRelayCommand(NavigateToSponsorshipAsync);
         NavigateToAidExpenseCommand = new AsyncRelayCommand(NavigateToAidExpenseAsync);
+        NavigateToVoucherCommand = new AsyncRelayCommand(NavigateToVoucherAsync);
         conflictReview.ConflictDetected += (_, _) =>
         {
             SelectedSection = AppSection.ConflictReview;
@@ -64,6 +68,7 @@ public sealed class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsRegistrationSelected));
             OnPropertyChanged(nameof(IsSponsorshipSelected));
             OnPropertyChanged(nameof(IsAidExpenseSelected));
+            OnPropertyChanged(nameof(IsVoucherSelected));
         }
     }
 
@@ -99,6 +104,18 @@ public sealed class MainViewModel : ViewModelBase
     {
         SelectedSection = AppSection.AidExpense;
         await AidExpense.LoadAsync();
+    }
+
+    public VoucherViewModel Voucher { get; }
+
+    public bool IsVoucherSelected => SelectedSection == AppSection.Voucher;
+
+    public AsyncRelayCommand NavigateToVoucherCommand { get; }
+
+    private async Task NavigateToVoucherAsync()
+    {
+        SelectedSection = AppSection.Voucher;
+        await Voucher.LoadAsync();
     }
 
     public bool IsConflictReviewSelected => SelectedSection == AppSection.ConflictReview;

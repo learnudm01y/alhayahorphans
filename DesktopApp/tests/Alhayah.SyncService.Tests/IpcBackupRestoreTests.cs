@@ -1,3 +1,6 @@
+using LocalSession = Alhayah.Contracts.Ipc.LocalSession;
+using System.Data.Common;
+using System.Text.Json;
 using System.Data;
 using System.Text;
 using Alhayah.Contracts.Domain;
@@ -333,7 +336,7 @@ public sealed class IpcBackupRestoreTests
         Assert.False(Directory.Exists(harness.GetPath("unused-backups")));
     }
 
-    private static async Task<LocalSession> LoginWithoutBackupPermissionAsync(SyncServiceIpcHarness harness)
+    private static async Task<Alhayah.Contracts.Ipc.LocalSession> LoginWithoutBackupPermissionAsync(SyncServiceIpcHarness harness)
     {
         await harness.SeedUserAsync("synthetic-restore-reader", Marker, LocalPermissions.Read, LocalPermissions.Restore);
         return await harness.LoginAsync("synthetic-restore-reader", Marker);

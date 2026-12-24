@@ -17,7 +17,7 @@ public sealed partial class InitialLocalSchema
     {
         modelBuilder.HasAnnotation("ProductVersion", "10.0.0");
 
-        modelBuilder.Entity("Alhayah.LocalServer.Data.DeliveryEvidence", entity =>
+        modelBuilder.Entity(typeof(DeliveryEvidence), entity =>
         {
             entity.Property<Guid>("Id")
                 .ValueGeneratedOnAdd()
@@ -76,7 +76,7 @@ public sealed partial class InitialLocalSchema
             entity.ToTable("delivery_evidences");
         });
 
-        modelBuilder.Entity("Alhayah.LocalServer.Data.Disbursement", entity =>
+        modelBuilder.Entity(typeof(Disbursement), entity =>
         {
             entity.Property<Guid>("Id")
                 .ValueGeneratedOnAdd()

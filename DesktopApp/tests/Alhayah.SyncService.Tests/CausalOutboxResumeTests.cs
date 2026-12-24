@@ -79,6 +79,7 @@ public sealed class CausalOutboxResumeTests
         Assert.Equal(0, blocked.SentCount);
         Assert.Equal([createId], transport.Attempts);
 
+        transport.FailOperationIds.Remove(createId);
         ManualTimeProvider retryTime = new(Start);
         retryTime.Advance(TimeSpan.FromSeconds(4));
         OutboxProcessor restarted = CreateProcessor(harness, transport, retryTime);
@@ -317,16 +318,16 @@ public sealed class CausalOutboxResumeTests
             dependentRowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == dependentUuid)).RowVersion!;
         }
 
-        await harness.SeedPatchAsync(dependentPatchId, dependentUuid, dependentRowVersion, Start);
+        await harness.SeedPatchAsync(dependentPatchId, dependentUuid, dependentRowVersion, Start, "synthetic.aid");
         string dependentPatchJsonBefore = await ReadEnvelopeJsonAsync(harness, dependentPatchId);
         Guid unrelatedUuid = Guid.NewGuid();
         Guid unrelatedOperationId = Guid.NewGuid();
         await harness.SeedCreateAsync(SourceId, unrelatedOperationId, unrelatedUuid, Start);
         await using (LocalStoreDbContext context = harness.Store.CreateContext())
         {
-            OutboxOperation unrelated = await context.OutboxOperations.SingleAsync(item => item.OperationId == unrelatedOperationId);
-            unrelated.AttemptCount = 2;
-            unrelated.LastAttemptAtUtc = Start;
+            OutboxOperation unrelatedRow = await context.OutboxOperations.SingleAsync(item => item.OperationId == unrelatedOperationId);
+            unrelatedRow.AttemptCount = 2;
+            unrelatedRow.LastAttemptAtUtc = Start;
             CachedEntity dependent = await context.CachedEntities.SingleAsync(item => item.ClientUuid == dependentUuid);
             dependent.PayloadJson = "{\"displayName\":\"Newer dependent edit\"}";
             await context.SaveChangesAsync();
@@ -418,7 +419,7 @@ public sealed class CausalOutboxResumeTests
             Assert.Equal(
                 committedHistory,
                 (await context.LocalChangeLog.AsNoTracking().ToListAsync())
-                    .ToDictionary(item => item.OperationId, item => item.PayloadJson, StringComparer.Ordinal));
+                    .ToDictionary(item => item.OperationId, item => item.PayloadJson));
         }
 
         OutboxPassResult second = await processor.ProcessPendingAsync(CancellationToken.None);
@@ -484,7 +485,7 @@ public sealed class CausalOutboxResumeTests
     {
         await using LocalStoreDbContext context = harness.Store.CreateContext();
         return (await context.LocalChangeLog.AsNoTracking().ToListAsync())
-            .ToDictionary(item => item.OperationId, item => item.PayloadJson, StringComparer.Ordinal);
+            .ToDictionary(item => item.OperationId, item => item.PayloadJson);
     }
 
     private static async Task AssertChangeIdsAsync(LocalStoreDbContext context, Guid[] operationIdsInCommitOrder)

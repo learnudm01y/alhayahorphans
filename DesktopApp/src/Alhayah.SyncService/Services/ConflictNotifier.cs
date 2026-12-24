@@ -17,13 +17,14 @@ public sealed class ConflictNotifier(ISyncServiceStore store, ILogger<ConflictNo
     public async Task PublishPendingAsync(string sourceId, CancellationToken cancellationToken = default)
     {
         await using LocalStoreDbContext context = store.CreateContext();
-        ConflictNotification[] notifications = await context.SyncConflicts
+        ConflictNotification[] notifications = (await context.SyncConflicts
             .AsNoTracking()
             .Where(item => item.SourceId == sourceId && item.Status == "PendingReview")
+            .ToArrayAsync(cancellationToken).ConfigureAwait(false))
             .OrderByDescending(item => item.CreatedAtUtc)
             .Take(200)
             .Select(item => new ConflictNotification(item.Id, item.EntityType, item.ConflictClass, item.Status))
-            .ToArrayAsync(cancellationToken).ConfigureAwait(false);
+            .ToArray();
         foreach (ConflictNotification notification in notifications)
         {
             if (!_published.TryAdd(notification.ConflictId, 0))

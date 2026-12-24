@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Alhayah.Contracts.Domain;
@@ -106,6 +107,24 @@ public static class ConflictClassifier
         }
 
         return hasLocalOnly ? ConflictClass.LocalOnly : ConflictClass.RemoteOnly;
+    }
+
+    private static bool SameValue(JsonElement? left, JsonElement? right)
+    {
+        static bool IsEmpty(JsonElement? element) =>
+            element is null || element.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+
+        if (IsEmpty(left) && IsEmpty(right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null)
+        {
+            return false;
+        }
+
+        return JsonNode.DeepEquals(JsonNode.Parse(left.Value.GetRawText()), JsonNode.Parse(right.Value.GetRawText()));
     }
 
     public static ConflictClass ClassifySource(SyncSourceId expected, SyncSourceId actual)

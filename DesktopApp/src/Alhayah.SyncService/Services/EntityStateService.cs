@@ -5,6 +5,7 @@ using Alhayah.Contracts.Ipc;
 using Alhayah.LocalData.Data;
 using Alhayah.SyncService.Ipc;
 using Alhayah.SyncService.Security;
+using Alhayah.SyncService.Storage;
 using Microsoft.EntityFrameworkCore;
 
 namespace Alhayah.SyncService.Services;
@@ -69,22 +70,24 @@ public sealed class EntityStateService
             .AsNoTracking()
             .FirstOrDefaultAsync(item => item.ClientUuid == entity.ClientUuid, cancellationToken)
             .ConfigureAwait(false);
-        OutboxOperation? operation = await context.OutboxOperations
+        OutboxOperation? operation = (await context.OutboxOperations
             .AsNoTracking()
             .Where(item => item.SourceId == sourceId &&
                 item.EntityType == entity.EntityType &&
                 item.ClientUuid == entity.ClientUuid)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
             .OrderByDescending(item => item.CreatedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-        SyncConflict? conflict = await context.SyncConflicts
+            .FirstOrDefault();
+        SyncConflict? conflict = (await context.SyncConflicts
             .AsNoTracking()
             .Where(item => item.SourceId == sourceId &&
                 item.ClientUuid == entity.ClientUuid &&
                 (item.Status == "PendingReview" || item.Status == "PendingResolution"))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
             .OrderByDescending(item => item.CreatedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .FirstOrDefault();
 
         EntityDescriptor descriptor = ReadDescriptor(operation, entity);
         ClientIdentityMap identityMap = await BuildIdentityMapAsync(context, descriptor, cancellationToken)

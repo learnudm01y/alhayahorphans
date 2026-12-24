@@ -13,9 +13,9 @@ public sealed class MergeTests
         FieldPatch patch = Patch("displayName", "base", "local", FieldCriticality.Mergeable);
 
         SafeMergeResult result = new SafeMergeService().Merge(
-            Payload("base", "old-note"),
-            Payload("local", "old-note"),
-            Payload("base", "remote-note"),
+            MergePayload("base", "old-note"),
+            MergePayload("local", "old-note"),
+            MergePayload("base", "remote-note"),
             [patch]);
 
         Assert.False(result.ShouldHold);
@@ -30,7 +30,7 @@ public sealed class MergeTests
         FieldPatch patch = Patch("displayName", "base", "local-newer", FieldCriticality.Mergeable);
 
         SafeMergeResult result = new SafeMergeService().Merge(
-            Payload("base"), Payload("local-newer"), Payload("remote-newer"), [patch]);
+            Payload("displayName", "base"), Payload("displayName", "local-newer"), Payload("displayName", "remote-newer"), [patch]);
 
         Assert.True(result.ShouldHold);
         Assert.Equal(ConflictClass.ConcurrentField, result.Classification);
@@ -137,6 +137,9 @@ public sealed class MergeTests
     private static JsonElement? Value(string? value) => value is null ? null : JsonSerializer.SerializeToElement(value);
 
     private static string Payload(string field, string value) => JsonSerializer.Serialize(new Dictionary<string, string> { [field] = value });
+
+    private static string MergePayload(string displayName, string note) =>
+        JsonSerializer.Serialize(new Dictionary<string, string> { ["displayName"] = displayName, ["note"] = note });
 
     private static string? Read(string payload, string field)
     {

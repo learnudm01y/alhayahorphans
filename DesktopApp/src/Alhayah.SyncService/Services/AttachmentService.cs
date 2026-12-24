@@ -341,12 +341,12 @@ public sealed class AttachmentService
         CancellationToken cancellationToken)
     {
         await using LocalStoreDbContext context = _store.CreateContext();
-        CachedEntity[] candidates = [.. await context.CachedEntities
+        CachedEntity[] candidates = [.. (await context.CachedEntities
             .IgnoreQueryFilters()
             .Where(entity => entity.SourceId == sourceId && entity.EntityType == EntityTypes.Attachment)
-            .OrderBy(entity => entity.CreatedAtUtc)
             .ToListAsync(cancellationToken)
-            .ConfigureAwait(false)];
+            .ConfigureAwait(false))
+            .OrderBy(entity => entity.CreatedAtUtc)];
         return [.. candidates
             .Where(entity => OwnerOf(entity.PayloadJson) == ownerClientUuid)
             .Select(Map)];
@@ -382,13 +382,14 @@ public sealed class AttachmentService
         CancellationToken cancellationToken)
     {
         await using LocalStoreDbContext context = _store.CreateContext();
-        OutboxOperation? operation = await context.OutboxOperations
+        OutboxOperation? operation = (await context.OutboxOperations
             .Where(entry => entry.SourceId == sourceId &&
                 entry.EntityType == EntityTypes.Attachment &&
                 entry.ClientUuid == clientUuid)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
             .OrderByDescending(entry => entry.CreatedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .FirstOrDefault();
         return operation?.Status switch
         {
             "Held" => SyncStateCodes.Held,

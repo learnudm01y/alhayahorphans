@@ -222,8 +222,24 @@ public static class SyncCommitSequence
             return false;
         }
 
-        SyncEnvelope envelope = JsonSerializer.Deserialize<SyncEnvelope>(successor.EnvelopeJson)
-            ?? throw new JsonException("A pending outbox envelope is empty.");
+        SyncEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<SyncEnvelope>(successor.EnvelopeJson);
+        }
+        catch (JsonException)
+        {
+            envelope = null;
+        }
+
+        if (envelope is null ||
+            envelope.OperationId != successor.OperationId ||
+            !string.Equals(envelope.SourceId.Value, successor.SourceId, StringComparison.Ordinal))
+        {
+            successor.Status = HeldStatus;
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
         SyncEnvelope rebased = envelope with
         {
             BaseVersion = baseVersion ?? envelope.BaseVersion,

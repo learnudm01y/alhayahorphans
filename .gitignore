@@ -151,3 +151,12 @@ tests/Feature/WhatsAppAdminPanelTest.php
 !/tests/Feature/SponsoredStatusMultiFilterTest.php
 !/tests/Feature/RegistrationMaintenanceToggleTest.php
 !/tests/sponsored-status-multi-filter.test.mjs
+!/tests/Feature/SponsorshipExcelUpdateModeTest.php
+
+# ===== DesktopApp (.NET build & test artifacts) =====
+/DesktopApp/**/bin/
+/DesktopApp/**/obj/
+/DesktopApp/**/TestResults/
+*.dmp
+
+/tests

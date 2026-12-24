@@ -122,6 +122,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
             name => new ConnectionCheckStageResult
             {
                 Stage = name,
+                Succeeded = false,
                 ErrorCode = "not_checked"
             },
             StringComparer.Ordinal);
@@ -345,7 +346,7 @@ public sealed class LocalServerSyncConnector : ISyncChannel
             () => CreateAuthenticatedRequest(HttpMethod.Post, path, requestJson),
             authenticated: true,
             acceptConflictResult: true,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         LocalOperationResult result = Deserialize<LocalOperationResult>(response);
         if (result.OperationId != envelope.OperationId)
         {
@@ -441,12 +442,6 @@ public sealed class LocalServerSyncConnector : ISyncChannel
                     }
                     else
                     {
-                        if (result.Status == LocalOperationStatus.Conflict)
-                        {
-                            await HoldOperationAsync(row.OperationId, "server_conflict", cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-
                         pending = true;
                     }
                 }

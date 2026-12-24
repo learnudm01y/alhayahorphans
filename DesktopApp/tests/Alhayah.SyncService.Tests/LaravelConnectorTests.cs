@@ -153,6 +153,7 @@ public sealed class LaravelConnectorTests
         await using ConnectorFixture fixture = await ConnectorFixture.CreateAsync(_ => JsonResponse("{}"));
         SyncEnvelope seed = SynchronizationTestHarness.CreateEnvelope(SourceId, Guid.NewGuid(), Guid.NewGuid());
         SyncEnvelope envelope = seed with { Entity = seed.Entity with { EntityType = EntityTypes.Sponsorship } };
+        await SeedPendingOutboxRowAsync(fixture.Harness, envelope, "Create");
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Connector.PushBatchAsync([envelope], CancellationToken.None));
         Assert.Empty(fixture.Handler.Requests);
     }
@@ -204,12 +205,13 @@ public sealed class LaravelConnectorTests
             ]
         };
 
+        await SeedPendingOutboxRowAsync(fixture.Harness, envelope, "Update");
         LaravelPushBatchResult result = await fixture.Connector.PushBatchAsync([envelope], CancellationToken.None);
 
         Assert.Equal("conflict", Assert.Single(result.Results).Status);
         using JsonDocument body = JsonDocument.Parse(fixture.Handler.Requests.Single().BodyText!);
         JsonElement operation = body.RootElement.GetProperty("operations")[0];
-        Assert.Equal(4, operation.GetProperty("baseVersion").GetUInt64());
+        Assert.Equal(4UL, operation.GetProperty("baseVersion").GetUInt64());
         Assert.Equal("row-4", operation.GetProperty("rowVersion").GetString());
         JsonElement patch = operation.GetProperty("fieldPatches")[0];
         Assert.Equal("displayName", patch.GetProperty("fieldName").GetString());
@@ -976,4 +978,38 @@ public sealed class LaravelConnectorTests
             _key.Dispose();
         }
     }
+
+    private static async Task SeedPendingOutboxRowAsync(
+        SynchronizationTestHarness harness,
+        SyncEnvelope envelope,
+        string operationType)
+    {
+        await using LocalStoreDbContext context = harness.Store.CreateContext();
+        context.OutboxOperations.Add(new OutboxOperation
+        {
+            OperationId = envelope.OperationId,
+            SourceId = envelope.SourceId.Value,
+            DeviceId = envelope.DeviceId,
+            EntityType = envelope.Entity.EntityType,
+            ClientUuid = envelope.Entity.ClientUuid,
+            OperationType = operationType,
+            EnvelopeJson = JsonSerializer.Serialize(envelope),
+            Status = "Pending",
+            CreatedAtUtc = envelope.OccurredAtUtc
+        });
+        context.LocalChangeLog.Add(new LocalChangeLogEntry
+        {
+            OperationId = envelope.OperationId,
+            SourceId = envelope.SourceId.Value,
+            EntityType = envelope.Entity.EntityType,
+            ClientUuid = envelope.Entity.ClientUuid,
+            OperationType = operationType,
+            RowVersion = envelope.RowVersion,
+            PayloadJson = JsonSerializer.Serialize(envelope),
+            DeviceId = envelope.DeviceId,
+            OccurredAtUtc = envelope.OccurredAtUtc
+        });
+        await context.SaveChangesAsync();
+    }
+
 }

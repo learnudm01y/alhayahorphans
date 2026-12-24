@@ -107,7 +107,7 @@ class SponsorshipsDataTable extends DataTable
                 $personType = $row->person_type;
 
                 // للمتوفين: جلب من portal_general_registration_field_values
-                if (in_array($personType, ['deceased_father', 'deceased_mother'])) {
+                if (in_array($personType, ['deceased_father', 'deceased_mother', 'deceased_other'])) {
                     $fileIdNumber = $row->relation_id_number ?: $row->internal_file_number;
 
                     // البحث بـ file_id_number أولاً
@@ -128,6 +128,13 @@ class SponsorshipsDataTable extends DataTable
                         return $portalValue->field_value;
                     }
 
+                    if ($row->relationData && $row->relationData->data_current_address) {
+                        return $row->relationData->data_current_address;
+                    }
+                    if ($row->guardianData && $row->guardianData->data_current_address) {
+                        return $row->guardianData->data_current_address;
+                    }
+
                     return '-';
                 }
 
@@ -146,7 +153,7 @@ class SponsorshipsDataTable extends DataTable
                 $personType = $row->person_type;
 
                 // للمتوفين: جلب من portal_general_registration_field_values
-                if (in_array($personType, ['deceased_father', 'deceased_mother'])) {
+                if (in_array($personType, ['deceased_father', 'deceased_mother', 'deceased_other'])) {
                     $fileIdNumber = $row->relation_id_number ?: $row->internal_file_number;
 
                     // البحث بـ file_id_number أولاً
@@ -176,6 +183,13 @@ class SponsorshipsDataTable extends DataTable
                             return $city ? $city->city : $cityId;
                         }
                         return $portalValue->field_value;
+                    }
+
+                    if ($row->relationData && $row->relationData->city) {
+                        return $row->relationData->city->city;
+                    }
+                    if ($row->guardianData && $row->guardianData->city) {
+                        return $row->guardianData->city->city;
                     }
 
                     return '-';

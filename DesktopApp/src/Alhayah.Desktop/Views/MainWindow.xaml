@@ -70,7 +70,7 @@
                               Data="{StaticResource RegistrationIcon}"
                               Stroke="{StaticResource SecondaryBrush}"
                               StrokeThickness="1.7"
-                              StrokeLineCap="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               Stretch="Uniform" />
                         <TextBlock VerticalAlignment="Center" Text="تسجيل الأسر والمكفولين" />
                     </StackPanel>
@@ -89,6 +89,14 @@
                         <Path Width="20" Height="20" Margin="0,0,10,0" Data="{StaticResource AidExpenseIcon}"
                               Stroke="{StaticResource SecondaryBrush}" StrokeThickness="1.7" Stretch="Uniform" />
                         <TextBlock VerticalAlignment="Center" Text="المساعدات والمصروفات" />
+                    </StackPanel>
+                </Button>
+
+                <Button Command="{Binding NavigateToVoucherCommand}" Style="{StaticResource NavigationButtonStyle}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="20" Height="20" Margin="0,0,10,0" Data="{StaticResource VoucherIcon}"
+                              Stroke="{StaticResource SecondaryBrush}" StrokeThickness="1.7" Stretch="Uniform" />
+                        <TextBlock VerticalAlignment="Center" Text="القسائم والتسليم" />
                     </StackPanel>
                 </Button>
 
@@ -114,7 +122,7 @@
                               Data="{StaticResource SettingsIcon}"
                               Stroke="{StaticResource SecondaryBrush}"
                               StrokeThickness="1.7"
-                              StrokeLineCap="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               Stretch="Uniform" />
                         <TextBlock VerticalAlignment="Center" Text="إعدادات الاتصال" />
                     </StackPanel>
@@ -169,6 +177,11 @@
                 <Grid x:Name="AidExpensePanel"
                       Visibility="{Binding IsAidExpenseSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <ContentControl x:Name="AidExpenseHost" />
+                </Grid>
+
+                <Grid x:Name="VoucherPanel"
+                      Visibility="{Binding IsVoucherSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ContentControl x:Name="VoucherHost" />
                 </Grid>
 
                 <Grid x:Name="ConflictReviewPanel"

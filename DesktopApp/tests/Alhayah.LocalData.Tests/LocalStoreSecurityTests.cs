@@ -27,7 +27,7 @@ public sealed class LocalStoreSecurityTests
             tables.Add(reader.GetString(0));
         }
 
-        Assert.Subset(new HashSet<string>
+        HashSet<string> requiredTables = new(StringComparer.Ordinal)
         {
             "cached_entities",
             "outbox_operations",
@@ -38,7 +38,8 @@ public sealed class LocalStoreSecurityTests
             "local_users",
             "local_sessions",
             "audit_entries"
-        }, tables);
+        };
+        Assert.True(requiredTables.IsSubsetOf(tables), "Missing tables: " + string.Join(", ", requiredTables.Except(tables)));
     }
 
     [Fact]

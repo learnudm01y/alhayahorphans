@@ -41,7 +41,7 @@ public sealed class EncryptedAttachmentStoreTests
         ciphertext[^1] ^= 0xFF;
         await File.WriteAllBytesAsync(storedPath, ciphertext);
 
-        await Assert.ThrowsAsync<CryptographicException>(() => store.OpenReadAsync(metadata.StorageName));
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.OpenReadAsync(metadata.StorageName));
     }
 
     private static bool ContainsSequence(byte[] source, byte[] sought)

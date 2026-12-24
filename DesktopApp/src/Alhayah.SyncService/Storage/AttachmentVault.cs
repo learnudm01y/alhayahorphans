@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Alhayah.LocalData.Data;
 
 namespace Alhayah.SyncService.Storage;
 
@@ -162,7 +163,7 @@ public sealed class AttachmentVault
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             PropagationFlags.None,
             AccessControlType.Allow));
-        Directory.SetAccessControl(path, security);
+        new DirectoryInfo(path).SetAccessControl(security);
     }
 
     private static void ApplyFileAcl(string path)
@@ -186,7 +187,7 @@ public sealed class AttachmentVault
             new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
             FileSystemRights.Read,
             AccessControlType.Allow));
-        File.SetAccessControl(path, security);
+        new FileInfo(path).SetAccessControl(security);
     }
 
     private static void AddDirectoryRule(

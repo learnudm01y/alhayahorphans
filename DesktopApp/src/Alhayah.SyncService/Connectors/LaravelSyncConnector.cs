@@ -1050,7 +1050,19 @@ public sealed class LaravelSyncConnector : ISyncChannel, IConfirmableOutboxTrans
     {
         foreach (LaravelPushOperationResult result in results.Where(item => item.Conflict.HasValue))
         {
-            ServerConflictMetadata? metadata = result.Conflict!.Value.Deserialize<ServerConflictMetadata>();
+            ServerConflictMetadata? metadata;
+            try
+            {
+                metadata = result.Conflict!.Value.Deserialize<ServerConflictMetadata>();
+            }
+            catch (JsonException exception)
+            {
+                throw new LaravelSyncException(
+                    "invalid_response",
+                    "Laravel returned an invalid conflict identifier.",
+                    innerException: exception);
+            }
+
             if (metadata is null || !Guid.TryParse(metadata.ConflictUuid, out _))
             {
                 throw new LaravelSyncException("invalid_response", "Laravel returned an invalid conflict identifier.");

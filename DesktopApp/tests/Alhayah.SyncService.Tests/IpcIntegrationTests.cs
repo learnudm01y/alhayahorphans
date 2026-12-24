@@ -1,3 +1,4 @@
+using LocalSession = Alhayah.Contracts.Ipc.LocalSession;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;

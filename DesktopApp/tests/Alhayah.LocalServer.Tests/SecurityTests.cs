@@ -69,7 +69,7 @@ public sealed class SecurityTests
         DeviceAuthHandler handler = await CreateHandlerAsync(httpContext, registry, validator);
 
         AuthenticateResult result = await handler.AuthenticateAsync();
-        await handler.ChallengeAsync();
+        await handler.ChallengeAsync(null);
 
         Assert.False(result.Succeeded);
         Assert.Equal(StatusCodes.Status401Unauthorized, httpContext.Response.StatusCode);
@@ -93,7 +93,7 @@ public sealed class SecurityTests
         DeviceAuthHandler handler = await CreateHandlerAsync(httpContext, registry, validator);
 
         AuthenticateResult result = await handler.AuthenticateAsync();
-        await handler.ChallengeAsync();
+        await handler.ChallengeAsync(null);
 
         Assert.False(result.Succeeded);
         Assert.Equal(StatusCodes.Status401Unauthorized, httpContext.Response.StatusCode);
@@ -116,7 +116,7 @@ public sealed class SecurityTests
         DeviceAuthHandler handler = await CreateHandlerAsync(httpContext, registry, validator);
 
         AuthenticateResult result = await handler.AuthenticateAsync();
-        await handler.ChallengeAsync();
+        await handler.ChallengeAsync(null);
 
         Assert.False(result.Succeeded);
         Assert.Equal(StatusCodes.Status401Unauthorized, httpContext.Response.StatusCode);
@@ -154,11 +154,11 @@ public sealed class SecurityTests
         await using ServiceProvider provider = services.BuildServiceProvider();
         IAuthorizationService authorization = provider.GetRequiredService<IAuthorizationService>();
 
-        bool operationsAllowed = await authorization.AuthorizeAsync(
+        bool operationsAllowed = (await authorization.AuthorizeAsync(
             authentication.Ticket!.Principal,
-            DevicePolicies.Operations);
-        bool adminAllowed = await authorization.AuthorizeAsync(authentication.Ticket.Principal, DevicePolicies.Admin);
-        await handler.ForbidAsync();
+            DevicePolicies.Operations)).Succeeded;
+        bool adminAllowed = (await authorization.AuthorizeAsync(authentication.Ticket.Principal, DevicePolicies.Admin)).Succeeded;
+        await handler.ForbidAsync(null);
 
         Assert.False(operationsAllowed);
         Assert.False(adminAllowed);

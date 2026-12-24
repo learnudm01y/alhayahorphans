@@ -13,6 +13,9 @@ use App\Models\SponsorshipStatus;
 use App\Models\Data;
 use App\Models\RePeople;
 use App\Models\DeadPepole;
+use App\Models\AdditionalDeceased;
+use App\Models\City;
+use App\Models\Province;
 use App\Models\BankName;
 use App\Models\GuardianBankAccount;
 use App\Models\Attachment;
@@ -85,7 +88,7 @@ class SponsorshipController extends Controller
                 'sponsorship_end_date' => 'nullable|date',
                 'sponsorship_type_id' => 'nullable|exists:type_of_guarantee,id',
                 'sponsorship_status_id' => 'nullable|exists:sponsorship_statuses,id',
-                'person_type' => 'nullable|string|in:breadwinner,family_member,deceased_father,deceased_mother',
+                'person_type' => 'nullable|string|in:breadwinner,family_member,deceased_father,deceased_mother,deceased_other',
                 'notes' => 'nullable|string',
                 'record_id' => 'nullable|string',
                 'record_type' => 'nullable|string|in:re_people,dead_people,data',
@@ -1007,7 +1010,7 @@ class SponsorshipController extends Controller
                 'sponsorship_end_date' => 'nullable|date',
                 'sponsorship_type_id' => 'nullable|exists:type_of_guarantee,id',
                 'sponsorship_status_id' => 'nullable|exists:sponsorship_statuses,id',
-                'person_type' => 'nullable|string|in:breadwinner,family_member,deceased_father,deceased_mother',
+                'person_type' => 'nullable|string|in:breadwinner,family_member,deceased_father,deceased_mother,deceased_other',
                 'notes' => 'nullable|string',
             ]);
 
@@ -1119,17 +1122,28 @@ class SponsorshipController extends Controller
                         ]);
                     Log::info('✅ تم تحديث بيانات المكفول في جدول re_people (Admin Edit)', ['identity' => $sponsoredIdentity]);
                 } elseif (in_array($personType, ['deceased_father', 'deceased_mother'])) {
-                    // Update dead_people
+                    $idColumn = $personType === 'deceased_father' ? 'father_id' : 'mother_id';
+                    $prefix = $personType === 'deceased_father' ? 'father_' : 'mother_';
                     DB::table('dead_people')
-                        ->where('dead_id_number', $sponsoredIdentity)
+                        ->where($idColumn, $sponsoredIdentity)
                         ->update([
-                            'dead_first_name' => $orphanFirstName ?: DB::raw('dead_first_name'),
-                            'dead_second_name' => $orphanFatherName ?: DB::raw('dead_second_name'),
-                            'dead_third_name' => $orphanGrandFatherName ?: DB::raw('dead_third_name'),
-                            'dead_last_name' => $orphanFamilyName ?: DB::raw('dead_last_name'),
+                            $prefix.'first_name' => $orphanFirstName ?: DB::raw($prefix.'first_name'),
+                            $prefix.'second_name' => $orphanFatherName ?: DB::raw($prefix.'second_name'),
+                            $prefix.'third_name' => $orphanGrandFatherName ?: DB::raw($prefix.'third_name'),
+                            $prefix.'last_name' => $orphanFamilyName ?: DB::raw($prefix.'last_name'),
                             'updated_at' => now(),
                         ]);
                     Log::info('✅ تم تحديث بيانات المكفول في جدول dead_people (Admin Edit)', ['identity' => $sponsoredIdentity]);
+                } elseif ($personType === 'deceased_other') {
+                    DB::table('additional_deceased')
+                        ->where('person_id', $sponsoredIdentity)
+                        ->update([
+                            'first_name' => $orphanFirstName ?: DB::raw('first_name'),
+                            'second_name' => $orphanFatherName ?: DB::raw('second_name'),
+                            'third_name' => $orphanGrandFatherName ?: DB::raw('third_name'),
+                            'last_name' => $orphanFamilyName ?: DB::raw('last_name'),
+                            'updated_at' => now(),
+                        ]);
                 } elseif ($personType === 'breadwinner') {
                     // Update data
                     DB::table('data')
@@ -2812,6 +2826,7 @@ class SponsorshipController extends Controller
             'sponsorship_type_id' => 'required|integer|exists:type_of_guarantee,id',
             'sponsorship_status_id' => 'required|integer|exists:sponsorship_statuses,id',
             'update_sponsored_name' => 'nullable|boolean',
+            'update_from_excel' => 'nullable|boolean',
             'check_only' => 'nullable|boolean',
             'import_id' => 'nullable|uuid',
         ]);
@@ -2823,6 +2838,9 @@ class SponsorshipController extends Controller
         $importId = $request->input('import_id') ?: (string) Str::uuid();
         $options = $request->only(['sponsor_id', 'sponsorship_type_id', 'sponsorship_status_id']);
         $options['update_sponsored_name'] = (int) $request->boolean('update_sponsored_name');
+        if ($request->has('update_from_excel')) {
+            $options['update_from_excel'] = (int) $request->boolean('update_from_excel');
+        }
         $fingerprint = hash('sha256', hash_file('sha256', $request->file('excel_file')->getPathname()) . json_encode($options));
 
         try {
@@ -2890,6 +2908,7 @@ class SponsorshipController extends Controller
         if ($status
             && (int) ($status['user_id'] ?? 0) === $userId
             && ($status['stage'] ?? null) === ExportStatus::STAGE_COMPLETED) {
+            Cache::put('sponsorship_import_report:' . $importId, $status, 86400);
             Cache::forget('sponsorship_import:' . $importId);
             Cache::forget('sponsorship_import_user:' . $userId);
         }
@@ -2897,19 +2916,321 @@ class SponsorshipController extends Controller
         return response()->json(['success' => true]);
     }
 
+    public function importReport(Request $request)
+    {
+        $request->validate(['import_id' => 'required|uuid']);
+        $importId = $request->input('import_id');
+        $status = ExportStatus::get('sponsorship_import:' . $importId) ?? Cache::get('sponsorship_import_report:' . $importId);
+        abort_unless($status, 404);
+        abort_unless((int) ($status['user_id'] ?? 0) === (int) $request->user()->getAuthIdentifier(), 403);
+        abort_unless(($status['stage'] ?? null) === ExportStatus::STAGE_COMPLETED, 409);
+        $result = $status['result'] ?? [];
+        $summary = $result['summary'] ?? [];
+        $rows = $result['row_results'] ?? [];
+
+        return response()->streamDownload(function () use ($summary, $rows): void {
+            $output = fopen('php://output', 'w');
+            fwrite($output, "\xEF\xBB\xBF");
+            $safe = static function ($value): string {
+                $text = (string) ($value ?? '');
+                return preg_match('/^[=+\-@]/', $text) ? "'" . $text : $text;
+            };
+            fputcsv($output, ['ملخص الاستيراد']);
+            foreach ([
+                'إجمالي الصفوف' => $summary['total'] ?? 0,
+                'كفالات جديدة' => $summary['success'] ?? 0,
+                'كفالات موجودة تم تحديثها' => $summary['skipped'] ?? 0,
+                'الأخطاء' => $summary['errors'] ?? 0,
+            ] as $label => $value) {
+                fputcsv($output, [$label, $value]);
+            }
+            fputcsv($output, []);
+            fputcsv($output, ['الصف', 'رقم الهوية', 'اسم المكفول', 'نوع الشخص', 'رقم الكفالة', 'النتيجة', 'التفاصيل']);
+            foreach ($rows as $row) {
+                fputcsv($output, array_map($safe, [
+                    $row['row'] ?? '', $row['identity_number'] ?? '', $row['sponsored_name'] ?? '',
+                    $row['person_type'] ?? '', $row['sponsorship_id'] ?? '',
+                    $row['message'] ?? '', $row['outcome'] ?? '',
+                ]));
+            }
+            fclose($output);
+        }, 'sponsorship-import-' . $importId . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function importIdentityVariants(string $identity): array
+    {
+        $identity = trim($identity);
+        $canonical = ctype_digit($identity) ? (ltrim($identity, '0') ?: '0') : $identity;
+
+        return array_values(array_unique([
+            $identity,
+            $canonical,
+            ctype_digit($canonical) ? str_pad($canonical, 9, '0', STR_PAD_LEFT) : $canonical,
+        ]));
+    }
+
+    private function resolveImportPerson(string $personType, string $identity): array
+    {
+        $type = $this->convertPersonTypeToEnglish($personType) ?: $personType;
+        $identities = $this->importIdentityVariants($identity);
+        $record = null;
+        $fileNumber = null;
+        $name = '';
+        $guardian = null;
+
+        if ($type === 'family_member') {
+            $record = RePeople::whereIn('person_id', $identities)->orderByDesc('id')->first();
+            $fileNumber = $record?->registration_id;
+            $name = $record ? trim(implode(' ', array_filter([$record->first_name, $record->second_name, $record->third_name, $record->last_name]))) : '';
+        } elseif ($type === 'breadwinner') {
+            $record = Data::whereIn('data_id_number', $identities)->first();
+            $fileNumber = $record?->file_id_number;
+            $guardian = $record;
+            $name = $record ? $this->importDataName($record) : '';
+        } elseif (in_array($type, ['deceased_father', 'deceased_mother'], true)) {
+            $column = $type === 'deceased_father' ? 'father_id' : 'mother_id';
+            $prefix = $type === 'deceased_father' ? 'father_' : 'mother_';
+            $record = DeadPepole::whereIn($column, $identities)->first();
+            $fileNumber = $record?->re_file_id;
+            $name = $record ? trim(implode(' ', array_filter([
+                $record->{$prefix.'first_name'}, $record->{$prefix.'second_name'},
+                $record->{$prefix.'third_name'}, $record->{$prefix.'last_name'},
+            ]))) : '';
+        } elseif ($type === 'deceased_other') {
+            $record = AdditionalDeceased::whereIn('person_id', $identities)->orderByDesc('id')->first();
+            $fileNumber = $record?->re_file_id;
+            $name = $record ? trim(implode(' ', array_filter([
+                $record->first_name, $record->second_name, $record->third_name, $record->last_name,
+            ]))) : '';
+        }
+
+        if (!$guardian && $fileNumber) {
+            $guardianQuery = Data::where('file_id_number', $fileNumber);
+            if (in_array($type, ['deceased_father', 'deceased_mother', 'deceased_other'], true)) {
+                $living = (clone $guardianQuery)->whereNotIn('data_id_number', $identities)->first();
+                $guardian = $living ?: $guardianQuery->first();
+            } else {
+                $guardian = $guardianQuery->first();
+            }
+        }
+
+        return [
+            'type' => $type,
+            'record' => $record,
+            'file_number' => $fileNumber,
+            'site_name' => $name,
+            'site_guardian' => $guardian,
+            'site_guardian_name' => $guardian ? $this->importDataName($guardian) : '',
+            'site_guardian_identity' => $guardian?->data_id_number,
+        ];
+    }
+
+    private function importDataName(Data $guardian): string
+    {
+        return trim(implode(' ', array_filter([
+            $guardian->data_first_name, $guardian->data_father_name,
+            $guardian->data_grand_father_name, $guardian->data_family_name,
+        ])));
+    }
+
+    private function resolveImportRow(array $values, bool $updateFromExcel): array
+    {
+        $site = $this->resolveImportPerson($values['person_type'], $values['identity']);
+        $type = $site['type'];
+        $sponsoredName = $updateFromExcel
+            ? ($values['name'] !== '' ? $values['name'] : $site['site_name'])
+            : ($site['site_name'] !== '' ? $site['site_name'] : $values['name']);
+        $selfGuardian = $type === 'breadwinner' || ($updateFromExcel && in_array($type, ['deceased_father', 'deceased_mother', 'deceased_other'], true));
+        $sources = ['orphan_name' => !$updateFromExcel && $site['site_name'] !== '' ? 'site' : 'excel'];
+
+        if ($selfGuardian) {
+            $guardianName = $sponsoredName;
+            $guardianIdentity = $values['identity'];
+            $sources['guardian_name'] = $sources['orphan_name'];
+            $sources['guardian_identity_number'] = 'person';
+        } elseif (!$updateFromExcel && $site['site_guardian']) {
+            $guardianName = $site['site_guardian_name'];
+            $guardianIdentity = (string) $site['site_guardian_identity'];
+            $sources['guardian_name'] = 'site';
+            $sources['guardian_identity_number'] = 'site';
+        } else {
+            $guardianName = $values['guardian_name'] !== '' ? $values['guardian_name'] : $site['site_guardian_name'];
+            $guardianIdentity = $values['guardian_identity'] !== '' ? $values['guardian_identity'] : (string) $site['site_guardian_identity'];
+            $sources['guardian_name'] = $values['guardian_name'] !== '' ? 'excel' : 'site';
+            $sources['guardian_identity_number'] = $values['guardian_identity'] !== '' ? 'excel' : 'site';
+        }
+
+        $guardianRecord = $site['site_guardian'];
+        if ($updateFromExcel && !$selfGuardian && $values['guardian_identity'] !== '') {
+            $guardianRecord = Data::whereIn('data_id_number', $this->importIdentityVariants($values['guardian_identity']))->first() ?: $guardianRecord;
+        }
+
+        return array_merge($site, [
+            'orphan_name' => $sponsoredName,
+            'guardian_name' => $guardianName,
+            'guardian_identity_number' => $guardianIdentity,
+            'guardian_record' => $guardianRecord,
+            'sources' => $sources,
+        ]);
+    }
+
+    private function importRowValues(array $row, array $columnMap, array $requiredColumns): array
+    {
+        $read = function (string $key, ?string $alternate = null) use ($row, $columnMap, $requiredColumns): string {
+            $index = $columnMap[$requiredColumns[$key]] ?? ($alternate ? ($columnMap[$requiredColumns[$alternate]] ?? null) : null);
+            return $index === null ? '' : trim((string) ($row[$index] ?? ''));
+        };
+
+        return [
+            'person_type' => $read('person_type'),
+            'identity' => $read('sponsored_identity'),
+            'name' => $read('sponsored_name'),
+            'guardian_name' => $read('guardian_name'),
+            'guardian_identity' => $read('guardian_identity_number'),
+            'phone' => $read('data_phone_number'),
+            'alt_phone' => $read('data_alt_phone_number'),
+            'province' => $read('province'),
+            'city' => $read('city'),
+            'address' => $read('address'),
+            'external_file_number' => $read('external_file_number'),
+            'sponsoring_organization' => $read('sponsoring_organization', 'sponsoring_organization_alt'),
+        ];
+    }
+
+    private function buildImportDataResolution(array $rows, array $columnMap, array $requiredColumns, bool $updateFromExcel, int $sponsorId): array
+    {
+        $preview = [];
+        $labels = [
+            'orphan_name' => 'اسم المكفول', 'guardian_name' => 'اسم المعيل',
+            'guardian_identity_number' => 'هوية المعيل', 'relation_id_number' => 'رقم ملف الأسرة',
+            'external_file_number' => 'رقم الملف الخارجي', 'sponsoring_organization' => 'المؤسسة الكافلة',
+            'person_type' => 'نوع الشخص',
+        ];
+        foreach ($rows as $index => $row) {
+            if (empty(array_filter($row))) {
+                continue;
+            }
+            $values = $this->importRowValues($row, $columnMap, $requiredColumns);
+            if ($values['identity'] === '') {
+                continue;
+            }
+            $resolved = $this->resolveImportRow($values, $updateFromExcel);
+            $existing = Sponsorship::whereIn('identity_number', $this->importIdentityVariants($values['identity']))
+                ->where('sponsor_id', $sponsorId)->first();
+            $candidates = [
+                'orphan_name' => $resolved['orphan_name'],
+                'guardian_name' => $resolved['guardian_name'],
+                'guardian_identity_number' => $resolved['guardian_identity_number'],
+                'relation_id_number' => $resolved['file_number'],
+                'external_file_number' => $values['external_file_number'],
+                'sponsoring_organization' => $values['sponsoring_organization'],
+                'person_type' => $resolved['type'],
+            ];
+            $changes = [];
+            foreach ($candidates as $field => $newValue) {
+                if ($newValue === null || $newValue === '') {
+                    continue;
+                }
+                $oldValue = $existing?->{$field};
+                if ((string) $oldValue === (string) $newValue) {
+                    continue;
+                }
+                $changes[] = [
+                    'field' => $field, 'label' => $labels[$field], 'old' => $oldValue,
+                    'new' => $newValue, 'source' => $resolved['sources'][$field] ?? ($existing ? 'excel' : 'site'),
+                ];
+            }
+            $preview[] = [
+                'row' => $index + 2, 'identity_number' => $values['identity'],
+                'person_type' => $resolved['type'], 'sponsorship_id' => $existing?->id,
+                'site_record_found' => $resolved['record'] !== null, 'changes' => $changes,
+            ];
+        }
+
+        return $preview;
+    }
+
+    private function applyImportResolution(Sponsorship $sponsorship, array $resolved, array $values, int $userId): void
+    {
+        $updates = [];
+        foreach (['orphan_name', 'guardian_name', 'guardian_identity_number'] as $field) {
+            if ($resolved[$field] !== null && $resolved[$field] !== '' && (string) $sponsorship->{$field} !== (string) $resolved[$field]) {
+                $updates[$field] = $resolved[$field];
+            }
+        }
+        foreach (['external_file_number', 'sponsoring_organization'] as $field) {
+            if ($values[$field] !== '' && (string) $sponsorship->{$field} !== $values[$field]) {
+                $updates[$field] = $values[$field];
+            }
+        }
+        if ($resolved['file_number'] && (string) $sponsorship->relation_id_number !== (string) $resolved['file_number']) {
+            $updates['relation_id_number'] = $resolved['file_number'];
+        }
+        if (!$sponsorship->internal_file_number && $resolved['file_number']) {
+            $updates['internal_file_number'] = $resolved['file_number'];
+        }
+        if ($resolved['type'] && $sponsorship->person_type !== $resolved['type']) {
+            $updates['person_type'] = $resolved['type'];
+        }
+        if ($updates) {
+            $sponsorship->fill($updates);
+            $sponsorship->addUpdater($userId);
+        }
+    }
+
+    private function applyImportGuardianData(?Data $guardian, array $values, bool $updateFromExcel, bool $checkOnly = false): void
+    {
+        if (!$guardian) {
+            return;
+        }
+        $provinceId = $values['province'] !== '' ? $this->findImportLocationId(Province::class, 'description', $values['province']) : null;
+        $cityId = $values['city'] !== '' ? $this->findImportLocationId(City::class, 'city', $values['city']) : null;
+        $candidates = [
+            'data_phone_number' => $values['phone'] !== '' ? $this->nationalPhone($values['phone']) : null,
+            'data_alt_phone_number' => $values['alt_phone'] !== '' ? $this->nationalPhone($values['alt_phone']) : null,
+            'data_current_address' => $values['address'] !== '' ? $values['address'] : null,
+            'data_city' => $cityId,
+            'data_province' => $provinceId,
+        ];
+        $updates = [];
+        foreach ($candidates as $field => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $current = $guardian->{$field};
+            if (($updateFromExcel || $current === null || $current === '') && (string) $current !== (string) $value) {
+                $updates[$field] = $value;
+            }
+        }
+        if ($updates && !$checkOnly) {
+            $guardian->fill($updates)->save();
+        }
+    }
+
+    private function findImportLocationId(string $model, string $column, string $value): ?int
+    {
+        $record = $model::where($column, $value)->first();
+        if (!$record) {
+            $normalized = $this->normalizeArabicText($value);
+            $record = $model::all()->first(fn ($item) => $this->normalizeArabicText((string) $item->{$column}) === $normalized);
+        }
+
+        return $record?->id;
+    }
+
     private function importedNameChanges(array $names, bool $apply, int $userId): array
     {
         $result = ['changes' => [], 'names_updated' => 0, 'names_skipped' => 0, 'name_errors' => []];
         foreach ($names as $entry) {
             $identity = $entry['identity'];
-            $canonical = ctype_digit($identity) ? (ltrim($identity, '0') ?: '0') : $identity;
-            $member = RePeople::where('person_id', $canonical)->first();
-            $oldName = $member ? trim(implode(' ', [$member->first_name, $member->second_name, $member->third_name, $member->last_name])) : '';
+            $resolved = $this->resolveImportPerson($entry['person_type'] ?? 'family_member', $identity);
+            $oldName = $resolved['site_name'];
             $result['changes'][] = [
                 'identity' => $identity, 'row' => $entry['row'], 'old_name' => $oldName,
-                'new_name' => $entry['name'], 'member_found' => $member !== null,
+                'new_name' => $entry['name'], 'member_found' => $resolved['record'] !== null,
+                'person_type' => $resolved['type'],
             ];
-            if (!$member) {
+            if (!$resolved['record']) {
                 $result['names_skipped']++;
                 continue;
             }
@@ -2917,20 +3238,34 @@ class SponsorshipController extends Controller
                 continue;
             }
             try {
-                $changed = DB::transaction(function () use ($entry, $identity, $canonical, $userId) {
+                $changed = DB::transaction(function () use ($entry, $identity, $resolved, $userId) {
                     $segments = NameSegmentation::segment($entry['name']);
                     $parts = [
                         'first_name' => $segments['first_name'], 'second_name' => $segments['father_name'],
                         'third_name' => $segments['grand_father_name'], 'last_name' => $segments['family_name'],
                     ];
+                    $identities = $this->importIdentityVariants($identity);
+                    $type = $resolved['type'];
                     $changed = false;
-                    foreach (RePeople::where('person_id', $canonical)->get() as $person) {
-                        if (array_intersect_key($person->getAttributes(), $parts) != $parts) {
-                            RePeople::whereKey($person->id)->update($parts);
-                            $changed = true;
-                        }
+
+                    if ($type === 'family_member') {
+                        $changed = RePeople::whereIn('person_id', $identities)->update($parts) > 0;
+                    } elseif ($type === 'breadwinner') {
+                        $changed = Data::whereIn('data_id_number', $identities)->update([
+                            'data_first_name' => $parts['first_name'], 'data_father_name' => $parts['second_name'],
+                            'data_grand_father_name' => $parts['third_name'], 'data_family_name' => $parts['last_name'],
+                        ]) > 0;
+                    } elseif (in_array($type, ['deceased_father', 'deceased_mother'], true)) {
+                        $idColumn = $type === 'deceased_father' ? 'father_id' : 'mother_id';
+                        $prefix = $type === 'deceased_father' ? 'father_' : 'mother_';
+                        $changed = DeadPepole::whereIn($idColumn, $identities)->update([
+                            $prefix.'first_name' => $parts['first_name'], $prefix.'second_name' => $parts['second_name'],
+                            $prefix.'third_name' => $parts['third_name'], $prefix.'last_name' => $parts['last_name'],
+                        ]) > 0;
+                    } elseif ($type === 'deceased_other') {
+                        $changed = AdditionalDeceased::whereIn('person_id', $identities)->update($parts) > 0;
                     }
-                    $identities = array_unique([$identity, $canonical, ctype_digit($canonical) ? str_pad($canonical, 9, '0', STR_PAD_LEFT) : $canonical]);
+
                     foreach (Sponsorship::whereIn('identity_number', $identities)->get() as $sponsorship) {
                         $updates = [];
                         if ($sponsorship->orphan_name !== $entry['name']) {
@@ -2938,6 +3273,7 @@ class SponsorshipController extends Controller
                         }
                         $guardianKey = trim((string) $sponsorship->guardian_identity_number);
                         $guardianKey = ctype_digit($guardianKey) ? (ltrim($guardianKey, '0') ?: '0') : $guardianKey;
+                        $canonical = ctype_digit($identity) ? (ltrim($identity, '0') ?: '0') : $identity;
                         if ($guardianKey === $canonical && $sponsorship->guardian_name !== $entry['name']) {
                             $updates['guardian_name'] = $entry['name'];
                         }
@@ -3048,6 +3384,9 @@ class SponsorshipController extends Controller
                 'guardian_identity_number' => $this->normalizeArabicText('هوية المعيل'),
                 'data_phone_number' => $this->normalizeArabicText('الهاتف'),
                 'data_alt_phone_number' => $this->normalizeArabicText('جوال بديل'),
+                'province' => $this->normalizeArabicText('المحافظة'),
+                'city' => $this->normalizeArabicText('المدينة'),
+                'address' => $this->normalizeArabicText('العنوان'),
                 'sponsoring_organization' => $this->normalizeArabicText('اسم الكافل'),
                 'sponsoring_organization_alt' => $this->normalizeArabicText('المؤسسة'),
                 'person_owner_identity_number' => $this->normalizeArabicText('هوية صاحب المحفظة'),
@@ -3096,7 +3435,7 @@ class SponsorshipController extends Controller
 
                 if ($request->boolean('update_sponsored_name') && $sponsoredIdentity !== '' && $sponsoredName !== '') {
                     $nameKey = ctype_digit($sponsoredIdentity) ? (ltrim($sponsoredIdentity, '0') ?: '0') : $sponsoredIdentity;
-                    $importedNames[$nameKey] = ['identity' => $sponsoredIdentity, 'name' => $sponsoredName, 'row' => $rowNumber];
+                    $importedNames[$nameKey] = ['identity' => $sponsoredIdentity, 'name' => $sponsoredName, 'row' => $rowNumber, 'person_type' => $personType];
                 }
 
                 // Log first 3 rows
@@ -3821,6 +4160,9 @@ class SponsorshipController extends Controller
                             ]);
                         }
                     }
+                } elseif ($this->convertPersonTypeToEnglish($personData['type']) === 'deceased_other') {
+                    $found = AdditionalDeceased::whereIn('person_id', $this->importIdentityVariants($identity))->exists();
+                    $targetTable = 'additional_deceased';
                 }
 
                 // 🆕 للأشخاص من نوع "فرد عائلة" - نتحقق من وجود المعيل
@@ -3912,7 +4254,7 @@ class SponsorshipController extends Controller
                         $oldAltPhone = trim($guardian->data_alt_phone_number ?? '');
 
                         // مقارنة رقم الهاتف الأساسي (فقط إذا كان الرقم الجديد غير فارغ)
-                        if (!empty($newPhone) && $oldPhone !== $newPhone) {
+                        if (!empty($newPhone) && $oldPhone !== $newPhone && ($request->boolean('update_from_excel') || empty($oldPhone))) {
                             $phoneChanges['phone'] = [
                                 'old' => $oldPhone ?: 'غير موجود',
                                 'new' => $newPhone
@@ -3922,7 +4264,7 @@ class SponsorshipController extends Controller
                         }
 
                         // مقارنة رقم الهاتف البديل (فقط إذا كان الرقم الجديد غير فارغ)
-                        if (!empty($newAltPhone) && $oldAltPhone !== $newAltPhone) {
+                        if (!empty($newAltPhone) && $oldAltPhone !== $newAltPhone && ($request->boolean('update_from_excel') || empty($oldAltPhone))) {
                             $phoneChanges['alt_phone'] = [
                                 'old' => $oldAltPhone ?: 'غير موجود',
                                 'new' => $newAltPhone
@@ -4051,6 +4393,11 @@ class SponsorshipController extends Controller
                 }
             }
 
+            $dataResolution = $this->buildImportDataResolution(
+                $rows, $columnMap, $requiredColumns,
+                $request->boolean('update_from_excel'), (int) $request->sponsor_id
+            );
+
             // إذا كان الطلب للفحص فقط، إرجاع النتائج مع قائمة الأشخاص المفقودين والمعيلين من السجل المدني
             if ($request->boolean('check_only')) {
                 $namePreview = $this->importedNameChanges($importedNames, false, $userId);
@@ -4110,6 +4457,7 @@ class SponsorshipController extends Controller
                     'validation' => [
                         'total_rows' => count($rows),
                         'name_changes' => $namePreview['changes'],
+                        'data_resolution' => $dataResolution,
                         'existing_persons' => $existingPersons, // 🆕 الأشخاص الموجودون مسبقاً في قاعدة البيانات
                         'missing_persons' => $missingPersons, // قائمة الأشخاص غير الموجودين نهائياً
                         'guardians_to_create' => $guardiansFromCivilRegistry, // 🆕 المعيلين من السجل المدني
@@ -4295,6 +4643,7 @@ class SponsorshipController extends Controller
             $skippedRows = []; // 🆕 قائمة الصفوف المتخطية
             $bankAccountsAddedForSkipped = 0; // 🆕 عداد للحسابات البنكية المضافة للكفالات المكررة
             $errors = [];
+            $rowResults = [];
 
             // 🆕 هويات موجودة مسبقاً لنفس الجمعية قبل بدء الاستيراد
             // (لتفريق "الكفالة القديمة المكررة" عن "صف ثانٍ لنفس الهوية داخل نفس الملف")
@@ -4367,6 +4716,8 @@ class SponsorshipController extends Controller
                     $bankName = ($bankNameIndex !== null) ? trim($row[$bankNameIndex] ?? '') : '';
                     $reGuardianName = ($reGuardianNameIndex !== null) ? trim($row[$reGuardianNameIndex] ?? '') : '';
                     $rePhoneNumber = ($rePhoneNumberIndex !== null) ? trim($row[$rePhoneNumberIndex] ?? '') : '';
+                    $importValues = $this->importRowValues($row, $columnMap, $requiredColumns);
+                    $importResolution = $this->resolveImportRow($importValues, $request->boolean('update_from_excel'));
 
                     // 🆕 إذا كان اسم المعيل فارغاً ولكن الهوية موجودة، نحاول جلبه من السجل المدني
                     if (empty($guardianName) && !empty($guardianIdentity)) {
@@ -4590,6 +4941,17 @@ class SponsorshipController extends Controller
                         }
                     }
 
+                    if ($importResolution['file_number']) {
+                        $internalFileNumber = $importResolution['file_number'];
+                        $foundInTable = $importResolution['type'] ?: $foundInTable;
+                    }
+                    if ($request->has('update_from_excel')) {
+                        $this->applyImportGuardianData(
+                            $importResolution['guardian_record'], $importValues,
+                            $request->boolean('update_from_excel')
+                        );
+                    }
+
                     // ========================================
                     // 🆕 إذا لم يتم العثور على الشخص - إدخال البيانات بدون relation_id_number
                     // ========================================
@@ -4607,9 +4969,10 @@ class SponsorshipController extends Controller
 
                     // 🆕 التحقق من عدم تكرار الكفالة لنفس الجمعية
                     $sponsorshipSkipped = false; // 🆕 علامة لتتبع ما إذا تم تخطي إنشاء الكفالة
-                    $duplicateSponsorship = Sponsorship::where('identity_number', $sponsoredIdentity)
+                    $duplicateSponsorships = Sponsorship::whereIn('identity_number', $this->importIdentityVariants($sponsoredIdentity))
                         ->where('sponsor_id', $request->sponsor_id)
-                        ->first();
+                        ->get();
+                    $duplicateSponsorship = $duplicateSponsorships->first();
 
                     // التحقق من وجود البنك أولاً (نحتاجه حتى لو الكفالة مكررة)
                     $bankId = null;
@@ -4633,41 +4996,34 @@ class SponsorshipController extends Controller
                     ]);
 
                     // 🆕 للمتوفين: هم أنفسهم المكفول والمعيل - guardian_identity_number = identity_number
+                    $isDeceasedType = $isDeceasedType || $importResolution['type'] === 'deceased_other';
+
+                    // 🆕 للمتوفين: هم أنفسهم المكفول والمعيل - guardian_identity_number = identity_number
                     $isPersonAsGuardian = $isGuardianType || $isDeceasedType;
 
                     if ($duplicateSponsorship) {
-                        // 🆕 تحديث حالة الكفالة للسجلات الموجودة مسبقاً فقط (عند اختلاف الحالة المحددة)
                         $statusChanged = false;
                         $requestedStatusId = (int) $request->sponsorship_status_id;
 
-                        if ($requestedStatusId > 0
-                            && isset($preExistingDuplicateIdentities[$normalizeIdentityKey($sponsoredIdentity)])
-                            && (int) $duplicateSponsorship->sponsorship_status_id !== $requestedStatusId) {
-                            $previousStatusId = (int) $duplicateSponsorship->sponsorship_status_id;
-
-                            $duplicateSponsorship->sponsorship_status_id = $requestedStatusId;
-                            $duplicateSponsorship->save(); // الـ Observer يزامن جدولي data و re_people لحظياً
-
-                            $statusChanged = true;
-                            $statusUpdatedCount++;
-
-                            $statusUpdatedRows[] = [
-                                'row' => $rowNumber,
-                                'identity' => $sponsoredIdentity,
-                                'name' => $sponsoredName,
-                                'from_status_id' => $previousStatusId,
-                                'to_status_id' => $requestedStatusId,
-                            ];
-
-                            Log::info('🔄 تم تحديث حالة كفالة موجودة مسبقاً أثناء الاستيراد', [
-                                'row' => $rowNumber,
-                                'identity_number' => $sponsoredIdentity,
-                                'sponsor_id' => $request->sponsor_id,
-                                'from_status_id' => $previousStatusId,
-                                'to_status_id' => $requestedStatusId,
-                                'existing_sponsorship_id' => $duplicateSponsorship->id,
-                            ]);
+                        foreach ($duplicateSponsorships as $existingSponsorship) {
+                            if ($requestedStatusId > 0
+                                && isset($preExistingDuplicateIdentities[$normalizeIdentityKey($sponsoredIdentity)])
+                                && (int) $existingSponsorship->sponsorship_status_id !== $requestedStatusId) {
+                                $previousStatusId = (int) $existingSponsorship->sponsorship_status_id;
+                                $existingSponsorship->sponsorship_status_id = $requestedStatusId;
+                                $existingSponsorship->save();
+                                $statusChanged = true;
+                                $statusUpdatedCount++;
+                                $statusUpdatedRows[] = [
+                                    'row' => $rowNumber, 'identity' => $sponsoredIdentity, 'name' => $sponsoredName,
+                                    'from_status_id' => $previousStatusId, 'to_status_id' => $requestedStatusId,
+                                ];
+                            }
+                            if ($request->has('update_from_excel')) {
+                                $this->applyImportResolution($existingSponsorship, $importResolution, $importValues, $userId);
+                            }
                         }
+                        $duplicateSponsorship->refresh();
 
                         Log::warning('⚠️ الكفالة موجودة مسبقاً - سيتم تخطي إنشاء كفالة جديدة ومحاولة إدخال البيانات البنكية', [
                             'row' => $rowNumber,
@@ -4691,9 +5047,9 @@ class SponsorshipController extends Controller
                         $bankAccountFileNumber = $duplicateSponsorship->relation_id_number ?: $duplicateSponsorship->internal_file_number;
 
                         // 🆕 إدخال البيانات البنكية للكفالة المكررة إذا كانت متوفرة
-                        if ($bankId && $bankAccountFileNumber) {
+                        if ($bankId && $bankAccountFileNumber && (!$request->has('update_from_excel') || $request->boolean('update_from_excel') || !GuardianBankAccount::where('guardian_registration', $bankAccountFileNumber)->where('check_account', 1)->exists())) {
                             // 🆕 للمعيل/المتوفي: هو نفسه المعيل
-                            $actualGuardianIdentity = $isPersonAsGuardian ? $sponsoredIdentity : $guardianIdentity;
+                            $actualGuardianIdentity = $importResolution['guardian_identity_number'] ?: ($isPersonAsGuardian ? $sponsoredIdentity : $guardianIdentity);
                             $accountOwnerIdentity = $actualGuardianIdentity;
 
                             if (!empty($personOwnerIdentityNumber)) {
@@ -4788,6 +5144,16 @@ class SponsorshipController extends Controller
                             }
                         }
 
+                        $rowResults[] = [
+                            'row' => $rowNumber,
+                            'identity_number' => $sponsoredIdentity,
+                            'sponsored_name' => $sponsoredName,
+                            'person_type' => $personType,
+                            'sponsorship_id' => $existingSponsorship->id,
+                            'outcome' => 'updated',
+                            'message' => 'تم تحديث الكفالة الموجودة',
+                        ];
+
                         continue; // الآن نتخطى بعد معالجة البيانات البنكية
                     }
 
@@ -4831,18 +5197,13 @@ class SponsorshipController extends Controller
                     $sponsorship = new Sponsorship();
                     // للمعيل/المتوفي: نخزن اسمه ورقمه في حقول المكفول
                     $sponsorship->identity_number = $sponsoredIdentity ?: null;
-                    $sponsorship->orphan_name = $sponsoredName ?: null;
+                    $sponsorship->orphan_name = $importResolution['orphan_name'] ?: null;
 
                     // 🆕 للمعيل/المتوفي: هم أنفسهم المكفول والمعيل
                     // guardian_identity_number = identity_number (رقم هويتهم)
                     // guardian_name = orphan_name (نفس الاسم)
-                    if ($isPersonAsGuardian) {
-                        $sponsorship->guardian_name = $sponsoredName ?: null; // نفس الاسم
-                        $sponsorship->guardian_identity_number = $sponsoredIdentity; // نفس رقم الهوية
-                    } else {
-                        $sponsorship->guardian_name = $guardianName ?: null;
-                        $sponsorship->guardian_identity_number = $guardianIdentity;
-                    }
+                    $sponsorship->guardian_name = $importResolution['guardian_name'] ?: null;
+                    $sponsorship->guardian_identity_number = $importResolution['guardian_identity_number'] ?: null;
                     $sponsorship->relation_id_number = $internalFileNumber; // رقم الربط الداخلي (مخفي)
                     $sponsorship->internal_file_number = $displayFileNumber; // الرقم المعروض للمستخدم
                     $sponsorship->external_file_number = $externalFileNumber ?: null;
@@ -4852,7 +5213,7 @@ class SponsorshipController extends Controller
                     // استخدام الحالة المحددة أو "جديد" (ID = 4) كحالة افتراضية
                     $sponsorship->sponsorship_status_id = $request->sponsorship_status_id ?: 4;
                     // ✅ حفظ نوع الشخص بالإنجليزية (تحويل من العربية)
-                    $sponsorship->person_type = $this->convertPersonTypeToEnglish($personType);
+                    $sponsorship->person_type = $importResolution['type'];
                     $sponsorship->created_by = $userId;
                     $sponsorship->save();
 
@@ -4879,11 +5240,11 @@ class SponsorshipController extends Controller
                     // هذا يضمن أن guardian_registration لن يكون null أبداً
                     $bankAccountFileNumber = $internalFileNumber ?: $displayFileNumber;
 
-                    if ($bankId && $bankAccountFileNumber) {
+                    if ($bankId && $bankAccountFileNumber && (!$request->has('update_from_excel') || $request->boolean('update_from_excel') || !GuardianBankAccount::where('guardian_registration', $bankAccountFileNumber)->where('check_account', 1)->exists())) {
                         // 🎯 تحديد رقم هوية المعيل بشكل قاطع (بغض النظر عن نوع الشخص)
                         // في حالة المعيل/المتوفي: يكون نفسه المكفول (sponsoredIdentity)
                         // في الحالات الأخرى: نستخدم guardianIdentity
-                        $actualGuardianIdentity = $isPersonAsGuardian ? $sponsoredIdentity : $guardianIdentity;
+                        $actualGuardianIdentity = $importResolution['guardian_identity_number'] ?: ($isPersonAsGuardian ? $sponsoredIdentity : $guardianIdentity);
 
                         // ✅ person_owner_identity_number: رقم هوية صاحب الحساب البنكي (من عمود "هوية المحفظة")
                         // 🔥 CRITICAL FIX: التأكد من أن القيمة هي رقم هوية وليس رقم ملف خارجي
@@ -5042,6 +5403,15 @@ class SponsorshipController extends Controller
                     }
 
                     $successCount++;
+                    $rowResults[] = [
+                        'row' => $rowNumber,
+                        'identity_number' => $sponsoredIdentity,
+                        'sponsored_name' => $sponsoredName,
+                        'person_type' => $personType,
+                        'sponsorship_id' => $sponsorship->id,
+                        'outcome' => 'created',
+                        'message' => 'تم إنشاء الكفالة',
+                    ];
 
                     // 🆕 تحديث عدادات الربط
                     if ($internalFileNumber) {
@@ -5064,6 +5434,15 @@ class SponsorshipController extends Controller
                     DB::rollBack();
                     $errorCount++;
                     $errors[] = "الصف {$rowNumber}: {$e->getMessage()}";
+                    $rowResults[] = [
+                        'row' => $rowNumber,
+                        'identity_number' => $sponsoredIdentity ?? '',
+                        'sponsored_name' => $sponsoredName ?? '',
+                        'person_type' => $personType ?? '',
+                        'sponsorship_id' => null,
+                        'outcome' => 'error',
+                        'message' => $e->getMessage(),
+                    ];
 
                     Log::error("❌ خطأ في استيراد الصف {$rowNumber}", [
                         'error' => $e->getMessage(),
@@ -5098,6 +5477,7 @@ class SponsorshipController extends Controller
                 ],
                 'skipped_rows' => $skippedRows, // 🆕 تفاصيل الصفوف المتخطية
                 'status_updated_rows' => $statusUpdatedRows, // 🆕 تفاصيل الكفالات التي تم تحديث حالتها
+                'row_results' => $rowResults,
                 'errors' => $errors,
             ];
 
@@ -5288,6 +5668,12 @@ class SponsorshipController extends Controller
             'الأم المتوفية' => 'deceased_mother',
             'أم متوفية' => 'deceased_mother',
             'ام متوفية' => 'deceased_mother',
+
+            'متوفى اخر' => 'deceased_other',
+            'متوفي اخر' => 'deceased_other',
+            'المتوفى الاخر' => 'deceased_other',
+            'شخص متوفى' => 'deceased_other',
+            'deceased_other' => 'deceased_other',
         ];
 
         // البحث في الخريطة بالنص الأصلي

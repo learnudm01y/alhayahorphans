@@ -1,3 +1,4 @@
+using Alhayah.LocalServer.Authentication;
 using System.Data.Common;
 using System.Text.Json;
 using Alhayah.Contracts.Domain;
@@ -349,23 +350,23 @@ public sealed class LocalChangeFeedTests
 
     private sealed class FailChangeLogInsertInterceptor : DbCommandInterceptor
     {
-        public override InterceptionResult<int> CommandExecuting(
+        public override InterceptionResult<int> NonQueryExecuting(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result)
         {
             ThrowForChangeLog(command);
-            return base.CommandExecuting(command, eventData, result);
+            return base.NonQueryExecuting(command, eventData, result);
         }
 
-        public override ValueTask<InterceptionResult<int>> CommandExecutingAsync(
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
             ThrowForChangeLog(command);
-            return base.CommandExecutingAsync(command, eventData, result, cancellationToken);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
 
         private static void ThrowForChangeLog(DbCommand command)

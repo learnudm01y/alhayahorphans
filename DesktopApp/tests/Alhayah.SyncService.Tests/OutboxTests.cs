@@ -225,7 +225,7 @@ public sealed class OutboxTests
             InitialDelay = TimeSpan.FromSeconds(1),
             MaximumDelay = TimeSpan.FromSeconds(8)
         },
-        jitter);
+        jitter ?? (() => 0.5));
 
     private static OutboxProcessor CreateProcessor(
         SynchronizationTestHarness harness,

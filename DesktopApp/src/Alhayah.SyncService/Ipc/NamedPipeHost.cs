@@ -192,7 +192,7 @@ public sealed class NamedPipeHost : IAsyncDisposable
 
         _connectionSlots = new SemaphoreSlim(_options.MaxConcurrentConnections);
         _isRunning = true;
-        _acceptLoop = Task.Run(() => AcceptLoopAsync(_lifetime.Token), CancellationToken.None);
+        _acceptLoop = AcceptLoopAsync(_lifetime.Token);
         _logger.LogInformation(new EventId(27001), "The sync-service IPC host started.");
         return Task.CompletedTask;
     }

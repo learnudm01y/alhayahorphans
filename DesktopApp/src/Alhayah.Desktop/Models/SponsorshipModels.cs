@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -186,12 +187,7 @@ public sealed record SponsorshipSaveResult(bool Committed, RepositoryEntity? Rec
 
 public sealed record SponsorshipFinancialTotal(string Status, string CurrencyCode, decimal Amount);
 
-public sealed record SponsorshipFinancialProjection(
-    bool IsAvailable,
-    IReadOnlyList<SponsorshipFinancialTotal>? Totals,
-    string ReasonCode,
-    int SkippedCount,
-    IReadOnlyList<string> StateCaveats)
+public sealed record SponsorshipFinancialProjection
 {
     private static readonly string[] AllowedReasonCodes =
     [
@@ -214,6 +210,12 @@ public sealed record SponsorshipFinancialProjection(
         ("unconfirmed_local_work", "لم يؤكد الخادم آخر إجراء على السجل؛ النسخة المخزنة قد تكون أقدم من نسخة الخادم.")
     ];
 
+    public SponsorshipFinancialProjection(
+        bool IsAvailable,
+        IReadOnlyList<SponsorshipFinancialTotal>? Totals,
+        string ReasonCode,
+        int SkippedCount,
+        IReadOnlyList<string> StateCaveats)
     {
         if (!AllowedReasonCodes.Contains(ReasonCode, StringComparer.Ordinal))
         {
@@ -234,8 +236,18 @@ public sealed record SponsorshipFinancialProjection(
             }
         }
 
-        StateCaveats = caveats;
+        this.IsAvailable = IsAvailable;
+        this.Totals = Totals;
+        this.ReasonCode = ReasonCode;
+        this.SkippedCount = SkippedCount;
+        this.StateCaveats = caveats;
     }
+
+    public bool IsAvailable { get; init; }
+    public IReadOnlyList<SponsorshipFinancialTotal>? Totals { get; init; }
+    public string ReasonCode { get; init; }
+    public int SkippedCount { get; init; }
+    public IReadOnlyList<string> StateCaveats { get; init; }
 
     /// <summary>The signed grant does not allow the local entitlement query at all.</summary>
     public static SponsorshipFinancialProjection Unavailable { get; } =

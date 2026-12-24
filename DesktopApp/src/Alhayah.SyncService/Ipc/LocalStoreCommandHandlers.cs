@@ -145,10 +145,10 @@ public sealed class LocalStoreCommandHandlers : ILocalStoreCommandHandler
         }
     }
 
-    private async Task<LocalSession> LoginAsync(SyncServiceRequest request, CancellationToken cancellationToken)
+    private async Task<Alhayah.Contracts.Ipc.LocalSession> LoginAsync(SyncServiceRequest request, CancellationToken cancellationToken)
     {
         LoginRequest login = Deserialize<LoginRequest>(request);
-        LocalSession session = await _authentication.LoginAsync(login, cancellationToken).ConfigureAwait(false);
+        Alhayah.Contracts.Ipc.LocalSession session = await _authentication.LoginAsync(login, cancellationToken).ConfigureAwait(false);
         await RecordAuditAsync(
             request,
             session.UserId,

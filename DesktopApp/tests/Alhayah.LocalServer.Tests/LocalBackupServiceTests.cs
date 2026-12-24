@@ -43,6 +43,7 @@ public sealed class LocalBackupServiceTests
     public async Task MigrateAsync_WhenMigrationFailsAfterBackup_PreservesRestorablePreMigrationData()
     {
         using LocalServerTestHarness harness = new();
+        string restoredPath = Path.Combine(harness.RootPath, "restored-before-migration", "alhayah-local.db");
         Disbursement existing = LocalServerTestHarness.CreateDisbursement(12.00m);
         LocalDbContext context = harness.CreateContext();
         await using (context.ConfigureAwait(false))
@@ -57,7 +58,6 @@ public sealed class LocalBackupServiceTests
             await Assert.ThrowsAsync<SqliteException>(() => migrationService.MigrateAsync());
 
             string backupPath = Assert.Single(Directory.GetFiles(harness.Storage.BackupDirectory, "*.db"));
-            string restoredPath = Path.Combine(harness.RootPath, "restored-before-migration", "alhayah-local.db");
             await backupService.RestoreBackupAsync(backupPath, restoredPath);
         }
 
