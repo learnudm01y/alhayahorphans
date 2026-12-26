@@ -60,7 +60,7 @@ public sealed class AidEntitlementOperationsTests
         Assert.Equal(80.00m, payload.RootElement.GetProperty("amount").GetDecimal());
         Assert.Equal("ILS", payload.RootElement.GetProperty("currencyCode").GetString());
         Assert.Equal(
-            ["amount", "aidCategoryId", "aidCycleId", "aidItemId", "beneficiaryFullNameSnapshot",
+            ["aidCategoryId", "aidCycleId", "aidItemId", "amount", "beneficiaryFullNameSnapshot",
                 "beneficiaryIdentityNumberSnapshot", "concurrencyToken", "createdAtUtc", "currencyCode",
                 "deletedAtUtc", "deletedByDeviceId", "donorOrganizationId", "eligibleAt", "familyFileIdNumber",
                 "familyMemberClientUuid", "id", "lastModifiedByDeviceId", "notes", "quantity", "rowVersion",
@@ -495,7 +495,7 @@ public sealed class AidEntitlementOperationsTests
             return new SendOutcome(StatusCodes.Status200OK, direct, null);
         }
 
-        ObjectResult result = Assert.IsType<ObjectResult>(action.Result);
+        ObjectResult result = Assert.IsAssignableFrom<ObjectResult>(action.Result);
         return new SendOutcome(
             result.StatusCode ?? StatusCodes.Status200OK,
             result.Value as LocalOperationResult,

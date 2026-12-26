@@ -47,7 +47,7 @@ class SendBulkSmsJob implements ShouldQueue
             if ($i > 0) sleep(self::CHUNK_DELAY);
 
             $res = $sms->send($chunk, $this->message, $this->sender);
-            $this->log($res, count($chunk));
+            $this->log($res, $chunk);
             if ($this->mustStop($res)) break;
         }
     }
@@ -60,20 +60,40 @@ class SendBulkSmsJob implements ShouldQueue
             if ($i > 0) sleep(self::CHUNK_DELAY);
 
             $res = $sms->sendVar($this->sender, $this->mobileColumn, $this->message, $chunk);
-            $this->log($res, count($chunk));
+            $this->log($res, $chunk);
             if ($this->mustStop($res)) break;
         }
     }
 
-    private function log(array $res, int $count): void
+    private function log(array $res, array $rows): void
     {
-        SmsLog::fromResponse($res, [
+        $log = SmsLog::fromResponse($res, [
             'user_id'    => $this->userId,
             'type'       => $this->type,
             'sender'     => $this->sender,
-            'recipients' => $count,
+            'recipients' => count($rows),
             'message'    => $this->message,
         ]);
+
+        $details = $this->type === 'excel'
+            ? array_map(function (array $row): array {
+                $message = preg_replace_callback(
+                    '/\{([^{}]+)\}/u',
+                    fn (array $matches): string => (string) ($row[$matches[1]] ?? ''),
+                    $this->message
+                );
+
+                return [
+                    'mobile'  => (string) ($row[$this->mobileColumn] ?? ''),
+                    'message' => $message ?? $this->message,
+                ];
+            }, $rows)
+            : array_map(fn (string $mobile): array => [
+                'mobile'  => $mobile,
+                'message' => $this->message,
+            ], $rows);
+
+        $log->recipientDetails()->createMany($details);
     }
 
     /** أخطاء لا فائدة من متابعة الدفعات بعدها */

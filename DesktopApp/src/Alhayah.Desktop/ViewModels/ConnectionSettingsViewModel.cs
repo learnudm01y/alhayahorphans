@@ -283,8 +283,8 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         {
             Conflicts.Clear();
             OnPropertyChanged(nameof(ConflictCount));
-            StatusMessage = "عرض إعدادات الاتصال وتعديلها ومراجعة التعارضات متاح للمدير فقط.";
-            ConflictStatusText = "مراجعة التعارضات متاحة للمدير فقط.";
+            StatusMessage = "عرض إعدادات الاتصال وتعديلها ومراجعة التعارضات متاح لحساب المدير فقط.";
+            ConflictStatusText = "مراجعة التعارضات متاحة لحساب المدير فقط.";
             return;
         }
 
@@ -296,7 +296,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         }
         catch (UnauthorizedAccessException)
         {
-            StatusMessage = "إعدادات الاتصال متاحة للمدير فقط.";
+            StatusMessage = "إعدادات الاتصال متاحة لحساب المدير فقط.";
         }
         catch (Exception)
         {
@@ -331,7 +331,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         }
         catch (UnauthorizedAccessException)
         {
-            StatusMessage = "حفظ الإعدادات وتدوير البصمات متاح للمدير فقط.";
+            StatusMessage = "حفظ الإعدادات وتدوير البصمات متاح لحساب المدير فقط.";
         }
         catch (OperationCanceledException)
         {
@@ -364,7 +364,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         }
         catch (UnauthorizedAccessException)
         {
-            StatusMessage = "استعادة الافتراضيات متاحة للمدير فقط.";
+            StatusMessage = "استعادة الافتراضيات متاحة لحساب المدير فقط.";
         }
         catch (Exception)
         {
@@ -426,7 +426,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         }
         catch (UnauthorizedAccessException)
         {
-            StatusMessage = "فحص الاتصال متاح للمدير فقط؛ تبقى الأعمال المحلية متاحة.";
+            StatusMessage = "فحص الاتصال متاح لحساب المدير فقط؛ تبقى الأعمال المحلية متاحة.";
         }
         catch (Exception)
         {
@@ -556,7 +556,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
         {
             Conflicts.Clear();
             OnPropertyChanged(nameof(ConflictCount));
-            ConflictStatusText = "مراجعة التعارضات متاحة للمدير فقط.";
+            ConflictStatusText = "مراجعة التعارضات متاحة لحساب المدير فقط.";
             return;
         }
 
@@ -572,7 +572,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
             OnPropertyChanged(nameof(ConflictCount));
             ConflictStatusText = conflicts.Count == 0
                 ? "لا توجد تعارضات معلقة."
-                : $"عدد التعارضات المعلقة: {conflicts.Count.ToString(CultureInfo.InvariantCulture)}. مراجعتها متاحة للمدير فقط.";
+                : $"عدد التعارضات المعلقة: {conflicts.Count.ToString(CultureInfo.InvariantCulture)}. مراجعتها متاحة لحساب المدير فقط.";
         }
         catch (Exception)
         {
@@ -754,7 +754,7 @@ public sealed class ConnectionSettingsViewModel : ViewModelBase
             return true;
         }
 
-        StatusMessage = "هذا الإجراء متاح للمدير فقط؛ يمكن متابعة الأعمال المحلية المصرح بها.";
+        StatusMessage = "هذا الإجراء متاح لحساب المدير فقط؛ يمكن متابعة الأعمال المحلية المصرح بها.";
         return false;
     }
 

@@ -21,6 +21,13 @@
         </button>
     </li>
 @endcan
+@can('عرض سجل الرسائل')
+    <li class="ops-grp-admin">
+        <a href="{{ route('admin.records.management.smsLogs', $recordId) }}" class="dropdown-item">
+            <i class="bi bi-chat-left-text me-2"></i>سجل الرسائل المرسلة
+        </a>
+    </li>
+@endcan
 @include('admin.dashboard.records_management.partials.guardian_to_civil_registry', [
     'dropdownItem' => true,
     'recordId' => $recordId,

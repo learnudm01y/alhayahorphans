@@ -282,6 +282,15 @@
                             رفع ملف Excel
                         </button>
 
+                        <button type="button" class="btn btn-light-primary btn-sm" data-bs-toggle="modal" data-bs-target="#bulkAddIdentitiesModal">
+                            <i class="ki-duotone ki-user-tick fs-2">
+                                <span class="path1"></span>
+                                <span class="path2"></span>
+                                <span class="path3"></span>
+                            </i>
+                            أضف هويات
+                        </button>
+
                         <!-- أزرار التصدير -->
                         <button type="button" class="btn btn-success btn-sm" id="export_excel_full_btn">
                             <i class="ki-duotone ki-file-down fs-2">
@@ -588,6 +597,121 @@
                             <span class="path2"></span>
                         </i>
                         تنفيذ الاستيراد
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal for Bulk Add by Identities -->
+<div class="modal fade" id="bulkAddIdentitiesModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="fw-bold">أضف هويات للكفالات</h2>
+                <div class="btn btn-icon btn-sm btn-active-icon-primary" data-bs-dismiss="modal">
+                    <i class="ki-duotone ki-cross fs-1">
+                        <span class="path1"></span>
+                        <span class="path2"></span>
+                    </i>
+                </div>
+            </div>
+
+            <form id="bulkAddIdentitiesForm">
+                @csrf
+                <div class="modal-body py-8 px-lg-14">
+                    <div class="row g-4 mb-5">
+                        <div class="col-md-4">
+                            <label class="required fs-6 fw-semibold mb-2">المؤسسة الكافلة</label>
+                            <select class="form-select form-select-solid" id="bulk_identities_sponsor_id" name="sponsor_id" required>
+                                <option value="">اختر المؤسسة...</option>
+                                @foreach($sponsors as $sponsor)
+                                    <option value="{{ $sponsor->id }}">{{ $sponsor->sponsor_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="required fs-6 fw-semibold mb-2">نوع الكفالة</label>
+                            <select class="form-select form-select-solid" id="bulk_identities_type_id" name="sponsorship_type_id" required>
+                                <option value="">اختر نوع الكفالة...</option>
+                                @foreach($sponsorshipTypes as $type)
+                                    <option value="{{ $type->id }}">{{ $type->description }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="required fs-6 fw-semibold mb-2">حالة الكفالة</label>
+                            <select class="form-select form-select-solid" id="bulk_identities_status_id" name="sponsorship_status_id" required>
+                                <option value="">اختر حالة الكفالة...</option>
+                                @foreach($sponsorshipStatuses as $status)
+                                    <option value="{{ $status->id }}">{{ $status->description }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="row g-4 mb-5">
+                        <div class="col-md-5">
+                            <label class="fs-6 fw-semibold mb-2">نوع الشخص الافتراضي لغير المسجلين بالموقع</label>
+                            <select class="form-select form-select-solid" id="bulk_identities_default_person_type" name="default_person_type">
+                                <option value="family_member" selected>فرد أسرة</option>
+                                <option value="breadwinner">معيل</option>
+                                <option value="deceased_father">أب متوفي</option>
+                                <option value="deceased_mother">أم متوفية</option>
+                                <option value="deceased_other">متوفى آخر</option>
+                            </select>
+                            <div class="form-text">الموجودون في قاعدة بيانات الموقع يُكتشف نوعهم وبياناتهم ومعيلهم تلقائياً.</div>
+                        </div>
+
+                        <div class="col-md-7">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="required fs-6 fw-semibold mb-0" for="bulk_identities_text">أرقام الهويات (رقم هوية في كل سطر)</label>
+                                <span class="badge badge-light-primary" id="bulk_identities_counter">0 رقم</span>
+                            </div>
+                            <textarea class="form-control form-control-solid font-monospace" id="bulk_identities_text" name="identities_text" rows="7" dir="ltr" placeholder="401234567&#10;402345678&#10;403456789" required></textarea>
+                            <div class="form-text">يُقبل إدخال أكثر من رقم هوية فوق بعضها (9 أرقام لكل هوية، وتُحوّل الأرقام العربية تلقائياً وتُزال التكرارات).</div>
+                        </div>
+                    </div>
+
+                    <div id="bulk_identities_preview" class="mt-4" hidden>
+                        <div class="d-flex flex-wrap gap-2 mb-4" id="bulk_identities_summary_badges"></div>
+
+                        <div class="alert alert-warning py-3 mb-4" id="bulk_identities_warnings" hidden></div>
+
+                        <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                            <table class="table table-row-bordered table-sm align-middle fs-7 mb-0">
+                                <thead class="bg-light fw-bold">
+                                    <tr>
+                                        <th>#</th>
+                                        <th>رقم الهوية</th>
+                                        <th>المصدر / الحالة</th>
+                                        <th>نوع الشخص</th>
+                                        <th>اسم المكفول</th>
+                                        <th>المعيل</th>
+                                        <th>رقم الملف</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bulk_identities_preview_tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">إلغاء</button>
+                    <button type="button" class="btn btn-info" id="check_bulk_identities_btn">
+                        <i class="ki-duotone ki-magnifier fs-2">
+                            <span class="path1"></span>
+                            <span class="path2"></span>
+                        </i>
+                        فحص الهويات
+                    </button>
+                    <button type="button" class="btn btn-primary" id="submit_bulk_identities_btn" style="display: none;">
+                        <i class="ki-duotone ki-check fs-2"></i>
+                        تأكيد الإضافة
                     </button>
                 </div>
             </form>
@@ -3086,8 +3210,8 @@
                         const percent = status.stage === 'completed' ? 100 : (total > 0 ? Math.min(98, Math.round(processed / total * 100)) : 0);
                         $('#import_progress_bar').css('width', percent + '%').attr('aria-valuenow', percent);
                         $('#import_progress_text').text(percent + '%');
-                        $('#check_file_btn, #import_submit_btn').prop('disabled', sponsorshipImportPending);
-                        $('#importExcelForm input, #importExcelForm select').prop('disabled', sponsorshipImportPending);
+                        $('#check_file_btn, #import_submit_btn, #check_bulk_identities_btn, #submit_bulk_identities_btn').prop('disabled', sponsorshipImportPending);
+                        $('#importExcelForm input, #importExcelForm select, #bulkAddIdentitiesForm input, #bulkAddIdentitiesForm select, #bulkAddIdentitiesForm textarea').prop('disabled', sponsorshipImportPending);
                         if (sponsorshipImportPending) {
                             sponsorshipImportTimer = setTimeout(() => pollSponsorshipImport(notify), 3000);
                             return;
@@ -3103,7 +3227,7 @@
                                     $('#sponsorships-table').DataTable().ajax.reload();
                                 }
                                 if (notify) {
-                                    $('#importExcelModal').modal('hide');
+                                    $('#importExcelModal, #bulkAddIdentitiesModal').modal('hide');
                                     showSponsorshipImportResult(status.result);
                                 }
                             }
@@ -4836,6 +4960,242 @@
                 $('#import_sponsor_id, #import_sponsorship_type_id, #import_sponsorship_status_id').val('').trigger('change');
 
                 // تنظيف modal backdrop للتأكد
+                cleanupModalBackdrop();
+            });
+
+            // ====================================================================
+            // إضافة هويات متعددة للكفالات (أضف هويات)
+            // ====================================================================
+            $('#bulk_identities_sponsor_id, #bulk_identities_type_id, #bulk_identities_status_id').select2({
+                dropdownParent: $('#bulkAddIdentitiesModal'),
+                width: '100%'
+            });
+
+            function updateBulkIdentitiesCounter() {
+                const lines = ($('#bulk_identities_text').val() || '')
+                    .split(/\r\n|\r|\n/)
+                    .map(line => line.trim())
+                    .filter(Boolean);
+                $('#bulk_identities_counter').text(lines.length + ' سطر');
+            }
+
+            function resetBulkIdentitiesPreview() {
+                $('#submit_bulk_identities_btn').hide();
+                $('#bulk_identities_preview').prop('hidden', true);
+                $('#bulk_identities_summary_badges, #bulk_identities_preview_tbody').empty();
+                $('#bulk_identities_warnings').prop('hidden', true).empty();
+            }
+
+            $('#bulk_identities_text').on('input', function() {
+                updateBulkIdentitiesCounter();
+                if (!sponsorshipImportPending) {
+                    resetBulkIdentitiesPreview();
+                }
+            });
+
+            $('#bulkAddIdentitiesForm').on('change', 'select', function() {
+                if (!sponsorshipImportPending) {
+                    resetBulkIdentitiesPreview();
+                }
+            });
+
+            function renderBulkIdentitiesPreview(response) {
+                const meta = response.identities_meta || {};
+                const rows = meta.detected_rows || [];
+                const invalidLines = meta.invalid_lines || [];
+                const duplicateInputLines = meta.duplicate_input_lines || [];
+
+                let siteCount = 0;
+                let civilCount = 0;
+                let notFoundCount = 0;
+                let existingSameSponsorCount = 0;
+
+                const $tbody = $('#bulk_identities_preview_tbody').empty();
+                rows.forEach(function(item, index) {
+                    if (item.detected_from === 'site') siteCount++;
+                    else if (item.detected_from === 'civil_registry') civilCount++;
+                    else notFoundCount++;
+                    if (item.existing_same_sponsor) existingSameSponsorCount++;
+
+                    const $tr = $('<tr>');
+                    $tr.append($('<td>').text(index + 1));
+                    $tr.append($('<td class="font-monospace">').text(item.identity || ''));
+
+                    const $statusTd = $('<td>');
+                    if (item.detected_from === 'site') {
+                        $statusTd.append($('<span class="badge badge-light-success me-1">').text('موجود بالموقع'));
+                    } else if (item.detected_from === 'civil_registry') {
+                        $statusTd.append($('<span class="badge badge-light-info me-1">').text('السجل المدني'));
+                    } else {
+                        $statusTd.append($('<span class="badge badge-light-danger me-1">').text('غير موجود'));
+                    }
+                    if (item.existing_same_sponsor) {
+                        $statusTd.append($('<span class="badge badge-light-warning">').text('مكرر لدى نفس المؤسسة'));
+                    }
+                    $tr.append($statusTd);
+                    $tr.append($('<td>').text(item.person_type_label || ''));
+                    $tr.append($('<td>').text(item.name || '-'));
+                    $tr.append($('<td>').text(item.guardian_name || '-'));
+                    $tr.append($('<td class="font-monospace">').text(item.file_number || '-'));
+                    $tbody.append($tr);
+                });
+
+                const $badges = $('#bulk_identities_summary_badges').empty();
+                [
+                    ['الإجمالي الصالح: ' + rows.length, 'badge-light-primary'],
+                    ['موجود بالموقع: ' + siteCount, 'badge-light-success'],
+                    ['السجل المدني: ' + civilCount, 'badge-light-info'],
+                    ['مكرر لنفس المؤسسة: ' + existingSameSponsorCount, 'badge-light-warning'],
+                    ['غير موجود: ' + notFoundCount, 'badge-light-danger'],
+                    ['مكرر بالنص: ' + duplicateInputLines.length, 'badge-light-secondary'],
+                    ['أسطر غير صالحة: ' + invalidLines.length, 'badge-light-dark'],
+                ].forEach(function(pair) {
+                    $badges.append($('<span>').addClass('badge fs-7 ' + pair[1]).text(pair[0]));
+                });
+
+                const $warnings = $('#bulk_identities_warnings').empty();
+                const warningLines = [];
+                invalidLines.forEach(function(inv) {
+                    warningLines.push('سطر ' + inv.line + ' (' + inv.raw + '): ' + inv.reason);
+                });
+                duplicateInputLines.forEach(function(dup) {
+                    warningLines.push('سطر ' + dup.line + ' (' + dup.identity + '): رقم هوية مكرر في القائمة وسيُعالج مرة واحدة');
+                });
+                if (warningLines.length > 0) {
+                    warningLines.forEach(function(msg) {
+                        $warnings.append($('<div>').text(msg));
+                    });
+                    $warnings.prop('hidden', false);
+                } else {
+                    $warnings.prop('hidden', true);
+                }
+
+                $('#bulk_identities_preview').prop('hidden', false);
+                if (rows.length > 0) {
+                    $('#submit_bulk_identities_btn').show();
+                } else {
+                    $('#submit_bulk_identities_btn').hide();
+                }
+            }
+
+            $('#check_bulk_identities_btn').on('click', function() {
+                if (sponsorshipImportPending) {
+                    return;
+                }
+                const sponsorId = $('#bulk_identities_sponsor_id').val();
+                const typeId = $('#bulk_identities_type_id').val();
+                const statusId = $('#bulk_identities_status_id').val();
+                const identitiesText = ($('#bulk_identities_text').val() || '').trim();
+
+                if (!sponsorId || !typeId || !statusId || !identitiesText) {
+                    Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'يرجى اختيار المؤسسة ونوع الكفالة وحالة الكفالة وإدخال أرقام الهويات.' });
+                    return;
+                }
+
+                const $btn = $(this);
+                $btn.prop('disabled', true);
+                resetBulkIdentitiesPreview();
+
+                $.ajax({
+                    url: "{{ route('admin.sponsorships.import-identities') }}",
+                    type: 'POST',
+                    data: {
+                        _token: '{{ csrf_token() }}',
+                        sponsor_id: sponsorId,
+                        sponsorship_type_id: typeId,
+                        sponsorship_status_id: statusId,
+                        default_person_type: $('#bulk_identities_default_person_type').val(),
+                        identities_text: identitiesText,
+                        check_only: 1,
+                    },
+                    success: function(response) {
+                        renderBulkIdentitiesPreview(response);
+                    },
+                    error: function(xhr) {
+                        if (xhr.responseJSON && xhr.responseJSON.identities_meta) {
+                            renderBulkIdentitiesPreview(xhr.responseJSON);
+                        }
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'تعذر الفحص',
+                            text: xhr.responseJSON?.message || 'حدث خطأ أثناء فحص الهويات',
+                        });
+                    },
+                    complete: function() {
+                        $btn.prop('disabled', sponsorshipImportPending);
+                    },
+                });
+            });
+
+            $('#submit_bulk_identities_btn').on('click', function() {
+                if (sponsorshipImportPending) {
+                    return;
+                }
+                const sponsorId = $('#bulk_identities_sponsor_id').val();
+                const typeId = $('#bulk_identities_type_id').val();
+                const statusId = $('#bulk_identities_status_id').val();
+                const identitiesText = ($('#bulk_identities_text').val() || '').trim();
+
+                if (!sponsorId || !typeId || !statusId || !identitiesText) {
+                    Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'يرجى استكمال الحقول المطلوبة.' });
+                    return;
+                }
+
+                sponsorshipImportId = null;
+                sponsorshipImportNotified = false;
+                sponsorshipImportResult = null;
+                $('#sponsorship_import_result, #sponsorship_import_report').prop('hidden', true);
+
+                const $btn = $(this);
+                $btn.prop('disabled', true);
+                $('#check_bulk_identities_btn').prop('disabled', true);
+
+                $.ajax({
+                    url: "{{ route('admin.sponsorships.import-identities') }}",
+                    type: 'POST',
+                    data: {
+                        _token: '{{ csrf_token() }}',
+                        sponsor_id: sponsorId,
+                        sponsorship_type_id: typeId,
+                        sponsorship_status_id: statusId,
+                        default_person_type: $('#bulk_identities_default_person_type').val(),
+                        identities_text: identitiesText,
+                        check_only: 0,
+                    },
+                    success: function(response) {
+                        if (response.success && response.import_id) {
+                            sponsorshipImportId = response.import_id;
+                            sponsorshipImportPending = true;
+                            $('#bulkAddIdentitiesModal').modal('hide');
+                            $('#sponsorship_background_import').prop('hidden', false);
+                            $('#sponsorship_background_status').text('بانتظار الوركر');
+                            pollSponsorshipImport(true);
+                        } else {
+                            Swal.fire({ icon: 'error', title: 'فشلت الإضافة', text: response.message || 'تعذر بدء عملية الإضافة' });
+                        }
+                    },
+                    error: function(xhr) {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'فشلت الإضافة',
+                            text: xhr.responseJSON?.message || 'حدث خطأ أثناء إرسال الهويات للإضافة',
+                        });
+                    },
+                    complete: function() {
+                        if (!sponsorshipImportPending) {
+                            $btn.prop('disabled', false);
+                            $('#check_bulk_identities_btn').prop('disabled', false);
+                        }
+                    },
+                });
+            });
+
+            $('#bulkAddIdentitiesModal').on('hidden.bs.modal', function() {
+                $('#bulkAddIdentitiesForm')[0].reset();
+                $('#bulk_identities_sponsor_id, #bulk_identities_type_id, #bulk_identities_status_id').val('').trigger('change');
+                $('#bulk_identities_default_person_type').val('family_member');
+                updateBulkIdentitiesCounter();
+                resetBulkIdentitiesPreview();
                 cleanupModalBackdrop();
             });
 

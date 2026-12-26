@@ -11,10 +11,9 @@ namespace Alhayah.Desktop.Tests;
 
 public sealed class SmokeTests
 {
-    [StaFact]
-    public void MainWindow_OpenWithFakeIpc_ShowsRtlDashboard()
+    [Fact]
+    public Task MainWindow_OpenWithFakeIpc_ShowsRtlDashboard() => WpfTestHost.RunAsync(() =>
     {
-        EnsureApplicationResources();
         FakeDesktopIpcClient ipcClient = new();
         MainViewModel viewModel = CreateMainViewModel(ipcClient);
         MainWindow window = new(viewModel);
@@ -33,12 +32,11 @@ public sealed class SmokeTests
         {
             window.Close();
         }
-    }
+    });
 
-    [StaFact]
-    public void NavigateToSettingsCommand_FromDashboard_DisplaysSettingsPanel()
+    [Fact]
+    public Task NavigateToSettingsCommand_FromDashboard_DisplaysSettingsPanel() => WpfTestHost.RunAsync(() =>
     {
-        EnsureApplicationResources();
         FakeDesktopIpcClient ipcClient = new();
         MainViewModel viewModel = CreateMainViewModel(ipcClient);
         MainWindow window = new(viewModel);
@@ -59,10 +57,10 @@ public sealed class SmokeTests
         {
             window.Close();
         }
-    }
+    });
 
-    [StaFact]
-    public async Task SaveSettingsCommand_WithSyntheticValue_RoundTripsThroughFakeIpc()
+    [Fact]
+    public Task SaveSettingsCommand_WithSyntheticValue_RoundTripsThroughFakeIpc() => WpfTestHost.RunAsync(async () =>
     {
         FakeDesktopIpcClient ipcClient = new();
         MainViewModel viewModel = CreateMainViewModel(ipcClient);
@@ -74,7 +72,7 @@ public sealed class SmokeTests
         DesktopSettings savedSettings = await ipcClient.GetSettingsAsync();
         Assert.Equal("اتصال تجريبي اصطناعي", savedSettings.ConnectionName);
         Assert.Equal("تم حفظ الإعداد التجريبي دون اتصال", viewModel.StatusMessage);
-    }
+    });
 
     private static MainViewModel CreateMainViewModel(IDesktopIpcClient ipcClient)
     {
@@ -96,27 +94,5 @@ public sealed class SmokeTests
             new SponsorshipViewModel(new SponsorshipService(new SponsorshipRepository(client), authentication, new AuditService(client), NullAppLogger.Instance)),
             new AidExpenseViewModel(new AidExpenseService(new AidExpenseRepository(client), authentication, new AuditService(client), NullAppLogger.Instance)),
             new VoucherViewModel(new VoucherService(new VoucherRepository(client, new QrCodeService()), new QrCodeService(), authentication, new AuditService(client), NullAppLogger.Instance), new QrCodeService()));
-    }
-
-    private static void EnsureApplicationResources()
-    {
-        Application application = Application.Current ?? new Application
-        {
-            ShutdownMode = ShutdownMode.OnExplicitShutdown
-        };
-
-        AddResourceDictionary(application, "Themes/DesignTokens.xaml");
-        AddResourceDictionary(application, "Assets/Icons/NavigationIcons.xaml");
-    }
-
-    private static void AddResourceDictionary(Application application, string relativePath)
-    {
-        Uri source = new($"pack://application:,,,/Alhayah.Desktop;component/{relativePath}", UriKind.Absolute);
-        if (application.Resources.MergedDictionaries.Any(dictionary => dictionary.Source == source))
-        {
-            return;
-        }
-
-        application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = source });
     }
 }

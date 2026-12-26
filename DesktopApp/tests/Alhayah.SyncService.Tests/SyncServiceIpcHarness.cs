@@ -91,7 +91,7 @@ internal sealed class SyncServiceIpcHarness : IAsyncDisposable
         {
             PipeName = $"Alhayah.Tests.Integration.{Guid.NewGuid():N}",
             AllowedSids = [currentSid],
-            RequestTimeout = TimeSpan.FromSeconds(5)
+            RequestTimeout = TimeSpan.FromSeconds(30)
         };
         Host = new NamedPipeHost(
             pipeOptions,

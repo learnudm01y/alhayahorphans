@@ -245,7 +245,8 @@ public sealed class LocalChangeFeedTests
         await using (LocalDbContext failingContext = new(optionsBuilder.Options, new TestTimeProvider()))
         {
             failingContext.Expenses.Add(CreateExpense("SYNTHETIC-ATOMIC"));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => failingContext.SaveChangesAsync());
+            DbUpdateException failure = await Assert.ThrowsAsync<DbUpdateException>(() => failingContext.SaveChangesAsync());
+            Assert.IsType<InvalidOperationException>(failure.InnerException);
         }
 
         await using LocalDbContext verificationContext = harness.CreateContext();
@@ -367,6 +368,25 @@ public sealed class LocalChangeFeedTests
         {
             ThrowForChangeLog(command);
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            ThrowForChangeLog(command);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowForChangeLog(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
 
         private static void ThrowForChangeLog(DbCommand command)

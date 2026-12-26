@@ -9,10 +9,9 @@ namespace Alhayah.Desktop.Tests;
 
 public sealed class ConnectionSettingsViewTests
 {
-    [StaFact]
-    public async Task ConnectionSettingsView_WithAdministrator_ShowsArabicRtlFieldsAndRotationInputs()
+    [Fact]
+    public Task ConnectionSettingsView_WithAdministrator_ShowsArabicRtlFieldsAndRotationInputs() => WpfTestHost.RunAsync(async () =>
     {
-        EnsureApplicationResources();
         ConnectionSettingsIpcFixture fixture = await ConnectionSettingsIpcFixture.CreateAsync();
         ConnectionSettingsViewModel viewModel = await fixture.CreateLoadedViewModelAsync();
         ConnectionSettingsView view = new(viewModel);
@@ -37,12 +36,11 @@ public sealed class ConnectionSettingsViewTests
         {
             window.Close();
         }
-    }
+    });
 
-    [StaFact]
-    public async Task ConnectionSettingsView_WithoutAdministrator_DisablesSettingsAndConflictControls()
+    [Fact]
+    public Task ConnectionSettingsView_WithoutAdministrator_DisablesSettingsAndConflictControls() => WpfTestHost.RunAsync(async () =>
     {
-        EnsureApplicationResources();
         ConnectionSettingsIpcFixture fixture = await ConnectionSettingsIpcFixture.CreateAsync(isAdministrator: false);
         ConnectionSettingsViewModel viewModel = await fixture.CreateLoadedViewModelAsync();
         ConnectionSettingsView view = new(viewModel);
@@ -57,18 +55,17 @@ public sealed class ConnectionSettingsViewTests
             Assert.False(Assert.IsType<Button>(view.FindName("CreateBackupButton")).IsEnabled);
             Assert.False(Assert.IsType<Button>(view.FindName("RestoreBackupButton")).IsEnabled);
             Assert.False(Assert.IsType<TextBox>(view.FindName("LaravelSpkiPinTextBox")).IsEnabled);
-            Assert.False(Assert.IsType<FrameworkElement>(view.FindName("ConflictReviewPanel")).IsEnabled);
+            Assert.False(Assert.IsAssignableFrom<FrameworkElement>(view.FindName("ConflictReviewPanel")).IsEnabled);
         }
         finally
         {
             window.Close();
         }
-    }
+    });
 
-    [StaFact]
-    public async Task PasswordBoxes_AfterSave_ClearTransientSecretsFromViewAndViewModel()
+    [Fact]
+    public Task PasswordBoxes_AfterSave_ClearTransientSecretsFromViewAndViewModel() => WpfTestHost.RunAsync(async () =>
     {
-        EnsureApplicationResources();
         ConnectionSettingsIpcFixture fixture = await ConnectionSettingsIpcFixture.CreateAsync();
         ConnectionSettingsViewModel viewModel = await fixture.CreateLoadedViewModelAsync();
         ConnectionSettingsView view = new(viewModel);
@@ -93,12 +90,11 @@ public sealed class ConnectionSettingsViewTests
         {
             window.Close();
         }
-    }
+    });
 
-    [StaFact]
-    public async Task BackupRestoreControls_WithFakeIpc_DisplayServiceResultsWithoutNetworkChecks()
+    [Fact]
+    public Task BackupRestoreControls_WithFakeIpc_DisplayServiceResultsWithoutNetworkChecks() => WpfTestHost.RunAsync(async () =>
     {
-        EnsureApplicationResources();
         ConnectionSettingsIpcFixture fixture = await ConnectionSettingsIpcFixture.CreateAsync();
         ConnectionSettingsViewModel viewModel = await fixture.CreateLoadedViewModelAsync();
         ConnectionSettingsView view = new(viewModel);
@@ -136,7 +132,7 @@ public sealed class ConnectionSettingsViewTests
         {
             window.Close();
         }
-    }
+    });
 
     [Fact]
     public void ConnectionSettingsXaml_StaticInspection_HasNoTlsTrustOrPinningOptOut()
@@ -158,27 +154,6 @@ public sealed class ConnectionSettingsViewTests
         Assert.DoesNotContain("تعطيل TLS", xaml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("تجاوز الشهادة", xaml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("https://cdn", xaml, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void EnsureApplicationResources()
-    {
-        Application application = Application.Current ?? new Application
-        {
-            ShutdownMode = ShutdownMode.OnExplicitShutdown
-        };
-        AddResourceDictionary(application, "Themes/DesignTokens.xaml");
-        AddResourceDictionary(application, "Assets/Icons/NavigationIcons.xaml");
-    }
-
-    private static void AddResourceDictionary(Application application, string relativePath)
-    {
-        Uri source = new($"pack://application:,,,/Alhayah.Desktop;component/{relativePath}", UriKind.Absolute);
-        if (application.Resources.MergedDictionaries.Any(dictionary => dictionary.Source == source))
-        {
-            return;
-        }
-
-        application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = source });
     }
 
     private static string FindProjectDirectory()

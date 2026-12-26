@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Imports\SmsRowsImport;
 use App\Jobs\SendBulkSmsJob;
+use App\Models\Data;
 use App\Models\SmsGroup;
 use App\Models\SmsLog;
+use App\Models\SmsLogRecipient;
 use App\Models\SmsSetting;
 use App\Models\SmsTemplate;
 use App\Services\NsmsClient;
@@ -38,10 +40,73 @@ class SmsController extends Controller
         ]);
     }
 
-    public function logs()
+    public function logs(Request $request)
     {
+        $mobileSearch = trim((string) $request->query('mobile', ''));
+        $mobileDigits = preg_replace('/\D+/', '', $mobileSearch);
+        $normalizedMobile = $mobileDigits !== '' ? $this->sms->normalize($mobileDigits) : '';
+
+        $logs = SmsLog::with('user')
+            ->withCount('recipientDetails')
+            ->when($mobileDigits !== '', function ($query) use ($mobileDigits, $normalizedMobile) {
+                $query->where(function ($query) use ($mobileDigits, $normalizedMobile) {
+                    $query->where('mobile', 'like', '%'.$mobileDigits.'%')
+                        ->orWhere('mobile', 'like', '%'.$normalizedMobile.'%')
+                        ->orWhereHas('recipientDetails', function ($query) use ($mobileDigits, $normalizedMobile) {
+                            $query->where('mobile', 'like', '%'.$mobileDigits.'%')
+                                ->orWhere('mobile', 'like', '%'.$normalizedMobile.'%');
+                        });
+                });
+            })
+            ->latest()
+            ->paginate(30)
+            ->withQueryString();
+
         return view('admin.sms.logs', [
-            'logs' => SmsLog::with('user')->latest()->paginate(30),
+            'logs' => $logs,
+            'mobileSearch' => $mobileSearch,
+        ]);
+    }
+
+    public function logDetails(SmsLog $log)
+    {
+        abort_if($log->type === 'single', 404);
+
+        return view('admin.sms.log-details', [
+            'log' => $log->load('user'),
+            'recipients' => $log->recipientDetails()->orderBy('id')->paginate(50),
+        ]);
+    }
+
+    public function recordLogs($recordId)
+    {
+        $record = Data::findOrFail($recordId);
+        $phoneNumbers = collect([
+            $record->data_phone_number,
+            $record->data_alt_phone_number,
+        ])
+            ->map(fn ($phone) => trim((string) $phone))
+            ->filter(fn ($phone) => $phone !== '' && $phone !== '0')
+            ->unique()
+            ->values();
+
+        $normalizedPhones = $phoneNumbers
+            ->map(fn ($phone) => $this->sms->normalize($phone))
+            ->filter()
+            ->unique()
+            ->values();
+
+        return view('admin.sms.record-logs', [
+            'record' => $record,
+            'phoneNumbers' => $phoneNumbers,
+            'singleLogs' => SmsLog::where('type', 'single')
+                ->whereIn('mobile', $normalizedPhones)
+                ->latest()
+                ->paginate(25, ['*'], 'single_page'),
+            'recipientDetails' => SmsLogRecipient::with('smsLog')
+                ->whereIn('mobile', $normalizedPhones)
+                ->latest()
+                ->paginate(25, ['*'], 'bulk_page'),
         ]);
     }
 

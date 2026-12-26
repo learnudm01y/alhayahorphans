@@ -723,7 +723,10 @@ public sealed class SponsorshipTests
         await vm.LoadAsync();
         vm.Fields.Single(field => field.Name == "notes").Value = "previous-session-draft";
         vm.SearchQuery = "previous-session-search";
-        LocalSession next = IpcTestData.NewSession([LocalPermissions.Read, LocalPermissions.Query, LocalPermissions.Save]);
+        LocalSession next = IpcTestData.NewSession([LocalPermissions.Read, LocalPermissions.Query, LocalPermissions.Save]) with
+        {
+            SessionId = Guid.NewGuid()
+        };
         Func<SyncServiceRequest, CancellationToken, Task<SyncServiceResponse>> original = h.Host.Handler;
         h.Host.Handler = (request, token) => request.Command == SyncServiceCommands.Login
             ? Task.FromResult(h.Host.Ok(request, next)) : original(request, token);

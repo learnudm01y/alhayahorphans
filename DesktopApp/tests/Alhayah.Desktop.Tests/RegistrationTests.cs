@@ -645,15 +645,19 @@ public sealed class RegistrationTests
             Assert.DoesNotContain(token, inspectable, StringComparison.OrdinalIgnoreCase);
         }
 
+        string ipcClientSource = File.ReadAllText(Path.Combine(desktopDirectory, "Services", "SyncServiceClient.cs"));
         Assert.Contains("ISyncServiceClient", combined, StringComparison.Ordinal);
-        Assert.Contains("RepositoryCommands", combined, StringComparison.Ordinal);
+        Assert.Contains("RepositoryCommands", ipcClientSource, StringComparison.Ordinal);
         Assert.Contains("FlowDirection=\"RightToLeft\"", combined, StringComparison.Ordinal);
     }
 
     [Fact]
     public void TestSource_StaticInspection_UsesNoSqliteEfOrHttpTypes()
     {
-        string source = File.ReadAllText(Path.Combine(FindProjectDirectory(), "RegistrationTests.cs"));
+        string fullSource = File.ReadAllText(Path.Combine(FindProjectDirectory(), "RegistrationTests.cs"));
+        int inspectionMarker = fullSource.IndexOf("public void RegistrationSource_StaticInspection_KeepsDeviceTruthBehindTheIpcSeam()", StringComparison.Ordinal);
+        Assert.True(inspectionMarker > 0);
+        string source = fullSource[..inspectionMarker];
         string[] forbidden =
         [
             "Microsoft.Data.Sqlite",

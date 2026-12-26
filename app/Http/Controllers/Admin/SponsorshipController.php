@@ -26,9 +26,11 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Helpers\NameSegmentation; // 🆕 خوارزمية تقسيم الأسماء العربية
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -2881,6 +2883,283 @@ class SponsorshipController extends Controller
         } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
             return response()->json(['success' => false, 'message' => 'يجري بدء عملية استيراد أخرى، حاول متابعة حالتها'], 409);
         }
+    }
+
+    public function importIdentities(Request $request)
+    {
+        $request->validate([
+            'sponsor_id' => 'required|integer|exists:sponsors,id',
+            'sponsorship_type_id' => 'required|integer|exists:type_of_guarantee,id',
+            'sponsorship_status_id' => 'required|integer|exists:sponsorship_statuses,id',
+            'identities_text' => 'required|string',
+            'default_person_type' => 'nullable|in:family_member,breadwinner,deceased_father,deceased_mother,deceased_other',
+            'check_only' => 'nullable|boolean',
+            'import_id' => 'nullable|uuid',
+        ]);
+
+        $userId = (int) $request->user()->getAuthIdentifier();
+        $defaultPersonType = $request->input('default_person_type') ?: 'family_member';
+        $parsed = $this->parseBulkIdentitiesInput((string) $request->input('identities_text'));
+
+        if (empty($parsed['valid'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا توجد أرقام هويات صالحة (يجب أن يتكون كل رقم هوية من 9 أرقام).',
+                'identities_meta' => [
+                    'total_lines' => $parsed['total_lines'],
+                    'valid_count' => 0,
+                    'invalid_lines' => $parsed['invalid_lines'],
+                    'duplicate_input_lines' => $parsed['duplicate_input_lines'],
+                    'detected_rows' => [],
+                ],
+            ], 422);
+        }
+
+        $sponsorId = (int) $request->input('sponsor_id');
+        $allVariants = [];
+        foreach ($parsed['valid'] as $identity) {
+            $allVariants = array_merge($allVariants, $this->importIdentityVariants($identity));
+        }
+        $existingByCanonical = [];
+        $existingMatches = Sponsorship::where('sponsor_id', $sponsorId)
+            ->whereIn('identity_number', array_values(array_unique($allVariants)))
+            ->get(['id', 'identity_number', 'sponsorship_status_id']);
+        foreach ($existingMatches as $match) {
+            $rawId = trim((string) $match->identity_number);
+            $canonical = ctype_digit($rawId) ? (ltrim($rawId, '0') ?: '0') : $rawId;
+            $existingByCanonical[$canonical] ??= $match;
+        }
+
+        $detectedRows = [];
+        foreach ($parsed['valid'] as $identity) {
+            $detected = $this->detectBulkIdentityPerson($identity, $defaultPersonType);
+            $canonical = ltrim($identity, '0') ?: '0';
+            $existing = $existingByCanonical[$canonical] ?? null;
+            $detected['existing_same_sponsor'] = $existing !== null;
+            $detected['existing_sponsorship_id'] = $existing?->id;
+            $detected['current_status_id'] = $existing ? (int) $existing->sponsorship_status_id : null;
+            $detectedRows[] = $detected;
+        }
+
+        $identitiesMeta = [
+            'total_lines' => $parsed['total_lines'],
+            'valid_count' => count($detectedRows),
+            'invalid_lines' => $parsed['invalid_lines'],
+            'duplicate_input_lines' => $parsed['duplicate_input_lines'],
+            'detected_rows' => $detectedRows,
+        ];
+
+        $options = [
+            'sponsor_id' => $sponsorId,
+            'sponsorship_type_id' => (int) $request->input('sponsorship_type_id'),
+            'sponsorship_status_id' => (int) $request->input('sponsorship_status_id'),
+            'update_sponsored_name' => 0,
+            'update_from_excel' => 0,
+        ];
+
+        if ($request->boolean('check_only')) {
+            $tempPath = tempnam(sys_get_temp_dir(), 'bulk_ids_') . '.xlsx';
+            try {
+                $this->writeBulkIdentitiesWorkbook($detectedRows, $tempPath);
+                $syntheticRequest = Request::create('/admin/sponsorships/import', 'POST', array_merge($options, ['check_only' => 1]), [], [
+                    'excel_file' => new UploadedFile($tempPath, 'bulk-identities.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                ]);
+                $syntheticRequest->setUserResolver(fn () => $request->user());
+                $response = $this->runImport($syntheticRequest, $userId);
+                $payload = $response->getData(true);
+                $payload['identities_meta'] = $identitiesMeta;
+
+                return response()->json($payload, $response->getStatusCode());
+            } finally {
+                @unlink($tempPath);
+                @unlink(preg_replace('/\.xlsx$/', '', $tempPath));
+            }
+        }
+
+        $importId = $request->input('import_id') ?: (string) Str::uuid();
+        $fingerprint = hash('sha256', json_encode($parsed['valid']) . json_encode($options) . $defaultPersonType);
+
+        try {
+            return Cache::lock('sponsorship_import_start:' . $userId, 15)->block(3, function () use ($userId, $importId, $options, $fingerprint, $detectedRows) {
+                $key = 'sponsorship_import:' . $importId;
+                $existing = ExportStatus::get($key);
+                if ($existing) {
+                    abort_unless((int) $existing['user_id'] === $userId, 403);
+                    abort_unless($existing['fingerprint'] === $fingerprint, 409, 'رقم العملية مستخدم لقائمة أو إعدادات مختلفة');
+                    return response()->json(['success' => true, 'import_id' => $importId, 'status' => $existing['stage']], 202);
+                }
+                $latestId = Cache::get('sponsorship_import_user:' . $userId);
+                $latest = $latestId ? ExportStatus::get('sponsorship_import:' . $latestId) : null;
+                if ($latest && in_array($latest['stage'], ['queued', 'running'], true)) {
+                    return response()->json(['success' => true, 'import_id' => $latestId, 'status' => $latest['stage']], 202);
+                }
+
+                $relativePath = 'sponsorship-imports/' . $importId . '.xlsx';
+                $fullPath = Storage::disk('local')->path($relativePath);
+                $directory = dirname($fullPath);
+                if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
+                    throw new \RuntimeException('تعذر إنشاء مجلد استيراد الهويات');
+                }
+                $this->writeBulkIdentitiesWorkbook($detectedRows, $fullPath);
+
+                Cache::put($key, [
+                    'user_id' => $userId, 'import_id' => $importId, 'fingerprint' => $fingerprint,
+                    'stage' => 'queued', 'processed' => 0, 'total' => count($detectedRows),
+                    'file_name' => 'إضافة هويات (' . count($detectedRows) . ')',
+                    'message' => 'بانتظار الوركر', 'updated_at' => now()->toDateTimeString(),
+                ], 86400);
+                Cache::put('sponsorship_import_user:' . $userId, $importId, 86400);
+                try {
+                    ImportSponsorshipsJob::dispatch($relativePath, $options, $importId, $userId)->onConnection('database');
+                } catch (\Throwable $e) {
+                    Storage::disk('local')->delete($relativePath);
+                    ExportStatus::fail($key, 'تعذر إرسال مهمة إضافة الهويات إلى الوركر');
+                    throw $e;
+                }
+                return response()->json(['success' => true, 'import_id' => $importId, 'status' => 'queued'], 202);
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            return response()->json(['success' => false, 'message' => 'يجري بدء عملية استيراد أخرى، حاول متابعة حالتها'], 409);
+        }
+    }
+
+    private function parseBulkIdentitiesInput(string $raw): array
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $raw) ?: [];
+        $valid = [];
+        $seen = [];
+        $invalidLines = [];
+        $duplicateLines = [];
+        $totalNonEmpty = 0;
+
+        foreach ($lines as $index => $line) {
+            $trimmed = trim(str_replace(["\xEF\xBB\xBF", "\xE2\x80\x8E", "\xE2\x80\x8F"], '', $line));
+            if ($trimmed === '') {
+                continue;
+            }
+            $totalNonEmpty++;
+            $normalized = strtr($trimmed, [
+                '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+                '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+                '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+                '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            ]);
+            $compact = preg_replace('/[\s\-]+/', '', $normalized);
+            if (!preg_match('/^\d{9}$/', $compact)) {
+                $invalidLines[] = [
+                    'line' => $index + 1,
+                    'raw' => $trimmed,
+                    'reason' => preg_match('/^\d+$/', $compact)
+                        ? 'يجب أن يتكون رقم الهوية من 9 أرقام'
+                        : 'يحتوي على أحرف غير رقمية',
+                ];
+                continue;
+            }
+            $canonical = ltrim($compact, '0') ?: '0';
+            if (isset($seen[$canonical])) {
+                $duplicateLines[] = ['line' => $index + 1, 'identity' => $compact];
+                continue;
+            }
+            $seen[$canonical] = true;
+            $valid[] = $compact;
+        }
+
+        return [
+            'valid' => $valid,
+            'invalid_lines' => $invalidLines,
+            'duplicate_input_lines' => $duplicateLines,
+            'total_lines' => $totalNonEmpty,
+        ];
+    }
+
+    private function bulkPersonTypeLabel(string $type): string
+    {
+        return match ($type) {
+            'family_member' => 'فرد أسرة',
+            'breadwinner' => 'معيل',
+            'deceased_father' => 'أب متوفي',
+            'deceased_mother' => 'أم متوفية',
+            'deceased_other' => 'متوفى آخر',
+            default => 'فرد أسرة',
+        };
+    }
+
+    private function detectBulkIdentityPerson(string $identity, string $defaultPersonType): array
+    {
+        $variants = $this->importIdentityVariants($identity);
+        $detectedType = null;
+
+        if (RePeople::whereIn('person_id', $variants)->exists()) {
+            $detectedType = 'family_member';
+        } elseif (Data::whereIn('data_id_number', $variants)->exists()) {
+            $detectedType = 'breadwinner';
+        } elseif (DeadPepole::whereIn('father_id', $variants)->exists()) {
+            $detectedType = 'deceased_father';
+        } elseif (DeadPepole::whereIn('mother_id', $variants)->exists()) {
+            $detectedType = 'deceased_mother';
+        } elseif (AdditionalDeceased::whereIn('person_id', $variants)->exists()) {
+            $detectedType = 'deceased_other';
+        }
+
+        if ($detectedType !== null) {
+            $resolved = $this->resolveImportPerson($detectedType, $identity);
+
+            return [
+                'identity' => $identity,
+                'person_type' => $detectedType,
+                'person_type_label' => $this->bulkPersonTypeLabel($detectedType),
+                'detected_from' => 'site',
+                'name' => $resolved['site_name'],
+                'guardian_name' => $resolved['site_guardian_name'],
+                'guardian_identity' => (string) ($resolved['site_guardian_identity'] ?? ''),
+                'file_number' => $resolved['file_number'],
+            ];
+        }
+
+        $civilName = '';
+        $detectedFrom = 'not_found';
+        try {
+            $civilData = $this->searchCivilRegistryForGuardian($identity);
+            if ($civilData && !empty($civilData['full_name'])) {
+                $civilName = trim((string) $civilData['full_name']);
+                $detectedFrom = 'civil_registry';
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Bulk identities civil registry lookup skipped', ['identity' => $identity, 'error' => $e->getMessage()]);
+        }
+
+        return [
+            'identity' => $identity,
+            'person_type' => $defaultPersonType,
+            'person_type_label' => $this->bulkPersonTypeLabel($defaultPersonType),
+            'detected_from' => $detectedFrom,
+            'name' => $civilName,
+            'guardian_name' => '',
+            'guardian_identity' => '',
+            'file_number' => null,
+        ];
+    }
+
+    private function writeBulkIdentitiesWorkbook(array $detectedRows, string $targetPath): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $headers = ['رقم هوية المكفول', 'اسم المكفول', 'نوع الشخص', 'اسم المعيل', 'هوية المعيل'];
+        foreach ($headers as $colIndex => $header) {
+            $sheet->setCellValue([$colIndex + 1, 1], $header);
+        }
+
+        foreach ($detectedRows as $index => $row) {
+            $rowNumber = $index + 2;
+            $sheet->setCellValueExplicit([1, $rowNumber], (string) $row['identity'], DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([2, $rowNumber], (string) ($row['name'] ?? ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([3, $rowNumber], (string) ($row['person_type_label'] ?? 'فرد أسرة'), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([4, $rowNumber], (string) ($row['guardian_name'] ?? ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([5, $rowNumber], (string) ($row['guardian_identity'] ?? ''), DataType::TYPE_STRING);
+        }
+
+        (new Xlsx($spreadsheet))->save($targetPath);
+        $spreadsheet->disconnectWorksheets();
     }
 
     public function importStatus(Request $request)

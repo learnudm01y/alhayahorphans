@@ -13,6 +13,20 @@
 
     <div class="card">
         <div class="card-body table-responsive">
+            <form method="GET" action="{{ route('admin.sms.logs') }}" class="row g-2 align-items-end mb-4">
+                <div class="col-sm-6 col-md-4">
+                    <label for="sms-log-mobile" class="form-label">البحث برقم الجوال</label>
+                    <input id="sms-log-mobile" type="search" name="mobile" value="{{ $mobileSearch }}"
+                        class="form-control" inputmode="tel" dir="ltr" placeholder="0599... أو 970599...">
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-primary">بحث</button>
+                    @if($mobileSearch !== '')
+                        <a href="{{ route('admin.sms.logs') }}" class="btn btn-outline-secondary">مسح</a>
+                    @endif
+                </div>
+            </form>
+
             <table class="table table-sm table-hover align-middle">
                 <thead>
                     <tr>
@@ -37,6 +51,13 @@
                             <td>{{ $l->sender }}</td>
                             <td>
                                 {{ $l->recipients > 1 ? $l->recipients.' رقم' : $l->mobile }}
+                                @if($l->type !== 'single')
+                                    @if($l->recipient_details_count > 0)
+                                        <div><a href="{{ route('admin.sms.logs.details', $l) }}" class="small">تفاصيل المستلمين ({{ $l->recipient_details_count }})</a></div>
+                                    @else
+                                        <div class="small text-muted">تفاصيل الأرقام غير متوفرة لهذا السجل القديم</div>
+                                    @endif
+                                @endif
                             </td>
                             <td>
                                 @if($l->status === 'sent' || $l->status === 'accepted')

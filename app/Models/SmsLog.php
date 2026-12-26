@@ -13,6 +13,11 @@ class SmsLog extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function recipientDetails()
+    {
+        return $this->hasMany(SmsLogRecipient::class);
+    }
+
     /** ينشئ سجلًا من رد الـ API (يدعم رد send ورد sendvar). */
     public static function fromResponse(array $res, array $attrs): self
     {

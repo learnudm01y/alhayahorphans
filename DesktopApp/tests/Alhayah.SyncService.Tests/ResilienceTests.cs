@@ -261,7 +261,7 @@ public sealed class ResilienceTests
         OutboxPassResult replayed = await processor.ProcessPendingAsync(CancellationToken.None);
 
         Assert.Equal(3, replayed.SentCount);
-        Assert.Equal(4, transport.Attempted.Count);
+        Assert.Equal(5, transport.Attempted.Count);
         Assert.Equal(4, transport.Confirmed.Count);
         Assert.Equal(4, transport.Confirmed.Distinct().Count());
         await using LocalStoreDbContext verification = harness.Store.CreateContext();

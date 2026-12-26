@@ -37,7 +37,7 @@
             <Setter Property="Margin" Value="0,0,0,6" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style x:Key="ReadOnlyPanelStyle" TargetType="StackPanel" BasedOn="{StaticResource {x:Type StackPanel}}">
+        <Style x:Key="ReadOnlyPanelStyle" TargetType="StackPanel">
             <Setter Property="Visibility" Value="Collapsed" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HasSelection}" Value="True">

@@ -45,7 +45,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
     public ConflictReviewViewModel(IConflictReviewClient client)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
-        LoadCommand = new AsyncRelayCommand(LoadAsync, () => !IsBusy && CanResolveConflicts);
+        LoadCommand = new AsyncRelayCommand(LoadAsync, () => !IsBusy);
         ResolveServerCommand = new AsyncRelayCommand(() => ResolveAsync("server"), () => CanDecide);
         ResolveLocalCommand = new AsyncRelayCommand(() => ResolveAsync("local"), () => CanDecide);
         ResolveSelectedFieldsCommand = new AsyncRelayCommand(() => ResolveAsync("selected-fields"), () => CanDecide && HasSelectedFields);
@@ -139,7 +139,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
             {
                 Conflicts.Clear();
                 SelectedConflict = null;
-                StatusMessage = "مراجعة التعارضات متاحة للمدير فقط.";
+                StatusMessage = "مراجعة التعارضات متاحة لحساب المدير فقط.";
                 return;
             }
 
@@ -160,7 +160,7 @@ public sealed class ConflictReviewViewModel : ViewModelBase
         {
             Conflicts.Clear();
             SelectedConflict = null;
-            StatusMessage = "مراجعة التعارضات متاحة للمدير فقط.";
+            StatusMessage = "مراجعة التعارضات متاحة لحساب المدير فقط.";
         }
         catch (Exception exception) when (exception is SyncServiceException or InvalidOperationException or JsonException)
         {

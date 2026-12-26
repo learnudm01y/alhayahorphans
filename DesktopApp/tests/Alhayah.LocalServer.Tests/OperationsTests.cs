@@ -154,13 +154,14 @@ public sealed class OperationsTests
         SyncEnvelope envelope = LocalOperationTestFactory.CreateEnvelope(operationId, Guid.NewGuid());
         await RegisterResolvedIdentityAsync(service, envelope.Entity);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExecuteAsync(
+        DbUpdateException failure = await Assert.ThrowsAsync<DbUpdateException>(() => service.ExecuteAsync(
             operationId,
             "atomic-key",
             DeviceId,
             "aid.create",
             envelope,
             CommitAidAsync));
+        Assert.IsType<InvalidOperationException>(failure.InnerException);
 
         await using LocalDbContext verification = harness.CreateContext();
         Assert.Equal(0, await verification.AidOperations.CountAsync());
@@ -342,6 +343,25 @@ public sealed class OperationsTests
         {
             ThrowForAidInsert(command);
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            ThrowForAidInsert(command);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowForAidInsert(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
 
         private static void ThrowForAidInsert(DbCommand command)

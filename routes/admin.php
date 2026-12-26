@@ -312,6 +312,8 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     Route::get('sponsorships/export', [SponsorshipController::class, 'export'])->name('sponsorships.export');
     Route::post('sponsorships/import', [SponsorshipController::class, 'import'])
         ->middleware('permission:عرض قسم الكفالات|عرض المكفولين')->name('sponsorships.import');
+    Route::post('sponsorships/import-identities', [SponsorshipController::class, 'importIdentities'])
+        ->middleware('permission:عرض قسم الكفالات|عرض المكفولين')->name('sponsorships.import-identities');
     Route::get('sponsorships/import-status', [SponsorshipController::class, 'importStatus'])
         ->middleware('permission:عرض قسم الكفالات|عرض المكفولين')->name('sponsorships.import-status');
     Route::post('sponsorships/import-status/dismiss', [SponsorshipController::class, 'importStatusDismiss'])
@@ -370,6 +372,9 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.'], function () {
     //   Type Of Guarantee Management
     Route::resource('TypeOfGuarantee_name', TypeOfGuaranteeController::class)->middleware('permission:عرض قسم إدارة التصنيفات|إدارة نوع الكفالة');
     Route::get('records-management/{id}/show', [RecordsManagementEditController::class, 'show'])->name('records.management.show');
+    Route::get('records-management/{id}/sms-logs', [SmsController::class, 'recordLogs'])
+        ->middleware('permission:عرض سجل الرسائل')
+        ->name('records.management.smsLogs');
     Route::post('records-management/get-additional-info', [RecordsManagementEditController::class, 'getAdditionalInfo'])->name('records.management.getAdditionalInfo');
     Route::post('records-management/update-portal-field', [RecordsManagementEditController::class, 'updatePortalFieldValue'])->name('records.management.updatePortalField');
     // بناء «تقرير العائلة» في الخلفية ثم تنزيل الملف الجاهز (بدل البناء داخل الطلب)
@@ -862,6 +867,10 @@ Route::group(['prefix' => 'admin/sms', 'as' => 'admin.sms.'], function () {
     Route::get('logs', [SmsController::class, 'logs'])
         ->middleware('permission:عرض قسم الرسائل النصية|عرض سجل الرسائل')
         ->name('logs');
+
+    Route::get('logs/{log}/details', [SmsController::class, 'logDetails'])
+        ->middleware('permission:عرض قسم الرسائل النصية|عرض سجل الرسائل')
+        ->name('logs.details');
 
     Route::get('settings', [SmsSettingsController::class, 'index'])
         ->middleware('permission:إدارة إعدادات الرسائل')

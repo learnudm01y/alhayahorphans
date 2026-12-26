@@ -363,6 +363,12 @@ public sealed class LaravelConnectorTests
         }
 
         await fixture.Harness.SeedPatchAsync(patchId, clientUuid, rowVersion, DateTimeOffset.Parse("2026-11-25T02:00:00Z"));
+        string expectedRowVersion;
+        await using (LocalStoreDbContext context = fixture.Harness.Store.CreateContext())
+        {
+            expectedRowVersion = (await context.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid)).RowVersion!;
+        }
+
         SyncEnvelope createEnvelope = await DurableEnvelopeAsync(fixture, createId);
         string successorJsonBeforeAck = (await ReadOutboxOperationAsync(fixture, patchId)).EnvelopeJson;
         crash.ArmBeforeCommit();
@@ -378,7 +384,7 @@ public sealed class LaravelConnectorTests
             Assert.Null((await partial.ClientIdentityMap.SingleAsync(item => item.ClientUuid == clientUuid)).CanonicalId);
             CachedEntity cached = await partial.CachedEntities.SingleAsync(item => item.ClientUuid == clientUuid);
             Assert.Null(cached.CanonicalId);
-            Assert.Equal(rowVersion, cached.RowVersion);
+            Assert.Equal(expectedRowVersion, cached.RowVersion);
             Assert.Equal(
                 successorJsonBeforeAck,
                 (await partial.OutboxOperations.SingleAsync(item => item.OperationId == patchId)).EnvelopeJson);
@@ -985,6 +991,24 @@ public sealed class LaravelConnectorTests
         string operationType)
     {
         await using LocalStoreDbContext context = harness.Store.CreateContext();
+        bool hasCached = await context.CachedEntities.IgnoreQueryFilters()
+            .AnyAsync(item => item.ClientUuid == envelope.Entity.ClientUuid);
+        if (!hasCached)
+        {
+            context.CachedEntities.Add(new CachedEntity
+            {
+                ClientUuid = envelope.Entity.ClientUuid,
+                SourceId = envelope.SourceId.Value,
+                EntityType = envelope.Entity.EntityType,
+                CanonicalId = envelope.Entity.CanonicalId,
+                PayloadJson = "{}",
+                SearchTextNormalized = string.Empty,
+                RowVersion = envelope.RowVersion ?? "1",
+                CreatedAtUtc = envelope.OccurredAtUtc,
+                UpdatedAtUtc = envelope.OccurredAtUtc
+            });
+        }
+
         context.OutboxOperations.Add(new OutboxOperation
         {
             OperationId = envelope.OperationId,

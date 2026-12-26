@@ -252,14 +252,14 @@ public sealed class IdempotencyService(
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         DateTimeOffset warningCutoff = now.AddDays(RetentionWarningDays);
-        List<IdempotencyRecord> records = await _dbContext.IdempotencyRecords
+        List<IdempotencyRecord> records = (await _dbContext.IdempotencyRecords
             .AsNoTracking()
-            .Where(item => item.Status != LocalOperationStatus.Pending &&
-                item.ExpiresAtUtc > now &&
-                item.ExpiresAtUtc <= warningCutoff)
-            .OrderBy(item => item.ExpiresAtUtc)
+            .Where(item => item.Status != LocalOperationStatus.Pending)
             .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false))
+            .Where(item => item.ExpiresAtUtc > now && item.ExpiresAtUtc <= warningCutoff)
+            .OrderBy(item => item.ExpiresAtUtc)
+            .ToList();
         return records.Select(item => new IdempotencyRetentionWarning(
             item.OperationId,
             item.ExpiresAtUtc,
@@ -269,10 +269,20 @@ public sealed class IdempotencyService(
     public async Task<int> CleanupExpiredAsync(CancellationToken cancellationToken = default)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
-        return await _dbContext.IdempotencyRecords
-            .Where(item => item.Status != LocalOperationStatus.Pending && item.ExpiresAtUtc <= now)
-            .ExecuteDeleteAsync(cancellationToken)
-            .ConfigureAwait(false);
+        List<IdempotencyRecord> expired = (await _dbContext.IdempotencyRecords
+            .Where(item => item.Status != LocalOperationStatus.Pending)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
+            .Where(item => item.ExpiresAtUtc <= now)
+            .ToList();
+        if (expired.Count == 0)
+        {
+            return 0;
+        }
+
+        _dbContext.IdempotencyRecords.RemoveRange(expired);
+        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return expired.Count;
     }
 
     private async Task<LocalOperationResult> ExecuteCoreAsync(

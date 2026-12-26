@@ -135,12 +135,18 @@ public sealed class VoucherViewModel : ViewModelBase
         await SearchAsync();
     }
 
-    public async Task SearchAsync()
+    public Task SearchAsync() => SearchCoreAsync(updateStatus: true);
+
+    private async Task SearchCoreAsync(bool updateStatus)
     {
         if (!_service.CanRead)
         {
             ClearSensitiveState();
-            StatusMessage = "صلاحية القراءة غير متاحة.";
+            if (updateStatus)
+            {
+                StatusMessage = "صلاحية القراءة غير متاحة.";
+            }
+
             return;
         }
 
@@ -153,7 +159,10 @@ public sealed class VoucherViewModel : ViewModelBase
                 Results.Add(item);
             }
 
-            StatusMessage = $"تم تحميل {Results.Count} قسيمة من الكاش المحلي.";
+            if (updateStatus)
+            {
+                StatusMessage = $"تم تحميل {Results.Count} قسيمة من الكاش المحلي.";
+            }
         }
         catch (Exception exception) when (SponsorshipService.IsExpected(exception))
         {
@@ -274,7 +283,7 @@ public sealed class VoucherViewModel : ViewModelBase
                 ApplyOpenedVoucher(result.Voucher);
             }
 
-            await SearchAsync();
+            await SearchCoreAsync(updateStatus: false);
         }
         catch (Exception exception) when (SponsorshipService.IsExpected(exception) || exception is ArgumentException)
         {
@@ -296,7 +305,7 @@ public sealed class VoucherViewModel : ViewModelBase
         if (result.Committed && result.Voucher is not null)
         {
             ApplyOpenedVoucher(result.Voucher);
-            await SearchAsync();
+            await SearchCoreAsync(updateStatus: false);
         }
     }
 
@@ -317,7 +326,7 @@ public sealed class VoucherViewModel : ViewModelBase
 
         if (result.Committed)
         {
-            await SearchAsync();
+            await SearchCoreAsync(updateStatus: false);
         }
     }
 

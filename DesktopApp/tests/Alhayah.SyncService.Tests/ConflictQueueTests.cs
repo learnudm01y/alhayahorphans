@@ -751,6 +751,7 @@ public sealed class ConflictQueueTests
         {
             CachedEntity cached = await context.CachedEntities.SingleAsync();
             string localPayload = cached.PayloadJson;
+            string localRowVersion = cached.RowVersion!;
             SafeMergeService merge = new(Queue());
             Assert.True(await merge.ApplyRemoteAsync(context, SourceId, new RemoteChange
             {
@@ -774,7 +775,7 @@ public sealed class ConflictQueueTests
             }, cached, CancellationToken.None));
 
             Assert.Equal(localPayload, cached.PayloadJson);
-            Assert.Equal(rowVersion, cached.RowVersion);
+            Assert.Equal(localRowVersion, cached.RowVersion);
             Assert.Equal(2, await context.SyncConflicts.CountAsync());
             Assert.Equal(2, await context.OutboxOperations.CountAsync(item => item.Status == "Held"));
         }
@@ -1029,9 +1030,11 @@ public sealed class ConflictQueueTests
         }
 
         Dictionary<Guid, string> decidedBodies;
+        Dictionary<Guid, string> decidedHistory;
         await using (LocalStoreDbContext snapshot = harness.Store.CreateContext())
         {
             decidedBodies = await ReadCommittedBodiesAsync(snapshot);
+            decidedHistory = await ReadCommittedHistoryAsync(snapshot);
         }
 
         Assert.Equal(CursorCommitResult.Applied,
@@ -1045,7 +1048,7 @@ public sealed class ConflictQueueTests
         Assert.Equal(2, await final.SyncConflicts.CountAsync());
         Assert.Equal(2, await final.OutboxOperations.CountAsync(item => item.Status == "Held"));
         Assert.Equal(decidedBodies, await ReadCommittedBodiesAsync(final));
-        Assert.Equal(historyBefore, await ReadCommittedHistoryAsync(final));
+        Assert.Equal(decidedHistory, await ReadCommittedHistoryAsync(final));
         Assert.Equal("Pending", (await final.OutboxOperations
             .SingleAsync(item => item.OperationType == SyncCommitSequence.ConflictResolutionOperationType)).Status);
         Assert.Empty(await final.OutboxOperations.Where(item => item.Status == SyncCommitSequence.SentStatus)

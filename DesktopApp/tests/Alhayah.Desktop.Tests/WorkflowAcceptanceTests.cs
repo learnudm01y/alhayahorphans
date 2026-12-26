@@ -40,11 +40,11 @@ public sealed class WorkflowAcceptanceTests
         Assert.Equal("0590002222", updatedFamily.Record!.PhoneNumber);
 
         SponsorshipEdit sponsorshipEdit = h.Sponsorship.NewEdit();
-        sponsorshipEdit.SetValue("sponsorship_type", "أيتام");
-        sponsorshipEdit.SetValue("status", "active");
-        sponsorshipEdit.SetValue("start_date", "2026-12-01");
-        sponsorshipEdit.SetValue("amount", "100.00");
-        sponsorshipEdit.SetValue("currency", "USD");
+        sponsorshipEdit.SetValue("orphan_name", "أحمد الاصطناعي");
+        sponsorshipEdit.SetValue("internal_file_number", "F-9001");
+        sponsorshipEdit.SetValue("person_type", "family_member");
+        sponsorshipEdit.SetValue("sponsorship_start_date", "2026-12-01");
+        sponsorshipEdit.SetValue("sponsorship_duration_months", "12");
         SponsorshipSaveResult savedSponsorship = await h.Sponsorship.SaveAsync(h.Sponsorship.Prepare(sponsorshipEdit)!);
         Assert.True(savedSponsorship.Committed);
 
@@ -241,13 +241,14 @@ public sealed class WorkflowAcceptanceTests
                 int nextVersion = _store.TryGetValue((source, type, id), out RepositoryEntity? prev) && int.TryParse(prev.RowVersion, out int v)
                     ? v + 1
                     : 1;
+                string payloadJson = save.PayloadJson ?? ApplyPatches(prev?.PayloadJson, save.Envelope.Patches);
                 RepositoryEntity saved = new()
                 {
                     SourceId = source,
                     EntityType = type,
                     ClientUuid = id,
                     CanonicalId = save.Envelope.Entity.CanonicalId ?? prev?.CanonicalId,
-                    PayloadJson = save.PayloadJson,
+                    PayloadJson = payloadJson,
                     RowVersion = nextVersion.ToString(),
                     CreatedAtUtc = prev?.CreatedAtUtc ?? DateTimeOffset.UtcNow,
                     UpdatedAtUtc = DateTimeOffset.UtcNow
@@ -296,6 +297,21 @@ public sealed class WorkflowAcceptanceTests
             }
 
             return _host.Error(request, "unsupported");
+        }
+
+        private static string ApplyPatches(string? basePayloadJson, IReadOnlyList<FieldPatch> patches)
+        {
+            JsonObject obj = string.IsNullOrWhiteSpace(basePayloadJson)
+                ? new JsonObject()
+                : JsonNode.Parse(basePayloadJson) as JsonObject ?? new JsonObject();
+            foreach (FieldPatch patch in patches)
+            {
+                obj[patch.FieldName] = patch.LocalValue.HasValue
+                    ? JsonNode.Parse(patch.LocalValue.Value.GetRawText())
+                    : null;
+            }
+
+            return obj.ToJsonString();
         }
 
         public ValueTask DisposeAsync()

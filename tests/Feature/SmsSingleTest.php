@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Models\SmsLog;
 use App\Services\NsmsClient;
 use Database\Seeders\PermissionTableSeeder;
 use Database\Seeders\SmsTemplateSeeder;
@@ -156,12 +157,56 @@ class SmsSingleTest extends TestCase
             'admin.sms.bulk.summary', 'admin.sms.bulk.send',
             'admin.sms.excel.upload', 'admin.sms.excel.summary', 'admin.sms.excel.send',
             'admin.sms.templates.index', 'admin.sms.groups.index',
+            'admin.sms.logs.details',
+            'admin.records.management.smsLogs',
         ] as $name) {
             $this->assertNotEmpty(route($name), "Missing route: {$name}");
         }
 
         $this->assertSame('/admin/sms', parse_url(route('admin.sms.index'), PHP_URL_PATH));
         $this->assertSame('/admin/sms/logs', parse_url(route('admin.sms.logs'), PHP_URL_PATH));
+    }
+
+    public function test_sms_logs_search_by_local_mobile_and_show_recipient_message(): void
+    {
+        Http::fake();
+        $this->actingAsAdmin();
+
+        $matchingLog = SmsLog::create([
+            'user_id' => auth()->id(),
+            'type' => 'bulk',
+            'sender' => 'TestSender',
+            'recipients' => 1,
+            'message' => 'قالب الرسالة',
+            'status' => 'sent',
+        ]);
+        $matchingLog->recipientDetails()->create([
+            'mobile' => '970599123456',
+            'message' => 'رسالة كاملة لكل مستلم: '.str_repeat('تفصيل ', 20),
+        ]);
+
+        $otherLog = SmsLog::create([
+            'user_id' => auth()->id(),
+            'type' => 'bulk',
+            'sender' => 'TestSender',
+            'recipients' => 1,
+            'message' => 'قالب آخر',
+            'status' => 'sent',
+        ]);
+        $otherLog->recipientDetails()->create([
+            'mobile' => '970598765432',
+            'message' => 'رسالة أخرى',
+        ]);
+
+        $this->get(route('admin.sms.logs', ['mobile' => '0599123456']))
+            ->assertOk()
+            ->assertSee(route('admin.sms.logs.details', $matchingLog))
+            ->assertDontSee(route('admin.sms.logs.details', $otherLog));
+
+        $this->get(route('admin.sms.logs.details', $matchingLog))
+            ->assertOk()
+            ->assertSee('970599123456')
+            ->assertSee('رسالة كاملة لكل مستلم: '.str_repeat('تفصيل ', 20));
     }
 
     public function test_guest_is_redirected_from_sms_page(): void
