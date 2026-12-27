@@ -1229,14 +1229,14 @@
 @endcan
 
 <div class="modal fade" id="smsRecordLogsModal" tabindex="-1" aria-labelledby="smsRecordLogsModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-fullscreen">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="smsRecordLogsModalLabel">سجل الرسائل المرسلة</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
             </div>
-            <div class="modal-body p-0">
-                <iframe id="smsRecordLogsFrame" title="سجل الرسائل المرسلة" style="width:100%; height:calc(100vh - 58px); border:0;"></iframe>
+            <div class="modal-body" id="smsRecordLogsModalBody">
+                <div class="text-center text-muted py-5">جارٍ تحميل السجل...</div>
             </div>
         </div>
     </div>
@@ -1247,9 +1247,35 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     var smsLogsModalEl = document.getElementById('smsRecordLogsModal');
-    var smsLogsFrame = document.getElementById('smsRecordLogsFrame');
+    var smsLogsModalBody = document.getElementById('smsRecordLogsModalBody');
 
-    if (smsLogsModalEl && smsLogsFrame) {
+    if (smsLogsModalEl && smsLogsModalBody) {
+        function loadSmsLogs(url) {
+            smsLogsModalBody.innerHTML = '<div class="text-center text-muted py-5">جارٍ تحميل السجل...</div>';
+            fetch(url, {
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-SMS-LOGS-MODAL': '1',
+                    'Accept': 'text/html'
+                },
+                credentials: 'same-origin'
+            }).then(function(response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.text();
+            }).then(function(html) {
+                smsLogsModalBody.innerHTML = html;
+                smsLogsModalBody.querySelectorAll('a[href]').forEach(function(link) {
+                    link.addEventListener('click', function(event) {
+                        if (!link.hasAttribute('href') || link.getAttribute('href').charAt(0) === '#') return;
+                        event.preventDefault();
+                        loadSmsLogs(link.href);
+                    });
+                });
+            }).catch(function() {
+                smsLogsModalBody.innerHTML = '<div class="alert alert-danger">تعذر تحميل سجل الرسائل.</div>';
+            });
+        }
+
         document.addEventListener('click', function(event) {
             var smsLogsLink = event.target && event.target.closest
                 ? event.target.closest('[data-sms-record-logs-open]')
@@ -1259,7 +1285,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             event.preventDefault();
-            smsLogsFrame.src = smsLogsLink.href;
+            loadSmsLogs(smsLogsLink.href);
 
             if (window.bootstrap && window.bootstrap.Modal) {
                 window.bootstrap.Modal.getOrCreateInstance(smsLogsModalEl).show();
@@ -1271,21 +1297,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 smsLogsModalEl.removeAttribute('aria-hidden');
                 document.body.classList.add('modal-open');
             }
-        });
-
-        smsLogsModalEl.addEventListener('hidden.bs.modal', function() {
-            smsLogsFrame.src = 'about:blank';
-        });
-
-        var smsLogsCloseButtons = smsLogsModalEl.querySelectorAll('[data-bs-dismiss="modal"]');
-        smsLogsCloseButtons.forEach(function(button) {
-            button.addEventListener('click', function() {
-                smsLogsModalEl.classList.remove('show');
-                smsLogsModalEl.style.display = 'none';
-                smsLogsModalEl.setAttribute('aria-hidden', 'true');
-                document.body.classList.remove('modal-open');
-                smsLogsFrame.src = 'about:blank';
-            });
         });
     }
 

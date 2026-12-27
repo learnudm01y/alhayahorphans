@@ -78,7 +78,7 @@ class SmsController extends Controller
         ]);
     }
 
-    public function recordLogs($recordId)
+    public function recordLogs(Request $request, $recordId)
     {
         $record = Data::findOrFail($recordId);
         $phoneNumbers = collect([
@@ -96,7 +96,7 @@ class SmsController extends Controller
             ->unique()
             ->values();
 
-        return view('admin.sms.record-logs', [
+        $data = [
             'record' => $record,
             'phoneNumbers' => $phoneNumbers,
             'singleLogs' => SmsLog::where('type', 'single')
@@ -107,7 +107,13 @@ class SmsController extends Controller
                 ->whereIn('mobile', $normalizedPhones)
                 ->latest()
                 ->paginate(25, ['*'], 'bulk_page'),
-        ]);
+        ];
+
+        if ($request->ajax() || $request->header('X-SMS-LOGS-MODAL')) {
+            return view('admin.sms.record-logs-content', $data);
+        }
+
+        return view('admin.sms.record-logs', $data);
     }
 
     /* ===================== فردي ===================== */
