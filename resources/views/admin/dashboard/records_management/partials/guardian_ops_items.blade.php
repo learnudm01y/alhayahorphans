@@ -23,7 +23,7 @@
 @endcan
 @can('عرض سجل الرسائل')
     <li class="ops-grp-admin">
-        <a href="{{ route('admin.records.management.smsLogs', $recordId) }}" class="dropdown-item" id="sms-record-logs-open">
+        <a href="{{ route('admin.records.management.smsLogs', $recordId) }}" class="dropdown-item" data-sms-record-logs-open>
             <i class="bi bi-chat-left-text me-2"></i>سجل الرسائل المرسلة
         </a>
     </li>

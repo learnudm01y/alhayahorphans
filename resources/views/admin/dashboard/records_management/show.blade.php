@@ -1246,19 +1246,46 @@
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    var smsLogsLink = document.getElementById('sms-record-logs-open');
     var smsLogsModalEl = document.getElementById('smsRecordLogsModal');
     var smsLogsFrame = document.getElementById('smsRecordLogsFrame');
 
-    if (smsLogsLink && smsLogsModalEl && smsLogsFrame) {
-        smsLogsLink.addEventListener('click', function(event) {
+    if (smsLogsModalEl && smsLogsFrame) {
+        document.addEventListener('click', function(event) {
+            var smsLogsLink = event.target && event.target.closest
+                ? event.target.closest('[data-sms-record-logs-open]')
+                : null;
+            if (!smsLogsLink) {
+                return;
+            }
+
             event.preventDefault();
             smsLogsFrame.src = smsLogsLink.href;
-            bootstrap.Modal.getOrCreateInstance(smsLogsModalEl).show();
+
+            if (window.bootstrap && window.bootstrap.Modal) {
+                window.bootstrap.Modal.getOrCreateInstance(smsLogsModalEl).show();
+            } else if (window.jQuery && typeof window.jQuery.fn.modal === 'function') {
+                window.jQuery(smsLogsModalEl).modal('show');
+            } else {
+                smsLogsModalEl.classList.add('show');
+                smsLogsModalEl.style.display = 'block';
+                smsLogsModalEl.removeAttribute('aria-hidden');
+                document.body.classList.add('modal-open');
+            }
         });
 
         smsLogsModalEl.addEventListener('hidden.bs.modal', function() {
             smsLogsFrame.src = 'about:blank';
+        });
+
+        var smsLogsCloseButtons = smsLogsModalEl.querySelectorAll('[data-bs-dismiss="modal"]');
+        smsLogsCloseButtons.forEach(function(button) {
+            button.addEventListener('click', function() {
+                smsLogsModalEl.classList.remove('show');
+                smsLogsModalEl.style.display = 'none';
+                smsLogsModalEl.setAttribute('aria-hidden', 'true');
+                document.body.classList.remove('modal-open');
+                smsLogsFrame.src = 'about:blank';
+            });
         });
     }
 
