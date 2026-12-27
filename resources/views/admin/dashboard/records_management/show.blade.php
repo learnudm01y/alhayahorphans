@@ -1228,10 +1228,40 @@
     @include('admin.dashboard.records_management.partials.transfer_member_modal')
 @endcan
 
+<div class="modal fade" id="smsRecordLogsModal" tabindex="-1" aria-labelledby="smsRecordLogsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="smsRecordLogsModalLabel">سجل الرسائل المرسلة</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+            </div>
+            <div class="modal-body p-0">
+                <iframe id="smsRecordLogsFrame" title="سجل الرسائل المرسلة" style="width:100%; height:calc(100vh - 58px); border:0;"></iframe>
+            </div>
+        </div>
+    </div>
+</div>
+
 @push('scriptsCode')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    var smsLogsLink = document.getElementById('sms-record-logs-open');
+    var smsLogsModalEl = document.getElementById('smsRecordLogsModal');
+    var smsLogsFrame = document.getElementById('smsRecordLogsFrame');
+
+    if (smsLogsLink && smsLogsModalEl && smsLogsFrame) {
+        smsLogsLink.addEventListener('click', function(event) {
+            event.preventDefault();
+            smsLogsFrame.src = smsLogsLink.href;
+            bootstrap.Modal.getOrCreateInstance(smsLogsModalEl).show();
+        });
+
+        smsLogsModalEl.addEventListener('hidden.bs.modal', function() {
+            smsLogsFrame.src = 'about:blank';
+        });
+    }
+
     // ====================================================================
     // معالج زر مشاهدة المزيد (AJAX)
     // ====================================================================
