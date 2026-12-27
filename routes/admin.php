@@ -568,6 +568,10 @@ Route::prefix('admin')->group(function () {
         ->middleware($auditPermission)->name('attachment-audit.without-attachments');
     Route::post('attachment-audit/export-without-attachments', [AttachmentAuditController::class, 'exportWithoutAttachments'])
         ->middleware($auditPermission)->name('attachment-audit.export-without-attachments');
+    Route::post('attachment-audit/deceased/relink', [AttachmentAuditController::class, 'repairDeceasedGuardianLink'])
+        ->middleware($auditPermission)->name('attachment-audit.deceased.relink');
+    Route::post('attachment-audit/deceased/delete-duplicate', [AttachmentAuditController::class, 'deleteDeceasedDuplicate'])
+        ->middleware($auditPermission)->name('attachment-audit.deceased.delete-duplicate');
     Route::get('attachment-audit/orphan-files', [AttachmentAuditController::class, 'initOrphanScan'])
         ->middleware($auditPermission)->name('attachment-audit.orphan-files');
     Route::get('attachment-audit/orphan-files-page', [AttachmentAuditController::class, 'getOrphanFilesPage'])

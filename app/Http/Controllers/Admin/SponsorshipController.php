@@ -3319,7 +3319,9 @@ class SponsorshipController extends Controller
         $sponsoredName = $updateFromExcel
             ? ($values['name'] !== '' ? $values['name'] : $site['site_name'])
             : ($site['site_name'] !== '' ? $site['site_name'] : $values['name']);
-        $selfGuardian = $type === 'breadwinner' || ($updateFromExcel && in_array($type, ['deceased_father', 'deceased_mother', 'deceased_other'], true));
+        $deceasedType = in_array($type, ['deceased_father', 'deceased_mother', 'deceased_other'], true);
+        $hasLinkedLiveGuardian = $deceasedType && $values['guardian_identity'] !== '';
+        $selfGuardian = $type === 'breadwinner' || ($updateFromExcel && $deceasedType && !$hasLinkedLiveGuardian);
         $sources = ['orphan_name' => !$updateFromExcel && $site['site_name'] !== '' ? 'site' : 'excel'];
 
         if ($selfGuardian) {
@@ -4340,10 +4342,17 @@ class SponsorshipController extends Controller
 
                 } elseif (in_array($type, ['أب متوفي', 'اب متوفي', 'الاب المتوفي', 'الأب المتوفي'])) {
                     // البحث في dead_people عمود father_id
-                    $exists = DeadPepole::where('father_id', $identity)->exists();
+                    $existingDeceased = DeadPepole::where('father_id', $identity)->first();
+                    $exists = $existingDeceased !== null;
                     $targetTable = 'dead_people (father)';
                     $found = $exists;
 
+                    if ($existingDeceased && !empty($personData['guardian_identity'])) {
+                        $liveGuardian = Data::whereIn('data_id_number', $this->importIdentityVariants($personData['guardian_identity']))->first();
+                        if ($liveGuardian && (string) $existingDeceased->re_file_id !== (string) $liveGuardian->file_id_number) {
+                            DeadPepole::where('id', $existingDeceased->id)->update(['re_file_id' => $liveGuardian->file_id_number]);
+                        }
+                    }
                     // 🆕 إذا لم يُعثر عليه، نبحث في السجل المدني لإنشائه
                     if (!$found && !empty($identity)) {
                         $civilRegistryData = $this->searchCivilRegistryForGuardian($identity);
@@ -4355,6 +4364,8 @@ class SponsorshipController extends Controller
                                 'name' => $personData['name'] ?? '',
                                 'phone' => $personData['phone'] ?? '',
                                 'alt_phone' => $personData['alt_phone'] ?? '',
+                                'guardian_identity' => $personData['guardian_identity'] ?? '',
+                                'guardian_name' => $personData['guardian_name'] ?? '',
                                 'civil_registry' => $civilRegistryData,
                                 'source' => 'civil_registry',
                                 'type' => 'deceased_father'
@@ -4376,6 +4387,8 @@ class SponsorshipController extends Controller
                                 'name' => $excelName,
                                 'phone' => $personData['phone'] ?? '',
                                 'alt_phone' => $personData['alt_phone'] ?? '',
+                                'guardian_identity' => $personData['guardian_identity'] ?? '',
+                                'guardian_name' => $personData['guardian_name'] ?? '',
                                 'segmented_name' => $segmentedName,
                                 'source' => 'excel_segmentation',
                                 'type' => 'deceased_father'
@@ -4391,10 +4404,17 @@ class SponsorshipController extends Controller
 
                 } elseif (in_array($type, ['أم متوفيه', 'ام متوفيه', 'الام المتوفيه', 'أم متوفية', 'ام متوفية', 'الأم المتوفية', 'الام المتوفية'])) {
                     // البحث في dead_people عمود mother_id
-                    $exists = DeadPepole::where('mother_id', $identity)->exists();
+                    $existingDeceased = DeadPepole::where('mother_id', $identity)->first();
+                    $exists = $existingDeceased !== null;
                     $targetTable = 'dead_people (mother)';
                     $found = $exists;
 
+                    if ($existingDeceased && !empty($personData['guardian_identity'])) {
+                        $liveGuardian = Data::whereIn('data_id_number', $this->importIdentityVariants($personData['guardian_identity']))->first();
+                        if ($liveGuardian && (string) $existingDeceased->re_file_id !== (string) $liveGuardian->file_id_number) {
+                            DeadPepole::where('id', $existingDeceased->id)->update(['re_file_id' => $liveGuardian->file_id_number]);
+                        }
+                    }
                     // 🆕 إذا لم يُعثر عليها، نبحث في السجل المدني لإنشائها
                     if (!$found && !empty($identity)) {
                         $civilRegistryData = $this->searchCivilRegistryForGuardian($identity);
@@ -4406,6 +4426,8 @@ class SponsorshipController extends Controller
                                 'name' => $personData['name'] ?? '',
                                 'phone' => $personData['phone'] ?? '',
                                 'alt_phone' => $personData['alt_phone'] ?? '',
+                                'guardian_identity' => $personData['guardian_identity'] ?? '',
+                                'guardian_name' => $personData['guardian_name'] ?? '',
                                 'civil_registry' => $civilRegistryData,
                                 'source' => 'civil_registry',
                                 'type' => 'deceased_mother'
@@ -4427,6 +4449,8 @@ class SponsorshipController extends Controller
                                 'name' => $excelName,
                                 'phone' => $personData['phone'] ?? '',
                                 'alt_phone' => $personData['alt_phone'] ?? '',
+                                'guardian_identity' => $personData['guardian_identity'] ?? '',
+                                'guardian_name' => $personData['guardian_name'] ?? '',
                                 'segmented_name' => $segmentedName,
                                 'source' => 'excel_segmentation',
                                 'type' => 'deceased_mother'
@@ -4800,7 +4824,33 @@ class SponsorshipController extends Controller
             if (!empty($deceasedToCreate)) {
                 foreach ($deceasedToCreate as $deceasedIdentity => $deceasedData) {
                     try {
-                        $createdDeceasedRecord = $this->createDeceasedFromCivilRegistry($deceasedData, $userId);
+                        $liveGuardianFileNumber = null;
+                        $guardianIdentity = trim((string) ($deceasedData['guardian_identity'] ?? ''));
+                        if ($guardianIdentity !== '') {
+                            $liveGuardian = Data::whereIn('data_id_number', $this->importIdentityVariants($guardianIdentity))->first();
+                            $liveGuardianFileNumber = $liveGuardian?->file_id_number;
+                        } else {
+                            $resolved = $this->resolveImportPerson(
+                                $deceasedData['type'] === 'deceased_mother' ? 'أم متوفية' : 'أب متوفي',
+                                $deceasedIdentity
+                            );
+                            if ($resolved['site_guardian']) {
+                                $liveGuardianFileNumber = $resolved['site_guardian']->file_id_number;
+                            }
+                            if (!$liveGuardianFileNumber) {
+                                $familyMember = RePeople::whereIn('person_id', $this->importIdentityVariants($deceasedIdentity))->first();
+                                if ($familyMember && $familyMember->registration_id) {
+                                    $liveGuardian = Data::where('file_id_number', $familyMember->registration_id)->first();
+                                    $liveGuardianFileNumber = $liveGuardian?->file_id_number;
+                                }
+                            }
+                        }
+
+                        $createdDeceasedRecord = $this->createDeceasedFromCivilRegistry(
+                            $deceasedData,
+                            $userId,
+                            $liveGuardianFileNumber
+                        );
                         if ($createdDeceasedRecord) {
                             $createdDeceased[$deceasedIdentity] = $createdDeceasedRecord;
                             Log::info('✅ تم إنشاء المتوفي من السجل المدني', [
@@ -5280,11 +5330,30 @@ class SponsorshipController extends Controller
                     // 🆕 للمتوفين: هم أنفسهم المكفول والمعيل - guardian_identity_number = identity_number
                     $isPersonAsGuardian = $isGuardianType || $isDeceasedType;
 
+                    // عند ربط متوفى بمعيل حيّ، تكون هوية المعيل ورقم ملفه هي أساس علاقة الأسرة والحساب البنكي،
+                    // بينما يبقى رقم الملف الداخلي للمتوفى مستخدماً كمحدد مستقل للكفالة.
+                    $liveGuardianFileNumber = null;
+                    if ($isDeceasedType && !empty($importResolution['guardian_identity_number'])) {
+                        $liveGuardianRecord = Data::whereIn(
+                            'data_id_number',
+                            $this->importIdentityVariants($importResolution['guardian_identity_number'])
+                        )->first();
+                        if ($liveGuardianRecord) {
+                            $liveGuardianFileNumber = $liveGuardianRecord->file_id_number;
+                        }
+                    }
+
                     if ($duplicateSponsorship) {
                         $statusChanged = false;
                         $requestedStatusId = (int) $request->sponsorship_status_id;
 
                         foreach ($duplicateSponsorships as $existingSponsorship) {
+                            if ($isDeceasedType && $liveGuardianFileNumber) {
+                                $existingSponsorship->relation_id_number = $liveGuardianFileNumber;
+                                $existingSponsorship->guardian_identity_number = $importResolution['guardian_identity_number'] ?: null;
+                                $existingSponsorship->guardian_name = $importResolution['guardian_name'] ?: null;
+                                $existingSponsorship->save();
+                            }
                             if ($requestedStatusId > 0
                                 && isset($preExistingDuplicateIdentities[$normalizeIdentityKey($sponsoredIdentity)])
                                 && (int) $existingSponsorship->sponsorship_status_id !== $requestedStatusId) {
@@ -5323,7 +5392,9 @@ class SponsorshipController extends Controller
 
                         // 🆕 استخدام بيانات الكفالة الموجودة للحساب البنكي
                         $displayFileNumber = $duplicateSponsorship->internal_file_number;
-                        $bankAccountFileNumber = $duplicateSponsorship->relation_id_number ?: $duplicateSponsorship->internal_file_number;
+                        $bankAccountFileNumber = $isDeceasedType && $liveGuardianFileNumber
+                            ? $liveGuardianFileNumber
+                            : ($duplicateSponsorship->relation_id_number ?: $duplicateSponsorship->internal_file_number);
 
                         // 🆕 إدخال البيانات البنكية للكفالة المكررة إذا كانت متوفرة
                         if ($bankId && $bankAccountFileNumber && (!$request->has('update_from_excel') || $request->boolean('update_from_excel') || !GuardianBankAccount::where('guardian_registration', $bankAccountFileNumber)->where('check_account', 1)->exists())) {
@@ -5483,7 +5554,9 @@ class SponsorshipController extends Controller
                     // guardian_name = orphan_name (نفس الاسم)
                     $sponsorship->guardian_name = $importResolution['guardian_name'] ?: null;
                     $sponsorship->guardian_identity_number = $importResolution['guardian_identity_number'] ?: null;
-                    $sponsorship->relation_id_number = $internalFileNumber; // رقم الربط الداخلي (مخفي)
+                    $sponsorship->relation_id_number = $isDeceasedType && $liveGuardianFileNumber
+                        ? $liveGuardianFileNumber
+                        : $internalFileNumber; // رقم الربط الداخلي (مخفي)
                     $sponsorship->internal_file_number = $displayFileNumber; // الرقم المعروض للمستخدم
                     $sponsorship->external_file_number = $externalFileNumber ?: null;
                     $sponsorship->sponsoring_organization = $sponsoringOrganization ?: null;
@@ -5517,7 +5590,9 @@ class SponsorshipController extends Controller
                     // إضافة البيانات البنكية - استخدام رقم ملف المعيل الحقيقي (للربط الداخلي) مع التحقق من التكرار
                     // 🔥 FIX: استخدام displayFileNumber إذا كان internalFileNumber فارغ
                     // هذا يضمن أن guardian_registration لن يكون null أبداً
-                    $bankAccountFileNumber = $internalFileNumber ?: $displayFileNumber;
+                    $bankAccountFileNumber = $isDeceasedType && $liveGuardianFileNumber
+                        ? $liveGuardianFileNumber
+                        : ($internalFileNumber ?: $displayFileNumber);
 
                     if ($bankId && $bankAccountFileNumber && (!$request->has('update_from_excel') || $request->boolean('update_from_excel') || !GuardianBankAccount::where('guardian_registration', $bankAccountFileNumber)->where('check_account', 1)->exists())) {
                         // 🎯 تحديد رقم هوية المعيل بشكل قاطع (بغض النظر عن نوع الشخص)
@@ -6392,7 +6467,7 @@ class SponsorshipController extends Controller
      * @param array $deceasedData بيانات المتوفي (من السجل المدني أو من Excel مع تقسيم الاسم)
      * @return \App\Models\DeadPepole|null سجل المتوفي المُنشأ أو null في حالة الفشل
      */
-    private function createDeceasedFromCivilRegistry(array $deceasedData, int $userId)
+    private function createDeceasedFromCivilRegistry(array $deceasedData, int $userId, ?string $guardianFileNumber = null)
     {
         // التحقق من توفر البيانات (إما من السجل المدني أو من تقسيم الاسم أو من اسم Excel)
         $hasCivilData = !empty($deceasedData['civil_registry']);
@@ -6427,6 +6502,10 @@ class SponsorshipController extends Controller
             }
 
             if ($existingDeceased) {
+                if ($guardianFileNumber !== null && (string) $existingDeceased->re_file_id !== (string) $guardianFileNumber) {
+                    DeadPepole::where('id', $existingDeceased->id)->update(['re_file_id' => $guardianFileNumber]);
+                    $existingDeceased->re_file_id = $guardianFileNumber;
+                }
                 Log::info('✅ المتوفي موجود مسبقاً في جدول dead_people', [
                     'identity' => $deceasedData['identity'],
                     're_file_id' => $existingDeceased->re_file_id
@@ -6434,8 +6513,8 @@ class SponsorshipController extends Controller
                 return $existingDeceased;
             }
 
-            // توليد رقم ملف جديد
-            $fileIdNumber = generateUniqueReservedCode('dead_people', 're_file_id');
+            // استخدام رقم ملف المعيل الحيّ عند توفره؛ وإلا يبقى السلوك الحالي برقم ملف مستقل للمتوفى.
+            $fileIdNumber = $guardianFileNumber ?: generateUniqueReservedCode('dead_people', 're_file_id');
             if (!$fileIdNumber) {
                 Log::error('❌ فشل في توليد رقم ملف للمتوفي', [
                     'identity' => $deceasedData['identity']
@@ -6526,8 +6605,8 @@ class SponsorshipController extends Controller
 
             $newDeceased->save();
 
-            // تحديث جدول reserved_codes لتمييز الرقم كمستخدم
-            if (function_exists('markCodeAsUsed')) {
+            // عند استخدام ملف معيل حالي لا نحجزه كرقم ملف متوفى جديد.
+            if ($guardianFileNumber === null && function_exists('markCodeAsUsed')) {
                 markCodeAsUsed($fileIdNumber, $userId, $deceasedType . '_created_from_civil_registry');
             }
 

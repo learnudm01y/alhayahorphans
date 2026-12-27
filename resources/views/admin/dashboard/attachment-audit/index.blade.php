@@ -374,6 +374,37 @@
                             </button>
                         </div>
 
+                        <div class="row g-4 mb-4">
+                            <div class="col-lg-6">
+                                <div class="card border-danger border-2 h-100">
+                                    <div class="card-header d-flex justify-content-between align-items-center">
+                                        <strong>متوفون مكررون في جدول المتوفين</strong>
+                                        <span class="badge badge-danger" id="prs-deceased-duplicate-count">0</span>
+                                    </div>
+                                    <div class="table-responsive" style="max-height:300px;">
+                                        <table class="table table-sm table-bordered mb-0">
+                                            <thead><tr><th>الهوية</th><th>الدور</th><th>الصفوف</th><th>إجراء</th></tr></thead>
+                                            <tbody id="prs-deceased-duplicates"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card border-warning border-2 h-100">
+                                    <div class="card-header d-flex justify-content-between align-items-center">
+                                        <strong>متوفون غير مرتبطين بملف معيل</strong>
+                                        <span class="badge badge-warning" id="prs-deceased-unlinked-count">0</span>
+                                    </div>
+                                    <div class="table-responsive" style="max-height:300px;">
+                                        <table class="table table-sm table-bordered mb-0">
+                                            <thead><tr><th>الهوية</th><th>الدور</th><th>ملف الوفاة</th><th>إجراء</th></tr></thead>
+                                            <tbody id="prs-deceased-unlinked"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="table-responsive">
                             <table class="table table-hover table-bordered">
                                 <thead class="table-light">
@@ -1772,6 +1803,7 @@ $(document).ready(function() {
                     personsData = response.data.persons;
                     allPersonsData = response.data.persons;
                     renderPersonsStats(response.data);
+                    renderDeceasedIntegrity(response.data.deceased_integrity || {});
                     renderPersonsPage();
                 }
             },
@@ -1782,6 +1814,91 @@ $(document).ready(function() {
                 resetBtnSearch($btn);
                 $('#persons-loading').hide();
             }
+        });
+    });
+
+    function renderDeceasedIntegrity(data) {
+        const duplicates = data.duplicates || [];
+        const unlinked = data.unlinked || [];
+        $('#prs-deceased-duplicate-count').text(data.duplicate_count || duplicates.length);
+        $('#prs-deceased-unlinked-count').text(data.unlinked_count || unlinked.length);
+
+        $('#prs-deceased-duplicates').html(duplicates.length ? duplicates.map(function(group) {
+            const rows = group.rows || [];
+            const ids = rows.map(function(row) {
+                if ((row.id || 0) === (group.keep_id || 0)) {
+                    return escapeHtml(row.id) + ' (احتفاظ)';
+                }
+                return escapeHtml(row.id);
+            }).join('، ');
+            const deleteButtons = rows
+                .filter(function(row) { return (row.id || 0) !== (group.keep_id || 0); })
+                .map(function(row) {
+                    return '<button class="btn btn-sm btn-danger me-1 deceased-delete-row" data-row-id="' + escapeHtml(row.id) +
+                        '" data-role="' + escapeHtml(group.role) + '" data-person-id="' + escapeHtml(group.person_id) + '">حذف صف ' + escapeHtml(row.id) + '</button>';
+                }).join('');
+            return '<tr><td>' + escapeHtml(group.person_id) + '</td><td>' + escapeHtml(group.role) +
+                '</td><td>' + ids + '</td><td>' + deleteButtons + '</td></tr>';
+        }).join('') : '<tr><td colspan="4" class="text-success text-center">لا توجد سجلات متوفين مكررة</td></tr>');
+
+        $('#prs-deceased-unlinked').html(unlinked.length ? unlinked.map(function(row) {
+            return '<tr><td>' + escapeHtml(row.person_id) + '</td><td>' + escapeHtml(row.role) +
+                '</td><td>' + escapeHtml(row.re_file_id || 'فارغ') +
+                '</td><td><button class="btn btn-sm btn-warning deceased-relink" data-row-id="' + escapeHtml(row.row_id) +
+                '" data-role="' + escapeHtml(row.role) + '" data-person-id="' + escapeHtml(row.person_id) + '">ربط بمعيل</button></td></tr>';
+        }).join('') : '<tr><td colspan="4" class="text-success text-center">جميع المتوفين مرتبطون بملف معيل صالح</td></tr>');
+    }
+
+    $(document).on('click', '.deceased-relink', function() {
+        const $btn = $(this);
+        Swal.fire({
+            title: 'ربط المتوفى بملف المعيل؟',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'ربط',
+            cancelButtonText: 'إلغاء'
+        }).then(function(result) {
+            if (!result.isConfirmed) return;
+            $btn.prop('disabled', true);
+            $.ajax({
+                url: '{{ route("attachment-audit.deceased.relink") }}',
+                method: 'POST',
+                data: { row_id: $btn.data('row-id'), role: $btn.data('role'), person_id: $btn.data('person-id') },
+                success: function(response) {
+                    Swal.fire('تم', response.message, 'success');
+                    $('#btn-find-persons').trigger('click');
+                },
+                error: function(xhr) {
+                    Swal.fire('تعذر الربط', xhr.responseJSON?.message || 'تعذر العثور على معيل حيّ مرتبط', 'error');
+                }
+            });
+        });
+    });
+
+    $(document).on('click', '.deceased-delete-row', function() {
+        const $btn = $(this);
+        Swal.fire({
+            title: 'حذف الصف المكرر؟',
+            text: 'سيتم حذف صف dead_people المحدد فقط.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'حذف',
+            cancelButtonText: 'إلغاء'
+        }).then(function(result) {
+            if (!result.isConfirmed) return;
+            $btn.prop('disabled', true);
+            $.ajax({
+                url: '{{ route("attachment-audit.deceased.delete-duplicate") }}',
+                method: 'POST',
+                data: { row_id: $btn.data('row-id'), role: $btn.data('role'), person_id: $btn.data('person-id') },
+                success: function(response) {
+                    Swal.fire('تم', response.message, 'success');
+                    $('#btn-find-persons').trigger('click');
+                },
+                error: function(xhr) {
+                    Swal.fire('تعذر الحذف', xhr.responseJSON?.message || 'تعذر حذف الصف', 'error');
+                }
+            });
         });
     });
 

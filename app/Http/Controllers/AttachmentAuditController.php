@@ -405,6 +405,7 @@ class AttachmentAuditController extends Controller
     {
         try {
             $results = $this->auditService->findAllPersonsWithAttachmentStatus();
+            $results['deceased_integrity'] = $this->auditService->findDeceasedIntegrityIssues();
 
             return response()->json([
                 'success' => true,
@@ -420,6 +421,36 @@ class AttachmentAuditController extends Controller
                 'message' => 'حدث خطأ أثناء الفحص: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    public function repairDeceasedGuardianLink(Request $request)
+    {
+        $data = $request->validate([
+            'row_id' => 'required|integer|min:1',
+            'role' => 'required|in:father,mother',
+            'person_id' => 'required|string',
+        ]);
+        $result = $this->auditService->repairDeceasedGuardianLink(
+            (int) $data['row_id'],
+            $data['role'],
+            $data['person_id']
+        );
+        return response()->json($result, $result['success'] ? 200 : 422);
+    }
+
+    public function deleteDeceasedDuplicate(Request $request)
+    {
+        $data = $request->validate([
+            'row_id' => 'required|integer|min:1',
+            'role' => 'required|in:father,mother',
+            'person_id' => 'required|string',
+        ]);
+        $result = $this->auditService->deleteDeceasedDuplicateRow(
+            (int) $data['row_id'],
+            $data['role'],
+            $data['person_id']
+        );
+        return response()->json($result, $result['success'] ? 200 : 422);
     }
 
     /**

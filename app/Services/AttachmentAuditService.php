@@ -1147,6 +1147,165 @@ class AttachmentAuditService
     /**
      * فحص جميع الأشخاص من جميع الجداول ومعرفة من لديه مرفقات ومن يوجد في الكفالات
      */
+    public function findDeceasedIntegrityIssues(): array
+    {
+        $duplicates = [];
+        foreach ([
+            'father' => 'father_id',
+            'mother' => 'mother_id',
+        ] as $role => $identityColumn) {
+            $nameColumns = $role === 'father'
+                ? ['father_first_name', 'father_second_name', 'father_third_name', 'father_last_name']
+                : ['mother_first_name', 'mother_second_name', 'mother_third_name', 'mother_last_name'];
+
+            $groups = DB::table('dead_people')
+                ->select($identityColumn, DB::raw('COUNT(*) as count'), DB::raw('MIN(id) as keep_id'))
+                ->whereNotNull($identityColumn)
+                ->where($identityColumn, '!=', '')
+                ->groupBy($identityColumn)
+                ->havingRaw('COUNT(*) > 1')
+                ->get();
+
+            foreach ($groups as $group) {
+                $rows = DB::table('dead_people')
+                    ->where($identityColumn, $group->{$identityColumn})
+                    ->orderBy('id')
+                    ->get();
+                $duplicates[] = [
+                    'role' => $role,
+                    'person_id' => (string) $group->{$identityColumn},
+                    'count' => (int) $group->count,
+                    'keep_id' => (int) $group->keep_id,
+                    'rows' => $rows->map(function ($row) use ($role, $nameColumns) {
+                        $names = [];
+                        foreach ($nameColumns as $column) {
+                            $names[] = $row->{$column};
+                        }
+                        return [
+                            'id' => (int) $row->id,
+                            're_file_id' => $row->re_file_id !== null ? (string) $row->re_file_id : null,
+                            'full_name' => trim(implode(' ', array_filter($names))),
+                        ];
+                    })->values()->all(),
+                ];
+            }
+        }
+
+        $unlinked = [];
+        $deadRows = DB::table('dead_people')
+            ->where(function ($query) {
+                $query->whereNotNull('father_id')->orWhereNotNull('mother_id');
+            })
+            ->orderBy('id')
+            ->get();
+        $validFiles = DB::table('data')->pluck('file_id_number')->map(fn ($value) => (string) $value)->flip();
+
+        foreach ($deadRows as $row) {
+            $file = $row->re_file_id !== null ? (string) $row->re_file_id : '';
+            if ($file !== '' && $validFiles->has($file)) {
+                continue;
+            }
+            foreach ([
+                'father' => 'father_id',
+                'mother' => 'mother_id',
+            ] as $role => $identityColumn) {
+                $identity = trim((string) ($row->{$identityColumn} ?? ''));
+                if ($identity === '') {
+                    continue;
+                }
+                $names = $role === 'father'
+                    ? ['father_first_name', 'father_second_name', 'father_third_name', 'father_last_name']
+                    : ['mother_first_name', 'mother_second_name', 'mother_third_name', 'mother_last_name'];
+                $parts = array_map(fn ($column) => $row->{$column}, $names);
+                $unlinked[] = [
+                    'row_id' => (int) $row->id,
+                    'role' => $role,
+                    'person_id' => $identity,
+                    're_file_id' => $file !== '' ? $file : null,
+                    'full_name' => trim(implode(' ', array_filter($parts))),
+                ];
+            }
+        }
+
+        return [
+            'duplicates' => $duplicates,
+            'duplicate_count' => count($duplicates),
+            'unlinked' => $unlinked,
+            'unlinked_count' => count($unlinked),
+        ];
+    }
+
+    private function resolveDeceasedLiveGuardianFile(string $identity): ?string
+    {
+        $sponsorship = DB::table('sponsorships')
+            ->where('identity_number', $identity)
+            ->whereNotNull('guardian_identity_number')
+            ->where('guardian_identity_number', '!=', '')
+            ->first();
+        $guardianIdentity = $sponsorship ? trim((string) $sponsorship->guardian_identity_number) : '';
+        if ($guardianIdentity === '') {
+            $sponsorship = DB::table('sponsorships')
+                ->where('guardian_identity_number', $identity)
+                ->whereNotNull('guardian_identity_number')
+                ->first();
+            $guardianIdentity = $sponsorship ? trim((string) $sponsorship->guardian_identity_number) : '';
+        }
+        if ($guardianIdentity !== '') {
+            $guardian = DB::table('data')->where('data_id_number', $guardianIdentity)->first();
+            if ($guardian && $guardian->file_id_number !== null) {
+                return (string) $guardian->file_id_number;
+            }
+        }
+        $member = DB::table('re_people')->where('person_id', $identity)->whereNotNull('registration_id')->first();
+        if ($member && $member->registration_id !== null) {
+            $guardian = DB::table('data')->where('file_id_number', $member->registration_id)->first();
+            if ($guardian) {
+                return (string) $guardian->file_id_number;
+            }
+        }
+        return null;
+    }
+
+    public function repairDeceasedGuardianLink(int $rowId, string $role, string $personId): array
+    {
+        $row = DB::table('dead_people')->where('id', $rowId)->first();
+        if (!$row) {
+            return ['success' => false, 'message' => 'السجل غير موجود'];
+        }
+        $identityColumn = $role === 'mother' ? 'mother_id' : 'father_id';
+        if (trim((string) ($row->{$identityColumn} ?? '')) !== trim($personId)) {
+            return ['success' => false, 'message' => 'هوية المتوفى لا تطابق الصف'];
+        }
+        $fileNumber = $this->resolveDeceasedLiveGuardianFile($personId);
+        if (!$fileNumber) {
+            return ['success' => false, 'message' => 'تعذر العثور على معيل حيّ مرتبط بهذا المتوفى'];
+        }
+        DB::table('dead_people')->where('id', $rowId)->update(['re_file_id' => $fileNumber, 'updated_at' => now()]);
+        return ['success' => true, 'message' => 'تم ربط المتوفى بملف المعيل', 're_file_id' => $fileNumber];
+    }
+
+    public function deleteDeceasedDuplicateRow(int $rowId, string $role, string $personId): array
+    {
+        $row = DB::table('dead_people')->where('id', $rowId)->first();
+        if (!$row) {
+            return ['success' => false, 'message' => 'السجل غير موجود'];
+        }
+        $identityColumn = $role === 'mother' ? 'mother_id' : 'father_id';
+        if (trim((string) ($row->{$identityColumn} ?? '')) !== trim($personId)) {
+            return ['success' => false, 'message' => 'هوية المتوفى لا تطابق الصف'];
+        }
+        $otherColumn = $role === 'mother' ? 'father_id' : 'mother_id';
+        if (trim((string) ($row->{$otherColumn} ?? '')) !== '') {
+            return ['success' => false, 'message' => 'الصف يحتوي الأب والأم معًا؛ لا يتم الحذف الكلي'];
+        }
+        $count = DB::table('dead_people')->where($identityColumn, $personId)->count();
+        if ($count < 2) {
+            return ['success' => false, 'message' => 'لا يمكن الحذف: لم تعد الهوية مكررة'];
+        }
+        DB::table('dead_people')->where('id', $rowId)->delete();
+        return ['success' => true, 'message' => 'تم حذف الصف المكرر'];
+    }
+
     public function findAllPersonsWithAttachmentStatus(): array
     {
         // 1. جمع كل الهويات من الجداول الأربعة
