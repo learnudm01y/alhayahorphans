@@ -96,15 +96,35 @@ class SmsController extends Controller
             ->unique()
             ->values();
 
+        $phoneVariants = $normalizedPhones
+            ->flatMap(function ($phone) {
+                $phone = preg_replace('/\D+/', '', (string) $phone);
+                $subscriber = preg_replace('/^(970|972|00)/', '', $phone);
+                $subscriber = ltrim($subscriber, '0');
+                if ($subscriber === '') {
+                    return [];
+                }
+
+                return collect([
+                    '970'.$subscriber,
+                    '972'.$subscriber,
+                    '0'.$subscriber,
+                    $subscriber,
+                ]);
+            })
+            ->filter()
+            ->unique()
+            ->values();
+
         $data = [
             'record' => $record,
             'phoneNumbers' => $phoneNumbers,
             'singleLogs' => SmsLog::where('type', 'single')
-                ->whereIn('mobile', $normalizedPhones)
+                ->whereIn('mobile', $phoneVariants)
                 ->latest()
                 ->paginate(25, ['*'], 'single_page'),
             'recipientDetails' => SmsLogRecipient::with('smsLog')
-                ->whereIn('mobile', $normalizedPhones)
+                ->whereIn('mobile', $phoneVariants)
                 ->latest()
                 ->paginate(25, ['*'], 'bulk_page'),
         ];
